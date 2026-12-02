@@ -85,3 +85,7 @@ Follow your system theme, choose light or dark, or build a custom palette. Chang
 ## How it was built
 
 I directed the frontend’s look, feel, and features, and used AI to assist with implementation. I wrote the original backend core myself and later audited the backend.
+
+## License
+
+ZanUI is [MIT-licensed](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled fonts and dependency licenses.
