@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZanUI — light and dark themes</title>
+  <style>
+    :root { color-scheme: light dark; font: 1rem system-ui, sans-serif; }
+    body { max-width: 100rem; margin: 2rem auto; padding: 0 1rem; }
+    .comparison { --split: 50%; position: relative; overflow: hidden; border-radius: .75rem; }
+    .comparison img { display: block; width: 100%; height: auto; }
+    .light, .divider { position: absolute; pointer-events: none; }
+    .light { inset: 0; clip-path: inset(0 calc(100% - var(--split)) 0 0); }
+    .divider { inset-block: 0; left: var(--split); width: 2px; background: white;
+               box-shadow: 0 0 4px black; transform: translateX(-50%); }
+    label { display: block; margin-top: 1rem; }
+    input { display: block; box-sizing: border-box; width: 100%; margin: .5rem 0; }
+    .labels { display: flex; justify-content: space-between; }
+    section + section { margin-top: 3rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>ZanUI: light vs. dark</h1>
+    <p>Drag each slider, or focus it and use the arrow keys.</p>
+    <nav aria-label="Screenshots"><a href="#home">Home</a> · <a href="#quick-switcher">Quick Switcher</a> · <a href="#title-details">Title Details</a></nav>
+    <section id="home" aria-labelledby="home-heading">
+      <h2 id="home-heading">Home</h2>
+      <div class="comparison">
+        <img src="screenshots/home-dark.webp" width="1600" height="900" alt="Home in dark mode">
+        <img class="light" src="screenshots/home.webp" width="1600" height="900" alt="The same Home view in light mode">
+        <div class="divider" aria-hidden="true"></div>
+      </div>
+      <label for="home-split">Compare Home themes</label>
+      <input id="home-split" type="range" min="0" max="100" value="50">
+      <div class="labels" aria-hidden="true"><span>All dark</span><span>All light</span></div>
+    </section>
+    <section id="quick-switcher" aria-labelledby="switcher-heading">
+      <h2 id="switcher-heading">Quick Switcher</h2>
+      <div class="comparison">
+        <img src="screenshots/quick-switcher-dark.webp" width="1600" height="900" alt="Quick Switcher over Discover in dark mode">
+        <img class="light" src="screenshots/quick-switcher.webp" width="1600" height="900" alt="The same Quick Switcher in light mode">
+        <div class="divider" aria-hidden="true"></div>
+      </div>
+      <label for="switcher-split">Compare Quick Switcher themes</label>
+      <input id="switcher-split" type="range" min="0" max="100" value="50">
+      <div class="labels" aria-hidden="true"><span>All dark</span><span>All light</span></div>
+    </section>
+    <section id="title-details" aria-labelledby="details-heading">
+      <h2 id="details-heading">Title Details</h2>
+      <div class="comparison">
+        <img src="screenshots/title-details-dark.webp" width="1600" height="900" alt="Wide One Piece title details in dark mode">
+        <img class="light" src="screenshots/title-details.webp" width="1600" height="900" alt="The same wide One Piece title details in light mode">
+        <div class="divider" aria-hidden="true"></div>
+      </div>
+      <label for="details-split">Compare Title Details themes</label>
+      <input id="details-split" type="range" min="0" max="100" value="50">
+      <div class="labels" aria-hidden="true"><span>All dark</span><span>All light</span></div>
+    </section>
+  </main>
+  <script>
+    for (const slider of document.querySelectorAll('input[type="range"]')) {
+      const comparison = slider.closest('section').querySelector('.comparison');
+      const update = () => {
+        comparison.style.setProperty('--split', `${slider.value}%`);
+        slider.setAttribute('aria-valuetext', `${slider.value}% light theme`);
+      };
+      slider.addEventListener('input', update);
+      update();
+    }
+  </script>
+</body>
+</html>

@@ -6,11 +6,30 @@ ZanUI is a desktop app for discovery, local library tracking, and manga reading.
 
 ZanUI uses a **native desktop UI** built in Rust with `egui` and rendered through `wgpu`. It doesn’t embed a WebView or bundle a browser engine.
 
-[Highlights](#highlights) · [Run from source](#run-from-source) · [All features](FEATURES.md) · [Provider plugin guide](PROVIDERS.md)
+[Build and run](#build-and-run) · [Highlights](#highlights) · [All features](FEATURES.md) · [Provider plugin guide](PROVIDERS.md)
 
-![ZanUI Home in the light theme, with a featured anime and a row of trending titles](docs/screenshots/home.webp)
+## Build and run
+
+From the repository root, with a recent stable Rust toolchain and a graphics driver compatible with `wgpu`:
+
+```sh
+cargo build --release --locked
+cargo run --release --locked
+```
+
+- **CPU:** `x86_64` builds require an **x86-64-v3** CPU, including AVX2, BMI2, and FMA. Other architectures don’t use that baseline.
+- **Network:** AniList browsing and online manga need a connection. Local tracking and reading don’t require sign-in.
+- **PDF support:** Install Poppler and make sure `pdfinfo` and `pdftoppm` are on `PATH`.
+
+[Build and allocator options](BUILDING.md)
+
+| Home · Light theme | Home · Dark theme |
+| :---: | :---: |
+| ![ZanUI Home with a spotlight and trending titles in the light theme](docs/screenshots/home.webp) | ![The same Home view in the dark theme](docs/screenshots/home-dark.webp) |
 
 *ZanUI running on COSMIC. Catalog data and artwork are provided by AniList.*
+
+To slide between themes for Home, Quick Switcher, and Title Details, open [`docs/theme-comparison.html`](docs/theme-comparison.html) in a browser from a local clone. GitHub displays the static pairs.
 
 ## Highlights
 
@@ -18,13 +37,18 @@ ZanUI uses a **native desktop UI** built in Rust with `egui` and rendered throug
 
 Press `Ctrl+K` (`⌘K` on macOS) to open a page, find a library title, or jump to a section like **Airing Calendar**, **Up Next**, or **Manga Providers**. Leave the query empty to revisit your three most recent distinct titles from the current session. Jumps within a page don’t add a Back step.
 
-![Quick Switcher open over Home, listing destinations such as Up Next, My Lists, and Discover](docs/screenshots/quick-switcher.webp)
+| Light theme | Dark theme |
+| :---: | :---: |
+| ![Quick Switcher over Discover in the light theme](docs/screenshots/quick-switcher.webp) | ![Quick Switcher over Discover in the dark theme](docs/screenshots/quick-switcher-dark.webp) |
+
 
 ### Discover something worth starting
 
 Browse trending, popular, and upcoming anime or manga; explore casts and studios; or save the filters you use often. The **Airing Calendar** can show your library or AniList’s public schedule, and recommendations use genres from your watch history to surface anime you haven’t added.
 
-![One Piece title details with artwork, airing information, genres, and a button to add it to the local library](docs/screenshots/title-details.webp)
+| Title Details · Light theme | Title Details · Dark theme |
+| :---: | :---: |
+| ![Wide One Piece title details in the light theme](docs/screenshots/title-details.webp) | ![The same wide One Piece title details in the dark theme](docs/screenshots/title-details-dark.webp) |
 
 ### Keep a library that works without an account
 
@@ -36,7 +60,8 @@ Link image folders, CBZ/ZIP archives, or PDFs to chapters and resume at the page
 
 ### Make it yours
 
-Follow your system theme or build a custom palette. Change the interface scale, reduce motion, rebind shortcuts, and switch between English, Türkçe, and 日本語 without restarting.
+Follow your system theme, choose light or dark, or build a custom palette. Change the interface scale, reduce motion, rebind shortcuts, and switch between English, Türkçe, and 日本語 without restarting.
+
 
 [See the full feature list, shortcuts, and limits →](FEATURES.md)
 
@@ -47,20 +72,6 @@ Follow your system theme or build a custom palette. Change the interface scale, 
 - **Stay useful while loading.** Keep available cached results visible during a refresh instead of replacing them with an empty page when a request fails.
 - **Keep the user in control.** Approve providers before using them, choose what syncs, and unlink local chapters without deleting the source files.
 
-## Run from source
-
-Use a recent stable Rust toolchain and a graphics driver compatible with `wgpu`:
-
-```sh
-cargo run --release --locked
-```
-
-- **CPU:** `x86_64` builds require an **x86-64-v3** CPU, including AVX2, BMI2, and FMA. Other architectures don’t use that baseline.
-- **Network:** AniList browsing and online manga need a connection. Local tracking and reading don’t require sign-in.
-- **PDF support:** Install Poppler and make sure `pdfinfo` and `pdftoppm` are on `PATH`.
-
-
-[Build and allocator options](BUILDING.md) · [Manga provider tutorial and ABI](PROVIDERS.md)
 
 ## How it was built
 
