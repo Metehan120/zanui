@@ -570,7 +570,6 @@ impl Reader {
                         for (label, kind) in [
                             (tr!(associate_folder), SourceKind::Folder),
                             (tr!(associate_cbz_zip), SourceKind::Cbz),
-                            (tr!(associate_pdf), SourceKind::Pdf),
                         ] {
                             if ui
                                 .add_enabled(
@@ -604,12 +603,11 @@ impl Reader {
                             self.reload();
                         }
                     });
-                    egui::CollapsingHeader::new(tr!(supported_layouts_pdf_requirements))
+                    egui::CollapsingHeader::new(tr!(reader_supported_layouts))
                         .id_salt("reader-setup-help")
                         .show(ui, |ui| {
                             ui.weak(tr!(reader_supported_chapter_sources));
                             ui.weak(tr!(reader_supported_chapter_examples));
-                            ui.weak(tr!(pdf_support_requires_poppler_s_pdfinfo_and));
                         });
 
                     if let Some((chapter, kind, path, expected)) = self.confirm_replace.clone() {

@@ -1,5 +1,5 @@
 //! Local manga sources and page-level progress, independent of AniList progress.
-use super::pdf_manga::PdfManga;
+
 use rayon::prelude::ParallelSliceMut;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -30,7 +30,6 @@ pub struct LocalManga {
 pub enum SourceKind {
     Folder,
     Cbz,
-    Pdf,
 }
 
 impl LocalManga {
@@ -50,7 +49,6 @@ impl LocalManga {
         match kind {
             SourceKind::Folder => Self::from_folder(path),
             SourceKind::Cbz => Self::from_cbz(path),
-            SourceKind::Pdf => Self::from_pdf(path),
         }
     }
 
@@ -92,39 +90,10 @@ impl LocalManga {
         })
     }
 
-    fn from_pdf(path: &Path) -> Result<Self, String> {
-        let original = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-        if !original.is_file() {
-            return Err("PDF is not a regular file or is a symlink".into());
-        }
-        let canonical =
-            fs::canonicalize(path).map_err(|e| format!("Could not resolve PDF: {e}"))?;
-        if canonical.to_str().is_none() {
-            return Err("PDF path is not UTF-8".into());
-        }
-        let before = fs::symlink_metadata(&canonical).map_err(|e| e.to_string())?;
-        if !unchanged_file(&original, &before) {
-            return Err("PDF changed while associating".into());
-        }
-        let pdf = PdfManga::open(&canonical)?;
-        let current = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-        let resolved = fs::symlink_metadata(&canonical).map_err(|e| e.to_string())?;
-        if !unchanged_file(&original, &current) || !unchanged_file(&original, &resolved) {
-            return Err("PDF changed while associating".into());
-        }
-        Ok(Self {
-            path: canonical,
-            source: SourceKind::Pdf,
-            page: 0,
-            page_count: pdf.page_count(),
-        })
-    }
-
     pub(super) fn open_source(&self) -> Result<LocalMangaSource, String> {
         let source = match self.source {
             SourceKind::Folder => LocalMangaSource::Folder(ImageFolder::open(&self.path)?),
             SourceKind::Cbz => LocalMangaSource::Cbz(ImageArchive::open(&self.path)?),
-            SourceKind::Pdf => LocalMangaSource::Pdf(PdfManga::open(&self.path)?),
         };
         if source.page_count() != self.page_count {
             return Err("Local manga page count changed; re-associate the source".into());
@@ -141,11 +110,10 @@ pub(crate) fn is_image(path: &Path) -> bool {
     })
 }
 
-/// Page reader for a directory, ZIP archive, or PDF.
+/// Page reader for an image directory or ZIP archive.
 pub enum LocalMangaSource {
     Folder(ImageFolder),
     Cbz(ImageArchive),
-    Pdf(PdfManga),
 }
 
 impl LocalMangaSource {
@@ -153,21 +121,18 @@ impl LocalMangaSource {
         match self {
             Self::Folder(f) => f.page_count(),
             Self::Cbz(f) => f.page_count(),
-            Self::Pdf(f) => f.page_count(),
         }
     }
     pub fn page_name(&self, page: usize) -> Option<&str> {
         match self {
             Self::Folder(f) => f.page_name(page),
             Self::Cbz(f) => f.page_name(page),
-            Self::Pdf(f) => f.page_name(page),
         }
     }
     pub fn read_page(&mut self, page: usize) -> Result<Vec<u8>, String> {
         match self {
             Self::Folder(f) => f.read_page(page),
             Self::Cbz(f) => f.read_page(page),
-            Self::Pdf(f) => f.read_page(page),
         }
     }
 }

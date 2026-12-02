@@ -617,13 +617,6 @@ impl Reader {
                         .pick_file()
                         .await
                 }
-                Pick::Chapter(_, SourceKind::Pdf) => {
-                    rfd::AsyncFileDialog::new()
-                        .set_title(tr!(select_a_chapter_pdf_file))
-                        .add_filter(tr!(pdf_files), &["pdf"])
-                        .pick_file()
-                        .await
-                }
             };
             let path = selected.map(|file| file.path().to_path_buf());
             let _ = tx.send(PickResult {

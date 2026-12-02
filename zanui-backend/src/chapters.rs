@@ -247,7 +247,6 @@ impl ChapterCollection {
 enum SourceKindDef {
     Folder,
     Cbz,
-    Pdf,
 }
 
 impl From<SourceKindDef> for SourceKind {
@@ -255,7 +254,6 @@ impl From<SourceKindDef> for SourceKind {
         match value {
             SourceKindDef::Folder => Self::Folder,
             SourceKindDef::Cbz => Self::Cbz,
-            SourceKindDef::Pdf => Self::Pdf,
         }
     }
 }
@@ -599,7 +597,7 @@ fn no_symlinks(path: &Path) -> Result<(), String> {
 }
 
 /// Scan exactly one named title directory under root. Numeric child directories may
-/// contain direct images, a `raw` image directory, or one CBZ/ZIP/PDF file. Nothing is written.
+/// contain direct images, a `raw` image directory, or one CBZ/ZIP file. Nothing is written.
 pub fn scan_chapters(root: &Path, title_directory: &Path) -> Result<ChapterDiscovery, String> {
     if title_directory.components().count() != 1
         || !matches!(
@@ -682,8 +680,6 @@ fn chapter_file_kind(path: &Path) -> Option<SourceKind> {
     let ext = path.extension()?.to_str()?;
     if ext.eq_ignore_ascii_case("cbz") || ext.eq_ignore_ascii_case("zip") {
         Some(SourceKind::Cbz)
-    } else if ext.eq_ignore_ascii_case("pdf") {
-        Some(SourceKind::Pdf)
     } else {
         None
     }
@@ -699,7 +695,7 @@ fn scan_chapter_entry(path: &Path) -> Result<ChapterCandidate, String> {
     {
         (kind, path.to_owned())
     } else {
-        return Err("Expected a chapter directory or CBZ/ZIP/PDF file".into());
+        return Err("Expected a chapter directory or CBZ/ZIP file".into());
     };
     let local = LocalManga::associate(kind, &source)?;
     let fingerprint = fingerprint_source(path, &source, kind)?;
@@ -742,9 +738,7 @@ fn scan_directory(path: &Path) -> Result<(SourceKind, PathBuf), String> {
         (true, None, 0) => Ok((SourceKind::Folder, path.to_owned())),
         (false, Some(raw), 0) => Ok((SourceKind::Folder, raw)),
         (false, None, 1) => Ok(files.pop().unwrap()),
-        _ => Err(
-            "Expected exactly one source: direct images, raw folder, or CBZ/ZIP/PDF file".into(),
-        ),
+        _ => Err("Expected exactly one source: direct images, raw folder, or CBZ/ZIP file".into()),
     }
 }
 
@@ -759,7 +753,7 @@ fn fingerprint_source(
     if (!chapter_metadata.is_dir() && !(chapter == source && chapter_metadata.is_file()))
         || match kind {
             SourceKind::Folder => !metadata.is_dir(),
-            SourceKind::Cbz | SourceKind::Pdf => !metadata.is_file(),
+            SourceKind::Cbz => !metadata.is_file(),
         }
     {
         return Err("Source changed while scanning".into());
@@ -800,6 +794,13 @@ mod tests {
     }
 
     #[test]
+    fn chapter_file_kind_accepts_only_cbz_and_zip() {
+        assert_eq!(chapter_file_kind(Path::new("1.CBZ")), Some(SourceKind::Cbz));
+        assert_eq!(chapter_file_kind(Path::new("2.zip")), Some(SourceKind::Cbz));
+        assert_eq!(chapter_file_kind(Path::new("3.pdf")), None);
+    }
+
+    #[test]
     fn chapter_archive_round_trips_and_invalid_files_are_not_replaced() {
         let dir = std::env::temp_dir().join(format!(
             "zanui-chapter-archive-{}-{}",
@@ -814,7 +815,7 @@ mod tests {
                 collection.register(1, "Manga", Some(3))?;
                 let manga = collection.entries.get_mut(&1).unwrap();
                 manga.cover_url = Some("https://example.com/cover.png".into());
-                for (index, source) in [SourceKind::Folder, SourceKind::Cbz, SourceKind::Pdf]
+                for (index, source) in [SourceKind::Folder, SourceKind::Cbz]
                     .into_iter()
                     .enumerate()
                 {

@@ -9,7 +9,7 @@ pub mod library;
 pub mod local_manga;
 pub mod manga_pages;
 pub mod manga_plugins;
-pub mod pdf_manga;
+
 pub mod persistence;
 pub mod rate_limit;
 pub mod settings;

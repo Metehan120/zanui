@@ -25,7 +25,7 @@ cargo run --release --locked
 
 - **CPU:** `x86_64` builds require an **x86-64-v3** CPU, including AVX2, BMI2, and FMA. Other architectures don’t use that baseline.
 - **Network:** AniList browsing and online manga need a connection. Local tracking and reading don’t require sign-in.
-- **PDF support:** Install Poppler and make sure `pdfinfo` and `pdftoppm` are on `PATH`.
+
 
 [Build and allocator options](BUILDING.md)
 
@@ -65,7 +65,7 @@ Track episodes, chapters, volumes, scores, and notes. Organize titles into custo
 
 ### Read in the same app
 
-Link image folders, CBZ/ZIP archives, or PDFs to chapters and resume at the page you left off. Read one page at a time or use a continuous **Webtoon** layout. Online reading uses the same reader with provider plugins you install and approve.
+Link image folders or CBZ/ZIP archives to chapters and resume at the page you left off. Read one page at a time or use a continuous **Webtoon** layout. Online reading uses the same reader with provider plugins you install and approve.
 
 ### Make it yours
 

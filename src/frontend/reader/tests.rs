@@ -439,10 +439,10 @@ fn reader_renders_and_escape_closes_it() {
     assert!(!reader.is_open());
 }
 #[test]
-fn file_picker_preserves_source_kind_for_replacement() {
+fn chapter_picker_preserves_source_kind_for_replacement() {
     for (kind, path) in [
+        (SourceKind::Folder, "/chapter"),
         (SourceKind::Cbz, "/chapter.zip"),
-        (SourceKind::Pdf, "/chapter.pdf"),
     ] {
         let mut reader = Reader::default();
         reader.visible = true;
