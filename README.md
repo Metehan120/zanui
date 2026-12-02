@@ -10,6 +10,8 @@ ZanUI uses a **native desktop UI** built in Rust with `egui` and rendered throug
 
 [Build and run](#build-and-run) · [Highlights](#highlights) · [All features](FEATURES.md) · [Provider plugin guide](PROVIDERS.md)
 
+![ZanUI’s dark Home screen with the spotlight banner and trending titles](docs/screenshots/home-dark.webp)
+
 ## Build and run
 
 From the repository root, with a recent stable Rust toolchain and a graphics driver compatible with `wgpu`:
