@@ -360,8 +360,7 @@ impl Zanui {
         let current = month_start(today);
         let month = state.month.unwrap_or(current);
         state.set_month(month);
-        let mut open = None;
-        widgets::contextual_panel(ui)
+        let open = widgets::contextual_panel(ui)
             .inner_margin(10)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -437,7 +436,7 @@ impl Zanui {
                 if target != month {
                     state.set_month(target);
                     ui.ctx().request_repaint();
-                    return;
+                    return None;
                 }
                 widgets::divider(ui);
                 let visible = ui.is_rect_visible(egui::Rect::from_min_size(
@@ -447,21 +446,19 @@ impl Zanui {
                 if visible {
                     ui.ctx().request_repaint_after(CHECK_CLOCK);
                 }
-                if visible
-                    && state.scope == Scope::All
-                    && !self.refreshing_cache
-                    && state.pending.is_none()
-                    && state.check_after.is_none_or(|due| instant >= due)
-                {
-                    state.start(ui.ctx(), &self.runtime, month, Load::Automatic);
-                } else if visible
-                    && state.scope == Scope::Library
-                    && self.workspace.ready
-                    && !self.refreshing_cache
-                    && !state.cache_checked
-                    && state.pending.is_none()
-                {
-                    state.start(ui.ctx(), &self.runtime, month, Load::CacheOnly);
+                if visible && !self.refreshing_cache && state.pending.is_none() {
+                    let load = match state.scope {
+                        Scope::All if state.check_after.is_none_or(|due| instant >= due) => {
+                            Some(Load::Automatic)
+                        }
+                        Scope::Library if self.workspace.ready && !state.cache_checked => {
+                            Some(Load::CacheOnly)
+                        }
+                        _ => None,
+                    };
+                    if let Some(load) = load {
+                        state.start(ui.ctx(), &self.runtime, month, load);
+                    }
                 }
                 if state.scope == Scope::All {
                     if state.pending.is_some() {
@@ -487,8 +484,9 @@ impl Zanui {
                     self.workspace.library_revision(),
                     month,
                 );
-                open = calendar_grid(ui, &mut self.images, state, month, today);
-            });
+                calendar_grid(ui, &mut self.images, state, month, today)
+            })
+            .inner;
         if let Some(page) = open {
             self.open(ui.ctx(), page);
         }

@@ -1,10 +1,11 @@
-use super::data::{BrowseFilters, BrowseMedia, Feed, Request, genre_label, season_label};
+use super::data::{BrowseFilters, BrowseMedia, Feed, GENRES, Request, genre_label, season_label};
 use super::theme::{ACCENT, BACKGROUND, SURFACE};
 use super::widgets::{catalog_controls, panel, segmented};
 use super::{List, MUTED, Zanui};
 use crate::frontend::i18n::tr;
 use crate::frontend::widgets::button as feedback_button;
 
+use anilist_moe::enums::media::MediaSeason;
 use eframe::egui::{self, RichText, vec2};
 use std::{
     hash::{BuildHasher, RandomState},
@@ -45,11 +46,11 @@ fn random_candidate(
     let allowed = |page: &&Arc<AnimePage>| include_adult || page.is_adult == Some(false);
     let eligible = items.iter().filter(allowed);
     let count = eligible.clone().count();
-    let avoid_repeat = count > 1 && eligible.clone().any(|page| Some(page.id) == previous);
-    let count = count.checked_sub(usize::from(avoid_repeat))?;
     if count == 0 {
         return None;
     }
+    let avoid_repeat = count > 1 && eligible.clone().any(|page| Some(page.id) == previous);
+    let count = count - usize::from(avoid_repeat);
     eligible
         .filter(|page| !avoid_repeat || Some(page.id) != previous)
         .nth((draw % count as u64) as usize)
@@ -82,10 +83,23 @@ fn discover_copy(feed: Feed, media: BrowseMedia) -> (&'static str, &'static str)
     }
 }
 
+fn preset_genre(genre: &str) -> String {
+    if genre != "Hentai" && GENRES.contains(&genre) {
+        genre.to_owned()
+    } else {
+        String::new()
+    }
+}
+
 impl Zanui {
     fn advanced_discover_filter_count(&self) -> usize {
         usize::from(self.discover_filters.status.is_some())
             + usize::from(self.discover_filters.minimum_score > 0)
+    }
+
+    fn discover_season(&self) -> Option<MediaSeason> {
+        self.season
+            .filter(|_| self.discover_filters.media == BrowseMedia::Anime)
     }
 
     pub(super) fn discover_request(&self) -> Request {
@@ -93,11 +107,7 @@ impl Zanui {
             feed: self.feed,
             filters: self.discover_filters.clone(),
             genre: (!self.genre.is_empty()).then(|| self.genre.clone()),
-            season: if self.discover_filters.media == BrowseMedia::Anime {
-                self.season
-            } else {
-                None
-            },
+            season: self.discover_season(),
             year: self.filter_year.then_some(self.year),
             include_adult: self.include_adult,
         }
@@ -126,17 +136,11 @@ impl Zanui {
                 Feed::TopRated => DiscoverFeed::TopRated,
                 Feed::Upcoming => DiscoverFeed::Upcoming,
             },
-            genre: if self.genre != "Hentai" && super::data::GENRES.contains(&self.genre.as_str()) {
-                self.genre.clone()
-            } else {
-                String::new()
-            },
+            genre: preset_genre(&self.genre),
             format: self.discover_filters.format,
             status: self.discover_filters.status,
             sort: self.discover_filters.sort,
-            season: (self.discover_filters.media == BrowseMedia::Anime)
-                .then_some(self.season)
-                .flatten(),
+            season: self.discover_season(),
             year: self.filter_year.then_some(self.year),
             minimum_score: self.discover_filters.minimum_score,
         }
@@ -167,12 +171,7 @@ impl Zanui {
             sort: preset.sort.map(|sort| media.sort(sort)),
             minimum_score: preset.minimum_score,
         };
-        self.genre =
-            if preset.genre != "Hentai" && super::data::GENRES.contains(&preset.genre.as_str()) {
-                preset.genre.clone()
-            } else {
-                String::new()
-            };
+        self.genre = preset_genre(&preset.genre);
         self.season = if preset.manga { None } else { preset.season };
         self.filter_year = preset.year.is_some();
         if let Some(year) = preset.year {
@@ -396,8 +395,9 @@ impl Zanui {
         super::jumps::anchor(ui, super::jumps::Jump::DiscoverFilters);
         self.discover_filter_bar(ui);
 
-        if self.discover_request() != before {
-            self.discover(ui.ctx());
+        let request = self.discover_request();
+        if request != before {
+            self.load(ui.ctx(), List::Discover, request, false);
         }
         ui.add_space(28.0);
         ui.heading(
@@ -413,9 +413,7 @@ impl Zanui {
             if !self.genre.is_empty() {
                 super::widgets::pill(ui, genre_label(&self.genre));
             }
-            if self.discover_filters.media == BrowseMedia::Anime
-                && let Some(season) = self.season
-            {
+            if let Some(season) = self.discover_season() {
                 ui.label(RichText::new(season_label(season)).small().color(MUTED()));
             }
             if self.filter_year {

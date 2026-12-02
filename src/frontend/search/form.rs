@@ -4,12 +4,41 @@ use crate::frontend::{
     ACCENT, MUTED,
     data::{BrowseMedia, SearchSpec},
     i18n::tr,
-    widgets::catalog_controls::{
-        choice, genre_picker, search_field, search_sort_choices, season_choices,
+    widgets::{
+        Icon, action,
+        catalog_controls::{
+            choice, genre_picker, search_field, search_sort_choices, season_choices,
+        },
     },
 };
 
-pub(super) fn title_input(
+pub(super) fn title_controls(
+    ui: &mut egui::Ui,
+    query: &mut String,
+    media: BrowseMedia,
+) -> (egui::Response, bool) {
+    let mut draw = |ui: &mut egui::Ui, width, stacked| {
+        let response = title_input(ui, query, width, media);
+        let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if stacked {
+            ui.add_space(8.0);
+        }
+        let clicked = action(ui, Icon::Search, tr!(search), true).clicked();
+        (response, submitted || clicked)
+    };
+    let width = ui.available_width();
+    if width < 440.0 {
+        draw(ui, width, true)
+    } else {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            draw(ui, width - 110.0, false)
+        })
+        .inner
+    }
+}
+
+fn title_input(
     ui: &mut egui::Ui,
     query: &mut String,
     width: f32,

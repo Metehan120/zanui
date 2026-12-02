@@ -113,8 +113,7 @@ impl TimeoutNotice {
             return;
         }
         let width = (ctx.content_rect().width() - 48.0).clamp(120.0, 340.0);
-        let mut close = false;
-        egui::Window::new(timeout_title())
+        let popup = egui::Window::new(timeout_title())
             .id(egui::Id::unique("request-timeout-notification"))
             .title_bar(false)
             .resizable(false)
@@ -132,30 +131,33 @@ impl TimeoutNotice {
             )
             .show(ctx, |ui| {
                 ui.set_max_width(width);
-                ui.horizontal(|ui| {
-                    close = ui
-                        .scope(|ui| {
-                            ui.spacing_mut().button_padding = egui::Vec2::ZERO;
-                            ui.add_sized(
-                                [28.0, 28.0],
-                                egui::Button::new(
-                                    RichText::new("×")
-                                        .size(22.0)
-                                        .color(egui::Color32::from_rgb(245, 115, 115)),
+                let close = ui
+                    .horizontal(|ui| {
+                        let close = ui
+                            .scope(|ui| {
+                                ui.spacing_mut().button_padding = egui::Vec2::ZERO;
+                                ui.add_sized(
+                                    [28.0, 28.0],
+                                    egui::Button::new(
+                                        RichText::new("×")
+                                            .size(22.0)
+                                            .color(egui::Color32::from_rgb(245, 115, 115)),
+                                    )
+                                    .fill(egui::Color32::from_rgba_unmultiplied(235, 105, 105, 12))
+                                    .stroke(egui::Stroke::new(
+                                        1.0_f32,
+                                        egui::Color32::from_rgba_unmultiplied(235, 105, 105, 85),
+                                    ))
+                                    .corner_radius(7),
                                 )
-                                .fill(egui::Color32::from_rgba_unmultiplied(235, 105, 105, 12))
-                                .stroke(egui::Stroke::new(
-                                    1.0_f32,
-                                    egui::Color32::from_rgba_unmultiplied(235, 105, 105, 85),
-                                ))
-                                .corner_radius(7),
-                            )
-                            .on_hover_text(tr!(dismiss_notification))
-                            .clicked()
-                        })
-                        .inner;
-                    ui.label(RichText::new(timeout_title()).strong().color(TEXT()));
-                });
+                                .on_hover_text(tr!(dismiss_notification))
+                                .clicked()
+                            })
+                            .inner;
+                        ui.label(RichText::new(timeout_title()).strong().color(TEXT()));
+                        close
+                    })
+                    .inner;
                 ui.add_space(10.0);
                 ui.label(RichText::new(timeout_message()).color(MUTED()));
                 ui.add_space(6.0);
@@ -164,8 +166,9 @@ impl TimeoutNotice {
                         .small()
                         .color(MUTED()),
                 );
+                close
             });
-        if close {
+        if popup.is_some_and(|response| response.inner == Some(true)) {
             self.open = false;
         }
     }

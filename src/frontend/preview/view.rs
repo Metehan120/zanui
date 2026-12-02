@@ -123,12 +123,13 @@ impl Preview {
                         close = widgets::tertiary(ui, tr!(close))
                             .on_hover_text(tr!(close_preview_esc))
                             .clicked();
-                        if matches!(target, Target::Cast { .. }) {
-                            open_full = widgets::primary(ui, tr!(open_characters_page)).clicked();
-                        }
-                        if !matches!(target, Target::Staff { .. } | Target::Cast { .. }) {
-                            open_full = widgets::primary(ui, tr!(open_full_page)).clicked();
-                        }
+                        open_full = match &target {
+                            Target::Cast { .. } => {
+                                widgets::primary(ui, tr!(open_characters_page)).clicked()
+                            }
+                            Target::Staff { .. } => false,
+                            _ => widgets::primary(ui, tr!(open_full_page)).clicked(),
+                        };
                         if let Target::Anime(page) = &target {
                             characters = widgets::secondary(ui, tr!(meet_the_characters))
                                 .navigation_clicked()
@@ -426,11 +427,7 @@ impl Preview {
         glass_cards: bool,
         can_save_artwork: bool,
     ) -> (Option<AnimePage>, Option<(ArtworkImage, ArtworkAction)>) {
-        let portrait = if character.image.trim().is_empty() {
-            ImageType::Missing
-        } else {
-            ImageType::ImageUrl(character.image.clone())
-        };
+        let portrait = data::entry_artwork(&character.image);
         let width = ui.available_width().clamp(1.0, 128.0);
         let name = characters::spoiler_text(&character.name, self.show_spoilers);
         let mut artwork_action = None;
@@ -635,18 +632,14 @@ impl Preview {
         glass_cards: bool,
     ) -> Option<AnimePage> {
         let mut selected = None;
-        if self
-            .relations
-            .iter()
-            .all(|state| state.items.is_empty() && !state.loading && state.error.is_none())
-        {
+        if !self.relations.iter().any(super::RelationState::is_visible) {
             return None;
         }
         ui.add_space(12.0);
         ui.heading(tr!(prequel_sequel));
         for (index, label) in [tr!(prequel), tr!(sequel)].into_iter().enumerate() {
             let state = &self.relations[index];
-            if state.items.is_empty() && !state.loading && state.error.is_none() {
+            if !state.is_visible() {
                 continue;
             }
             let mut label_width = None;

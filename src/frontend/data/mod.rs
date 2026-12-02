@@ -15,6 +15,10 @@ use zanui::backend::{
     library::Entry,
 };
 
+pub(super) fn nonzero_media_id(id: usize) -> Option<u32> {
+    u32::try_from(id).ok().filter(|&id| id != 0)
+}
+
 pub(super) fn entry_artwork(url: &str) -> ImageType {
     if url.trim().is_empty() {
         ImageType::Missing

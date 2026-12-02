@@ -9,13 +9,13 @@ use zanui::backend::{
 
 use super::super::{
     ACCENT, GOLD, MUTED,
-    data::checked_anilist_url,
+    data::{checked_anilist_url, entry_artwork},
     detail::Artwork,
     images::Images,
     widgets::{contextual_panel, page_header},
 };
 use super::CharacterBrowser;
-use super::widgets::{CARD_GAP, artwork, card_layout, loading, note, portrait_card, retry_panel};
+use super::widgets::{CARD_GAP, card_layout, loading, note, portrait_card, retry_panel};
 
 impl CharacterBrowser {
     pub(super) fn show_detail(
@@ -29,7 +29,7 @@ impl CharacterBrowser {
         let header = contextual_panel(ui).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let portrait_width = ui.available_width().clamp(1.0, 176.0);
-            let source = artwork(&character.image);
+            let source = entry_artwork(&character.image);
             let mut portrait = |ui: &mut egui::Ui| {
                 let response = images.paint_with_radius(
                     ui,
@@ -155,7 +155,7 @@ pub(in crate::frontend) fn anime_placeholder(media: &CharacterMedia) -> AnimePag
         title_english: media.title_english.clone(),
         title_romaji: media.title_romaji.clone(),
         title_native: media.title_native.clone(),
-        image: artwork(&media.image),
+        image: entry_artwork(&media.image),
         ..Default::default()
     }
 }

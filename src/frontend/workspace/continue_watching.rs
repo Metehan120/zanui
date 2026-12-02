@@ -2,6 +2,7 @@ use super::{Message, Workspace};
 use crate::frontend::widgets::ComboBoxRipple;
 use crate::frontend::{
     ACCENT, MUTED, TEXT,
+    collection::library_title,
     data::{entry_artwork, entry_page},
     eyebrow,
     images::Images,
@@ -85,16 +86,28 @@ fn watch_next(manga: bool, next: u32) -> String {
     }
 }
 
-fn airing_countdown(entry: &Entry, now: u64) -> Option<String> {
+fn airing_countdown(entry: &Entry, now: u64) -> Option<(String, u64)> {
     if entry.is_manga() {
         return None;
     }
     let next = entry.next_airing.as_ref()?;
     (next.episode > 0 && next.airing_at > i64::try_from(now).unwrap_or(i64::MAX)).then(|| {
-        tr!(watch_next_airing;
+        let text = tr!(watch_next_airing;
             crate::frontend::anime_info::countdown(next.airing_at, now)
-        )
+        );
+        (text, next.airing_at as u64)
     })
+}
+
+fn watching_title_job(title: &str, width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::simple(
+        title.to_owned(),
+        egui::FontId::proportional(16.0),
+        TEXT(),
+        width,
+    );
+    job.wrap.max_rows = 2;
+    job
 }
 
 impl Workspace {
@@ -305,55 +318,7 @@ impl Workspace {
             .color(MUTED()),
         );
         ui.add_space(10.0);
-        let previous_sort = self.continue_watching_sort;
-        if !manga {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(tr!(sort_by)).small().color(MUTED()));
-                egui::ComboBox::from_id_salt("continue-watching-sort")
-                    .width(190.0)
-                    .selected_text(watch_sort_label(self.continue_watching_sort))
-                    .show_ui_with_ripple(ui, |ui| {
-                        for sort in ContinueWatchingSort::ALL {
-                            ui.selectable_value(
-                                &mut self.continue_watching_sort,
-                                sort,
-                                watch_sort_label(sort),
-                            );
-                        }
-                    })
-                    .response
-                    .on_hover_text(match self.continue_watching_sort {
-                        ContinueWatchingSort::LatestEpisode => tr!(watch_sort_release_hint),
-                        ContinueWatchingSort::LatestWatched => tr!(watch_sort_watched_hint),
-                        ContinueWatchingSort::Trending => tr!(watch_sort_trending_hint),
-                    });
-                if self.continue_watching_sort != ContinueWatchingSort::LatestWatched
-                    && self.watching_metadata.loading
-                {
-                    ui.spinner();
-                }
-            });
-            if previous_sort != self.continue_watching_sort {
-                self.refresh_watching_metadata(ui.ctx());
-            }
-            if self.continue_watching_sort != ContinueWatchingSort::LatestWatched {
-                if let Some(error) = &self.watching_metadata.error {
-                    ui.label(
-                        RichText::new(tr!(watch_ranking_failed))
-                            .small()
-                            .color(MUTED()),
-                    )
-                    .on_hover_text(error);
-                } else if self.watching_metadata.items.is_empty() && self.watching_metadata.loading
-                {
-                    ui.label(
-                        RichText::new(tr!(watch_ranking_loading))
-                            .small()
-                            .color(MUTED()),
-                    );
-                }
-            }
-        }
+        let sort_changed = !manga && self.watching_sort_picker(ui);
         ui.add_space(16.0);
         let mut entries: Vec<_> = self
             .library
@@ -383,7 +348,7 @@ impl Workspace {
         let mut limit = ui
             .data(|data| data.get_temp::<usize>(limit_id))
             .unwrap_or(10);
-        if previous_sort != self.continue_watching_sort {
+        if sort_changed {
             limit = 10;
         }
         let columns = ((ui.available_width() + 14.0) / 374.0)
@@ -437,6 +402,59 @@ impl Workspace {
         open
     }
 
+    fn watching_sort_picker(&mut self, ui: &mut egui::Ui) -> bool {
+        let previous_sort = self.continue_watching_sort;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr!(sort_by)).small().color(MUTED()));
+            egui::ComboBox::from_id_salt("continue-watching-sort")
+                .width(190.0)
+                .selected_text(watch_sort_label(self.continue_watching_sort))
+                .show_ui_with_ripple(ui, |ui| {
+                    for sort in ContinueWatchingSort::ALL {
+                        ui.selectable_value(
+                            &mut self.continue_watching_sort,
+                            sort,
+                            watch_sort_label(sort),
+                        );
+                    }
+                })
+                .response
+                .on_hover_text(match self.continue_watching_sort {
+                    ContinueWatchingSort::LatestEpisode => tr!(watch_sort_release_hint),
+                    ContinueWatchingSort::LatestWatched => tr!(watch_sort_watched_hint),
+                    ContinueWatchingSort::Trending => tr!(watch_sort_trending_hint),
+                });
+            if self.continue_watching_sort != ContinueWatchingSort::LatestWatched
+                && self.watching_metadata.loading
+            {
+                ui.spinner();
+            }
+        });
+        let changed = previous_sort != self.continue_watching_sort;
+        if changed {
+            self.refresh_watching_metadata(ui.ctx());
+        }
+        if self.continue_watching_sort == ContinueWatchingSort::LatestWatched {
+            return changed;
+        }
+        let metadata = &self.watching_metadata;
+        if let Some(error) = &metadata.error {
+            ui.label(
+                RichText::new(tr!(watch_ranking_failed))
+                    .small()
+                    .color(MUTED()),
+            )
+            .on_hover_text(error);
+        } else if metadata.items.is_empty() && metadata.loading {
+            ui.label(
+                RichText::new(tr!(watch_ranking_loading))
+                    .small()
+                    .color(MUTED()),
+            );
+        }
+        changed
+    }
+
     fn watching_header_height(
         &self,
         ui: &egui::Ui,
@@ -451,33 +469,11 @@ impl Workspace {
             entries
                 .iter()
                 .map(|item| {
-                    let title = self.title_language.select(
-                        &item.title,
-                        item.title_english.as_deref(),
-                        item.title_romaji.as_deref(),
-                        item.title_native.as_deref(),
-                    );
-                    let mut job = egui::text::LayoutJob::simple(
-                        title.to_owned(),
-                        egui::FontId::proportional(16.0),
-                        TEXT(),
-                        content_width,
-                    );
-                    job.wrap.max_rows = 2;
+                    let title = library_title(item, self.title_language);
+                    let job = watching_title_job(title, content_width);
                     let mut height = fonts.layout_job(job).size().y + 8.0;
-                    for (text, size) in [
-                        (watch_next(manga, item.progress.saturating_add(1)), 13.0),
-                        (
-                            if manga {
-                                tr!(library_rereading)
-                            } else {
-                                tr!(watch_rewatching)
-                            }
-                            .to_owned(),
-                            11.0,
-                        ),
-                    ] {
-                        height += fonts
+                    let mut line_height = |text, size| {
+                        fonts
                             .layout(
                                 text,
                                 egui::FontId::proportional(size),
@@ -486,19 +482,17 @@ impl Workspace {
                             )
                             .size()
                             .y
-                            + ui.spacing().item_spacing.y;
-                    }
-                    if let Some(text) = airing_countdown(item, now) {
-                        height += fonts
-                            .layout(
-                                text,
-                                egui::FontId::proportional(12.0),
-                                TEXT(),
-                                content_width,
-                            )
-                            .size()
-                            .y
-                            + ui.spacing().item_spacing.y;
+                            + ui.spacing().item_spacing.y
+                    };
+                    height += line_height(watch_next(manga, item.progress.saturating_add(1)), 13.0);
+                    let repeating = if manga {
+                        tr!(library_rereading)
+                    } else {
+                        tr!(watch_rewatching)
+                    };
+                    height += line_height(repeating.to_owned(), 11.0);
+                    if let Some((text, _)) = airing_countdown(item, now) {
+                        height += line_height(text, 12.0);
                     }
                     (height + 24.0).max(94.0)
                 })
@@ -515,12 +509,7 @@ impl Workspace {
         header_height: f32,
         now: u64,
     ) -> Option<AnimePage> {
-        let title = self.title_language.select(
-            &entry.title,
-            entry.title_english.as_deref(),
-            entry.title_romaji.as_deref(),
-            entry.title_native.as_deref(),
-        );
+        let title = library_title(entry, self.title_language);
         let manga = entry.is_manga();
         let action_labels = if manga {
             [tr!(watch_chapter_minus), tr!(watch_chapter_plus)]
@@ -562,13 +551,7 @@ impl Workspace {
                     egui::Layout::top_down(egui::Align::LEFT),
                     |ui| {
                         ui.set_width(content_width);
-                        let mut job = egui::text::LayoutJob::simple(
-                            title.to_owned(),
-                            egui::FontId::proportional(16.0),
-                            TEXT(),
-                            content_width,
-                        );
-                        job.wrap.max_rows = 2;
+                        let mut job = watching_title_job(title, content_width);
                         job.wrap.overflow_character = Some('…');
                         let label = ui
                             .add(egui::Label::new(job).wrap().sense(egui::Sense::click()))
@@ -595,14 +578,13 @@ impl Workspace {
                             .size(11.0)
                             .color(MUTED()),
                         );
-                        if let Some(text) = &countdown {
+                        if let Some((text, airing_at)) = &countdown {
                             ui.add(
                                 egui::Label::new(RichText::new(text).size(12.0).color(ACCENT()))
                                     .wrap(),
                             )
                             .on_hover_text(tr!(watch_airing_hint));
-                            let remaining = (entry.next_airing.as_ref().unwrap().airing_at as u64)
-                                .saturating_sub(now);
+                            let remaining = airing_at.saturating_sub(now);
                             ui.ctx()
                                 .request_repaint_after(Duration::from_secs(remaining.clamp(1, 60)));
                         }
@@ -639,22 +621,16 @@ impl Workspace {
                 );
             });
             ui.add_space(10.0);
-            let progress = total.map_or_else(
-                || {
-                    if manga {
-                        tr!(watch_chapters_read; entry.progress)
-                    } else {
-                        tr!(watch_episodes_watched; entry.progress)
-                    }
-                },
-                |total| {
-                    if manga {
-                        tr!(watch_chapters_read_total; entry.progress, total = total)
-                    } else {
-                        tr!(watch_episodes_watched_total; entry.progress, total = total)
-                    }
-                },
-            );
+            let progress = match (manga, total) {
+                (true, Some(total)) => {
+                    tr!(watch_chapters_read_total; entry.progress, total = total)
+                }
+                (true, None) => tr!(watch_chapters_read; entry.progress),
+                (false, Some(total)) => {
+                    tr!(watch_episodes_watched_total; entry.progress, total = total)
+                }
+                (false, None) => tr!(watch_episodes_watched; entry.progress),
+            };
             let remaining = total.map_or_else(
                 || tr!(watch_ongoing).to_owned(),
                 |total| {
@@ -1192,7 +1168,11 @@ mod tests {
                 episode: 9,
                 airing_at,
             });
-            assert_eq!(airing_countdown(&entry, 1000).as_deref(), expected);
+            let countdown = airing_countdown(&entry, 1000);
+            assert_eq!(
+                countdown.as_ref().map(|(text, at)| (text.as_str(), *at)),
+                expected.map(|text| (text, airing_at as u64)),
+            );
         }
         let json = serde_json::to_string(&entry).unwrap();
         let restored: Entry = serde_json::from_str(&json).unwrap();

@@ -10,12 +10,11 @@ use zanui::backend::{
 
 use super::super::{
     ACCENT, GOLD, MUTED, TEXT,
+    data::library_status_label,
     widgets::{contextual_panel, page_header},
 };
 use super::{
-    metadata::{
-        recorded_progress, recorded_volumes, status_index, status_label, title, valid_score,
-    },
+    metadata::{recorded_progress, recorded_volumes, status_index, title, valid_score},
     widgets::{CARD_GAP, empty_state, grid_layout, status_color},
 };
 
@@ -272,7 +271,7 @@ fn status_panel(ui: &mut egui::Ui, stats: &Statistics, total: usize) {
         for (index, status) in ListStatus::ALL.into_iter().enumerate() {
             labeled_bar(
                 ui,
-                status_label(status, None),
+                library_status_label(status, None),
                 stats.statuses[index],
                 total,
                 status_color(status),

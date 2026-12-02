@@ -1,5 +1,4 @@
 use super::data::{self, Request};
-use super::images::Images;
 use super::theme::{ACCENT, BACKGROUND, GOLD, MUTED};
 use super::widgets;
 use super::widgets::{
@@ -8,257 +7,76 @@ use super::widgets::{
     library_add::{self, ChoiceLayout},
     pill, secondary,
 };
-use super::{List, Message, View, Zanui, markdown};
+use super::{List, View, Zanui, markdown};
 use crate::frontend::i18n::tr;
 
 use eframe::egui::{self, RichText, vec2};
 use std::sync::Arc;
 use std::time::Duration;
-use zanui::backend::{
-    anilist::RelationKind,
-    cache::{
-        AnimePage, ImageType, MediaKind,
-        image::{IMAGE_CACHE, ImageCache},
-    },
-};
+use zanui::backend::cache::{AnimePage, MediaKind};
 
-#[derive(Clone, Copy, Debug, Hash)]
-pub(super) enum Artwork {
-    Poster,
-    Banner,
-    Portrait,
-    Avatar,
-}
+mod artwork;
 
-#[derive(Clone)]
-pub(super) struct ArtworkImage {
-    kind: Artwork,
-    source: ImageType,
-    label: String,
-    filename: String,
-}
+pub(super) use artwork::{Artwork, ArtworkAction, ArtworkImage};
 
-impl ArtworkImage {
-    pub(super) fn new(kind: Artwork, source: &ImageType, label: &str, filename: String) -> Self {
-        Self {
-            kind,
-            source: source.clone(),
-            label: label.to_owned(),
-            filename,
-        }
-    }
-}
-
-fn artwork_command_id() -> egui::Id {
-    egui::Id::unique("standalone-artwork-command")
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ArtworkAction {
-    Enlarge,
-    Save,
-}
-
-impl Artwork {
-    fn source(self, page: &AnimePage) -> Option<&ImageType> {
-        if page.is_adult == Some(true) {
-            return None;
-        }
-        match self {
-            Self::Poster => Some(&page.image),
-            Self::Banner => page.banner.as_ref(),
-            Self::Portrait | Self::Avatar => None,
-        }
-        .filter(|source| !matches!(source, ImageType::Missing))
-    }
-
-    pub(super) fn inline_action(
-        self,
-        ui: &egui::Ui,
-        image: egui::Response,
-        source: &ImageType,
-        can_save: bool,
-    ) -> Option<ArtworkAction> {
-        let label = match self {
-            Self::Poster => tr!(view_larger_poster),
-            Self::Banner => tr!(view_larger_banner),
-            Self::Portrait | Self::Avatar => tr!(view_larger_image),
-        };
-        let (enlarge, save) = artwork_actions(ui, image, source, Some(label), can_save);
-        if save {
-            Some(ArtworkAction::Save)
-        } else if enlarge {
-            Some(ArtworkAction::Enlarge)
-        } else {
-            None
-        }
-    }
-
-    pub(super) fn title_inline_action(
-        self,
-        ui: &egui::Ui,
-        response: egui::Response,
-        page: &AnimePage,
-        can_save: bool,
-    ) -> Option<ArtworkAction> {
-        self.inline_action(ui, response, self.source(page)?, can_save)
-    }
-
-    pub(super) fn title_save_menu(
-        self,
-        response: &egui::Response,
-        page: &AnimePage,
-        can_save: bool,
-    ) {
-        if self.source(page).is_some()
-            && artwork_save_menu(response, can_save)
-            && let Some(image) = self.title_image(&response.ctx, page)
-        {
-            Self::queue(&response.ctx, image, ArtworkAction::Save);
-        }
-    }
-
-    pub(super) fn title_image(self, ctx: &egui::Context, page: &AnimePage) -> Option<ArtworkImage> {
-        let source = self.source(page)?;
-        let kind = match self {
-            Self::Poster => "poster",
-            Self::Banner => "banner",
-            _ => return None,
-        };
-        Some(ArtworkImage::new(
-            self,
-            source,
-            data::anime_title(ctx, page),
-            format!("anilist-{}-{kind}", page.id),
-        ))
-    }
-
-    pub(super) fn standalone(
-        self,
-        ui: &egui::Ui,
-        response: egui::Response,
-        source: &ImageType,
-        label: &str,
-        filename: impl FnOnce() -> String,
-    ) {
-        let busy = ui
-            .ctx()
-            .data(|data| data.get_temp::<bool>(egui::Id::unique("saving-artwork")))
-            .unwrap_or(false);
-        if let Some(action) = self.inline_action(ui, response, source, !busy) {
-            let image = ArtworkImage::new(self, source, label, filename());
-            Self::queue(ui.ctx(), image, action);
-        }
-    }
-
-    pub(super) fn queue(ctx: &egui::Context, image: ArtworkImage, action: ArtworkAction) {
-        ctx.data_mut(|data| data.insert_temp(artwork_command_id(), Some((image, action))));
-    }
-}
-
-fn artwork_actions(
-    ui: &egui::Ui,
-    image: egui::Response,
-    source: &ImageType,
-    enlarge_label: Option<&str>,
-    can_save: bool,
-) -> (bool, bool) {
-    if matches!(source, ImageType::Missing) || !ui.is_rect_visible(image.rect) {
-        return (false, false);
-    }
-    let sense = if enlarge_label.is_some() {
-        egui::Sense::click()
-    } else {
-        egui::Sense::CLICK
-    };
-    let response = ui.interact(image.rect, image.id.with("artwork-actions"), sense);
-    let save = artwork_save_menu(&response, can_save);
-    let enlarge = enlarge_label.is_some_and(|label| {
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
-        response.on_hover_text(label).clicked()
-    });
-    (enlarge, save)
-}
-
-fn artwork_save_menu(response: &egui::Response, can_save: bool) -> bool {
-    let mut save = false;
-    super::widgets::context_menu(response, |ui| {
-        if ui
-            .add_enabled(can_save, egui::Button::new(tr!(save_as)))
-            .clicked()
-        {
-            save = true;
-            ui.close();
-        }
-    });
-    save
-}
-
-async fn load_artwork_for_export(
-    cache: &ImageCache,
-    url: &str,
-) -> Result<(Vec<u8>, image::ImageFormat), String> {
-    let bytes = match cache
-        .cached_with_timestamp(url)
-        .await
-        .map_err(|err| err.to_string())?
-    {
-        Some((bytes, _)) => bytes,
-        None => super::request_timeout::run_background(cache.load(url)).await?,
-    };
-    let format = image::guess_format(&bytes).map_err(|_| tr!(artwork_format_unknown).to_owned())?;
-    Ok((bytes, format))
-}
-
-#[cfg(test)]
-mod artwork_export_tests {
-    use super::*;
-    use zanui::backend::cache::storage::Storage;
-
-    #[tokio::test]
-    async fn artwork_export_reads_original_bytes_without_altering_the_cache() {
-        let path =
-            std::env::temp_dir().join(format!("zanui-artwork-export-{}.redb", std::process::id()));
-        let storage = Arc::new(Storage::open_with_max_bytes(&path, 1024 * 1024).unwrap());
-        let cache = ImageCache::new(storage.clone());
-        let url = "https://s4.anilist.co/artwork.jpg";
-
-        let mut encoded = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::new_rgba8(2, 3)
-            .write_to(&mut encoded, image::ImageFormat::Png)
-            .unwrap();
-        let bytes = encoded.into_inner();
-        let key = format!("image:{url}");
-        assert!(storage.put(&key, &bytes, 1).unwrap());
-        let (export, format) = load_artwork_for_export(&cache, url).await.unwrap();
-        assert_eq!(format, image::ImageFormat::Png);
-        assert_eq!(export, bytes);
-        let stored = storage.get(&key).unwrap().unwrap();
-        assert_eq!(stored.bytes, bytes);
-        assert_eq!(stored.fetched_at, 1);
-        drop(cache);
-        drop(storage);
-        std::fs::remove_file(path).unwrap();
-    }
-}
-
-fn alternate_titles<'a>(main: &str, candidates: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
-    let mut titles = Vec::new();
+fn alternate_title_candidates<'a>(
+    main: &'a str,
+    page: &'a AnimePage,
+) -> impl Iterator<Item = &'a str> {
     let main = main.trim();
-    for title in candidates.into_iter().map(str::trim) {
-        if !title.is_empty() && title != main && !titles.contains(&title) {
+    page.title_romaji
+        .as_deref()
+        .into_iter()
+        .chain(page.title_native.as_deref())
+        .chain(page.title_english.as_deref())
+        .chain(page.synonyms.iter().map(String::as_str))
+        .map(str::trim)
+        .filter(move |title| !title.is_empty() && *title != main)
+}
+
+fn alternate_titles<'a>(candidates: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut titles = Vec::new();
+    for title in candidates {
+        if !titles.contains(&title) {
             titles.push(title);
         }
     }
     titles
 }
 
-fn inline_subtitle<'a>(titles: &[&'a str]) -> Option<&'a str> {
-    titles
-        .first()
-        .copied()
-        .filter(|title| title.split_whitespace().count() <= 12)
+fn inline_subtitle(title: &str) -> bool {
+    title.split_whitespace().count() <= 12
+}
+
+fn more_titles(ui: &mut egui::Ui, main: &str, page: &AnimePage) {
+    let response = ui.add(widgets::ripple_button(
+        egui::Button::new(RichText::new(tr!(more_titles)).size(12.0).color(MUTED()))
+            .frame(false)
+            .wrap_mode(egui::TextWrapMode::Extend),
+    ));
+    if !ui.is_enabled() {
+        return;
+    }
+    let viewport = ui.ctx().content_rect();
+    let frame = widgets::glass_panel();
+    let margins = frame.total_margin().sum();
+    let width = (viewport.width() - 32.0 - margins.x).clamp(1.0, 360.0);
+    egui::Popup::menu(&response)
+        .frame(frame)
+        .width(width)
+        .show(|ui| {
+            ui.set_max_width(width);
+            egui::ScrollArea::vertical()
+                .max_height((viewport.height() - 64.0 - margins.y).max(1.0))
+                .show(ui, |ui| {
+                    ui.set_max_width(width);
+                    for title in alternate_titles(alternate_title_candidates(main, page)) {
+                        ui.add(
+                            egui::Label::new(RichText::new(title).size(12.0).color(MUTED())).wrap(),
+                        );
+                    }
+                });
+        });
 }
 
 #[cfg(test)]
@@ -268,62 +86,51 @@ mod alternate_title_tests {
     #[test]
     fn subtitle_threshold_counts_whitespace_words() {
         let twelve = "one two three four five six seven eight nine ten eleven twelve";
-        assert_eq!(inline_subtitle(&[twelve]), Some(twelve));
-        assert_eq!(
-            inline_subtitle(&["one\t two\nthree"]),
-            Some("one\t two\nthree")
-        );
-        assert_eq!(
-            inline_subtitle(&[
-                "one two three four five six seven eight nine ten eleven twelve thirteen"
-            ]),
-            None
-        );
-        assert_eq!(inline_subtitle(&[]), None);
+        assert!(inline_subtitle(twelve));
+        assert!(inline_subtitle("one\t two\nthree"));
+        assert!(!inline_subtitle(
+            "one two three four five six seven eight nine ten eleven twelve thirteen"
+        ));
     }
 
     #[test]
     fn popup_preserves_hidden_subtitle_and_variants_without_synonyms() {
         let long = "one two three four five six seven eight nine ten eleven twelve thirteen";
-        let romaji = Some(format!("  {long}  "));
-        let native = Some(" Native title ");
-        let english = Some("Main title");
-        let synonyms: Vec<String> = Vec::new();
-        let titles = alternate_titles(
-            " Main title ",
-            romaji
-                .as_deref()
-                .into_iter()
-                .chain(native)
-                .chain(english)
-                .chain(synonyms.iter().map(String::as_str)),
+        let page = AnimePage {
+            title_romaji: Some(format!("  {long}  ")),
+            title_native: Some(" Native title ".into()),
+            title_english: Some("Main title".into()),
+            ..Default::default()
+        };
+        let candidates = || alternate_title_candidates(" Main title ", &page);
+        assert_eq!(
+            candidates().next().filter(|title| inline_subtitle(title)),
+            None
         );
-        assert_eq!(inline_subtitle(&titles), None);
-        assert_eq!(titles, vec![long, "Native title"]);
+        assert_eq!(alternate_titles(candidates()), vec![long, "Native title"]);
     }
 
     #[test]
     fn popup_trims_deduplicates_and_excludes_empty_and_main_titles() {
+        let page = AnimePage {
+            synonyms: [
+                "Main",
+                "  ",
+                " Alternate ",
+                "Alternate",
+                "Native",
+                " Native ",
+                "",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            ..Default::default()
+        };
         assert_eq!(
-            alternate_titles(
-                " Main ",
-                [
-                    "Main",
-                    "  ",
-                    " Alternate ",
-                    "Alternate",
-                    "Native",
-                    " Native ",
-                    ""
-                ]
-            ),
+            alternate_titles(alternate_title_candidates(" Main ", &page)),
             vec!["Alternate", "Native"]
         );
     }
-}
-
-fn detail_anilist_id(source: usize) -> Option<u32> {
-    u32::try_from(source).ok().filter(|&id| id != 0)
 }
 
 fn removal_notice_remaining(removed_at: u64, now: Duration) -> Option<Duration> {
@@ -358,10 +165,10 @@ mod removal_notice_tests {
 
 impl Zanui {
     pub(super) fn detail_tools(&mut self, ui: &mut egui::Ui, page: &AnimePage) {
-        let entry = u32::try_from(page.id)
-            .ok()
+        let id = u32::try_from(page.id).ok();
+        let entry = id
             .and_then(|id| self.workspace.library.entry(id))
-            .cloned();
+            .map(|entry| (entry.media_id, entry.favorite));
 
         let manga = page.media_type == Some(MediaKind::Manga);
         ui.horizontal_wrapped(|ui| {
@@ -370,19 +177,19 @@ impl Zanui {
                 self.detail_read_menu(ui, page);
             }
 
-            if let Some(entry) = &entry {
+            if let Some((media_id, favorite)) = entry {
                 let edit = action(ui, Icon::Library, tr!(editor_edit_library_entry), !manga);
                 if edit.clicked() {
-                    self.workspace.collection.edit_at(entry.media_id, edit.rect);
+                    self.workspace.collection.edit_at(media_id, edit.rect);
                 }
                 if !manga
                     && favorite_toggle(
                         ui,
-                        entry.favorite,
+                        favorite,
                         FavoriteButton::Labeled {
                             emphasize_saved: false,
                         },
-                        if entry.favorite {
+                        if favorite {
                             tr!(favorited)
                         } else {
                             tr!(favorite)
@@ -391,15 +198,13 @@ impl Zanui {
                     )
                     .clicked()
                 {
-                    if let Some(local) = self.workspace.library.entry_mut(entry.media_id) {
+                    if let Some(local) = self.workspace.library.entry_mut(media_id) {
                         local.favorite = !local.favorite;
                     }
                     self.workspace.changed();
                 }
-            }
-            if entry.is_none() {
-                let removal_notice = u32::try_from(page.id)
-                    .ok()
+            } else {
+                let removal_notice = id
                     .and_then(|id| self.workspace.library.removed.get(&id))
                     .and_then(|stamp| {
                         let now = std::time::SystemTime::now()
@@ -424,14 +229,15 @@ impl Zanui {
                 {
                     self.workspace.add_direct(page, without_sync);
                 }
+                let add_width = add.rect.width();
                 let trigger = if without_sync.is_some() {
                     ui.add_enabled(enabled, egui::Button::new("▾"))
                         .on_hover_text(tr!(choose_how_to_add))
                 } else {
-                    add.clone()
+                    add
                 };
                 let frame = egui::Frame::popup(ui.style());
-                let width = add.rect.width().min(ui.ctx().content_rect().width());
+                let width = add_width.min(ui.ctx().content_rect().width());
                 let inner_width = (width - frame.total_margin().sum().x).max(0.0);
                 // Popup's Area supplies the theme-timed opening fade and viewport constraints.
                 egui::Popup::menu(&trigger)
@@ -452,13 +258,13 @@ impl Zanui {
             self.detail_people_tools(ui, page);
         });
 
-        if let Some(entry) = &entry {
+        if let Some((media_id, _)) = entry {
             ui.add_space(2.0);
-            if self.workspace.collection.quick_controls(
-                ui,
-                &mut self.workspace.library,
-                entry.media_id,
-            ) {
+            if self
+                .workspace
+                .collection
+                .quick_controls(ui, &mut self.workspace.library, media_id)
+            {
                 self.workspace.changed();
             }
         }
@@ -539,34 +345,10 @@ impl Zanui {
             super::jumps::Jump::DetailStory => true,
             super::jumps::Jump::DetailRelations => self.detail_relations_visible(detail.page.id),
             super::jumps::Jump::DetailRecommendations => {
-                detail_anilist_id(detail.page.id).is_some()
+                data::nonzero_media_id(detail.page.id).is_some()
             }
             _ => false,
         }
-    }
-
-    fn detail_relations_visible(&self, source: usize) -> bool {
-        let Some(id) = detail_anilist_id(source) else {
-            return false;
-        };
-        [
-            (List::Prequels, RelationKind::Prequel),
-            (List::Sequels, RelationKind::Sequel),
-        ]
-        .into_iter()
-        .any(|(list, kind)| {
-            let state = &self.listings[&list];
-            let request = Request::Related {
-                id,
-                kind,
-                include_adult: self.workspace.enable_hentai,
-            };
-            // The renderer starts mismatched requests before checking its visibility gate.
-            (!self.refreshing_cache && state.request.as_ref() != Some(&request))
-                || !state.items.is_empty()
-                || state.loading
-                || state.error.is_some()
-        })
     }
 
     pub(super) fn detail_page(&mut self, ui: &mut egui::Ui) {
@@ -662,8 +444,7 @@ impl Zanui {
                         egui::Layout::top_down(egui::Align::LEFT),
                         |ui| {
                             ui.set_width(facts);
-                            self.detail_title(ui, &page);
-                            self.detail_metadata(ui, &page);
+                            self.detail_title_metadata(ui, &page);
                         },
                     );
                     ui.allocate_ui_with_layout(
@@ -677,9 +458,7 @@ impl Zanui {
                     );
                 });
             } else {
-                self.detail_title(&mut content_ui, &page);
-                self.detail_metadata(&mut content_ui, &page);
-
+                self.detail_title_metadata(&mut content_ui, &page);
                 self.detail_tools(&mut content_ui, &page);
             }
             hero_bottom = hero_bottom.max(content_ui.min_rect().bottom());
@@ -720,172 +499,8 @@ impl Zanui {
             });
     }
 
-    pub(super) fn detail_artwork_open(&self) -> bool {
-        self.view == View::Detail
-            && self.detail_artwork.is_some_and(|(id, _)| {
-                self.detail
-                    .as_ref()
-                    .is_some_and(|detail| detail.page.id == id)
-            })
-    }
-
-    pub(super) fn show_detail_artwork(&mut self, ctx: &egui::Context) {
-        let Some((id, artwork)) = self.detail_artwork.take() else {
-            return;
-        };
-        let Some(detail) = self
-            .detail
-            .as_ref()
-            .filter(|detail| self.view == View::Detail && detail.page.id == id)
-        else {
-            return;
-        };
-        let page = Arc::clone(&detail.page);
-        let Some(image) = artwork.title_image(ctx, &page) else {
-            return;
-        };
-        let (keep_open, save) = image.show(ctx, &mut self.images, !self.saving_detail_artwork);
-        if keep_open {
-            self.detail_artwork = Some((page.id, artwork));
-        }
-        if save {
-            self.save_artwork_image(ctx, image);
-        }
-    }
-
-    pub(super) fn prepare_standalone_artwork(&self, ctx: &egui::Context) {
-        ctx.data_mut(|data| {
-            data.insert_temp(
-                egui::Id::unique("saving-artwork"),
-                self.saving_detail_artwork,
-            )
-        });
-    }
-
-    pub(super) fn show_standalone_artwork(&mut self, ctx: &egui::Context) {
-        let command = ctx.data_mut(|data| {
-            data.remove_temp::<Option<(ArtworkImage, ArtworkAction)>>(artwork_command_id())
-                .flatten()
-        });
-        if let Some((image, action)) = command {
-            match action {
-                ArtworkAction::Save => self.save_artwork_image(ctx, image),
-                ArtworkAction::Enlarge => self.standalone_artwork = Some((self.view, image)),
-            }
-        }
-        let Some((view, image)) = self
-            .standalone_artwork
-            .take()
-            .filter(|(view, _)| *view == self.view)
-        else {
-            return;
-        };
-        let (keep_open, save) = image.show(ctx, &mut self.images, !self.saving_detail_artwork);
-        if save {
-            self.save_artwork_image(ctx, image.clone());
-        }
-        if keep_open {
-            self.standalone_artwork = Some((view, image));
-        }
-    }
-}
-
-impl ArtworkImage {
-    /// Returns whether the modal remains open and whether the user requested an export.
-    pub(super) fn show(
-        &self,
-        ctx: &egui::Context,
-        images: &mut Images,
-        can_save: bool,
-    ) -> (bool, bool) {
-        let source = &self.source;
-        let (fallback, cap) = match self.kind {
-            Artwork::Poster | Artwork::Portrait => (vec2(1.0, 1.42), vec2(560.0, 780.0)),
-            Artwork::Banner => (vec2(5.0, 1.0), vec2(1600.0, 520.0)),
-            Artwork::Avatar => (vec2(1.0, 1.0), vec2(520.0, 520.0)),
-        };
-        let frame = widgets::panel().inner_margin(8);
-        let viewport = ctx.content_rect();
-        let margins = frame.total_margin().sum();
-        let controls_height = 44.0;
-        let bounds = (viewport.size() * vec2(0.92, 0.88) - margins - vec2(0.0, controls_height))
-            .min(cap)
-            .max(vec2(1.0, 1.0));
-        let native = images.texture_size(source).unwrap_or(fallback);
-        let size = native * (bounds.x / native.x).min(bounds.y / native.y);
-        let id = egui::Id::unique(("artwork-preview", self.kind));
-        let modal = egui::Modal::new(id)
-            .area(
-                egui::Modal::default_area(id)
-                    .default_size(size + margins + vec2(0.0, controls_height))
-                    .constrain_to(viewport)
-                    .fade_in(false),
-            )
-            .frame(frame)
-            .backdrop_color(egui::Color32::from_black_alpha(100))
-            .show(ctx, |ui| {
-                let preview = images.paint_with_radius(ui, source, size, &self.label, 10);
-
-                let (_, menu_save) = artwork_actions(ui, preview, source, None, can_save);
-                let (close, save) = ui
-                    .horizontal_wrapped(|ui| {
-                        let close = secondary(ui, tr!(close))
-                            .on_hover_text(tr!(close_preview_esc))
-                            .clicked();
-                        let save = ui
-                            .add_enabled_ui(can_save, |ui| secondary(ui, tr!(save_as)).clicked())
-                            .inner;
-                        (close, save)
-                    })
-                    .inner;
-                (close, save || menu_save)
-            });
-        let (close, save) = modal.inner;
-        (!close && !modal.should_close(), save)
-    }
-}
-
-impl Zanui {
-    pub(super) fn save_artwork(&mut self, ctx: &egui::Context, page: &AnimePage, artwork: Artwork) {
-        if let Some(image) = artwork.title_image(ctx, page) {
-            self.save_artwork_image(ctx, image);
-        }
-    }
-
-    pub(super) fn save_artwork_image(&mut self, ctx: &egui::Context, image: ArtworkImage) {
-        let (ImageType::ImageUrl(url) | ImageType::CachedImage(url)) = image.source else {
-            return;
-        };
-        if self.saving_detail_artwork {
-            return;
-        }
-        self.saving_detail_artwork = true;
-        let sender = self.sender.clone();
-        let ctx = ctx.clone();
-        self.runtime.spawn(async move {
-            let result = async {
-                let (bytes, format) = load_artwork_for_export(&IMAGE_CACHE, &url).await?;
-                let extensions = format.extensions_str();
-                let filename = format!("{}.{}", image.filename, extensions[0]);
-                if let Some(file) = rfd::AsyncFileDialog::new()
-                    .set_title(tr!(save_as))
-                    .set_file_name(filename)
-                    .add_filter(extensions[0].to_ascii_uppercase(), extensions)
-                    .save_file()
-                    .await
-                {
-                    file.write(&bytes).await.map_err(|err| err.to_string())?;
-                }
-                Ok(())
-            }
-            .await;
-            let _ = sender.send(Message::ArtworkSaved(result));
-            ctx.request_repaint();
-        });
-    }
-
     pub(super) fn detail_recommendations(&mut self, ui: &mut egui::Ui, source: usize) {
-        let Some(id) = detail_anilist_id(source) else {
+        let Some(id) = data::nonzero_media_id(source) else {
             return;
         };
         let request = Request::Recommendations {
@@ -895,7 +510,7 @@ impl Zanui {
         if !self.refreshing_cache
             && self.listings[&List::Recommendations].request.as_ref() != Some(&request)
         {
-            self.load(ui.ctx(), List::Recommendations, request.clone(), false);
+            self.load(ui.ctx(), List::Recommendations, request, false);
         }
         ui.add_space(28.0);
         super::jumps::anchor(ui, super::jumps::Jump::DetailRecommendations);
@@ -955,10 +570,7 @@ impl Zanui {
             base..=limit,
             0.5,
             |poster| (width - poster - 24.0).max(1.0),
-            |measure| {
-                self.detail_title(measure, page);
-                self.detail_metadata(measure, page);
-            },
+            |measure| self.detail_title_metadata(measure, page),
         )
     }
 
@@ -1006,8 +618,9 @@ impl Zanui {
     }
 
     pub(super) fn detail_heading(&mut self, ui: &mut egui::Ui, page: &AnimePage) {
-        self.detail_title(ui, page);
-        self.detail_facts(ui, page);
+        self.detail_title_metadata(ui, page);
+        ui.add_space(16.0);
+        self.detail_tools(ui, page);
     }
 
     pub(super) fn detail_title(&mut self, ui: &mut egui::Ui, page: &AnimePage) {
@@ -1022,91 +635,50 @@ impl Zanui {
                 .wrap()
                 .selectable(false)
         };
-        let candidates = || {
-            page.title_romaji
-                .as_deref()
-                .into_iter()
-                .chain(page.title_native.as_deref())
-                .chain(page.title_english.as_deref())
-                .chain(page.synonyms.iter().map(String::as_str))
-        };
-        let first = candidates()
-            .map(str::trim)
-            .find(|candidate| !candidate.is_empty() && *candidate != title.trim());
-        let subtitle = first.and_then(|first| inline_subtitle(std::slice::from_ref(&first)));
-        let has_disclosures = first.is_some() || super::anime_info::has_supplementary(page);
-        if subtitle.is_some() || !has_disclosures {
+        let first = alternate_title_candidates(title, page).next();
+        if first.is_none() && !super::anime_info::has_supplementary(page) {
+            ui.add(title_label());
+            return;
+        }
+        let subtitle = first.filter(|title| inline_subtitle(title));
+        if subtitle.is_some() {
             ui.add(title_label());
         }
-        if has_disclosures {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 3.0);
-                ui.spacing_mut().button_padding.x = 4.0;
-                if let Some(subtitle) = subtitle {
-                    ui.add(
-                        egui::Label::new(RichText::new(subtitle).size(14.0).color(MUTED()))
-                            .selectable(false),
-                    );
-                } else {
-                    ui.add(title_label());
-                    ui.add_space(8.0);
-                }
-                if first.is_some() {
-                    let response = ui.add(widgets::ripple_button(
-                        egui::Button::new(
-                            RichText::new(tr!(more_titles)).size(12.0).color(MUTED()),
-                        )
-                        .frame(false)
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                    ));
-                    if ui.is_enabled() {
-                        let viewport = ui.ctx().content_rect();
-                        let frame = widgets::glass_panel();
-                        let margins = frame.total_margin().sum();
-                        let width = (viewport.width() - 32.0 - margins.x).clamp(1.0, 360.0);
-                        egui::Popup::menu(&response)
-                            .frame(frame)
-                            .width(width)
-                            .show(|ui| {
-                                ui.set_max_width(width);
-                                egui::ScrollArea::vertical()
-                                    .max_height((viewport.height() - 64.0 - margins.y).max(1.0))
-                                    .show(ui, |ui| {
-                                        ui.set_max_width(width);
-                                        for title in alternate_titles(title, candidates()) {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(title).size(12.0).color(MUTED()),
-                                                )
-                                                .wrap(),
-                                            );
-                                        }
-                                    });
-                            });
-                    }
-                }
-                if let Some(studio) = super::anime_info::supplementary(ui, page)
-                    && !self.refreshing_cache
-                {
-                    self.visit(View::Studios);
-                    self.studios.open_studio(
-                        ui.ctx(),
-                        zanui::backend::studios::Studio {
-                            id: studio.id,
-                            name: studio.name,
-                            is_animation_studio: studio.is_animation_studio,
-                            ..Default::default()
-                        },
-                    );
-                }
-            });
-        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 3.0);
+            ui.spacing_mut().button_padding.x = 4.0;
+            if let Some(subtitle) = subtitle {
+                ui.add(
+                    egui::Label::new(RichText::new(subtitle).size(14.0).color(MUTED()))
+                        .selectable(false),
+                );
+            } else {
+                ui.add(title_label());
+                ui.add_space(8.0);
+            }
+            if first.is_some() {
+                more_titles(ui, title, page);
+            }
+            if let Some(studio) = super::anime_info::supplementary(ui, page)
+                && !self.refreshing_cache
+            {
+                self.visit(View::Studios);
+                self.studios.open_studio(
+                    ui.ctx(),
+                    zanui::backend::studios::Studio {
+                        id: studio.id,
+                        name: studio.name,
+                        is_animation_studio: studio.is_animation_studio,
+                        ..Default::default()
+                    },
+                );
+            }
+        });
     }
 
-    pub(super) fn detail_facts(&mut self, ui: &mut egui::Ui, page: &AnimePage) {
+    fn detail_title_metadata(&mut self, ui: &mut egui::Ui, page: &AnimePage) {
+        self.detail_title(ui, page);
         self.detail_metadata(ui, page);
-        ui.add_space(16.0);
-        self.detail_tools(ui, page);
     }
 
     fn detail_read_menu(&mut self, ui: &mut egui::Ui, page: &AnimePage) {
@@ -1163,28 +735,23 @@ impl Zanui {
     ) {
         let description = markdown::cached_source(ui.ctx(), &page.description);
         let loading_delay = Duration::from_millis(200);
-        let show_loading = if loading && description.is_empty() {
-            self.detail_loading_since.is_some_and(|since| {
-                let elapsed = since.elapsed();
-                if elapsed < loading_delay {
-                    ui.ctx().request_repaint_after(loading_delay - elapsed);
-                    false
-                } else {
-                    true
-                }
-            })
-        } else {
-            false
-        };
-        if show_loading {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(tr!(loading_full_details))
-                        .size(12.0)
-                        .color(MUTED()),
-                );
-            });
-            ui.add_space(10.0);
+        if loading
+            && description.is_empty()
+            && let Some(since) = self.detail_loading_since
+        {
+            let elapsed = since.elapsed();
+            if elapsed < loading_delay {
+                ui.ctx().request_repaint_after(loading_delay - elapsed);
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(tr!(loading_full_details))
+                            .size(12.0)
+                            .color(MUTED()),
+                    );
+                });
+                ui.add_space(10.0);
+            }
         }
         if let Some(error) = error {
             ui.colored_label(GOLD(), tr!(full_details_unavailable))

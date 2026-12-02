@@ -30,17 +30,14 @@ impl CharacterBrowser {
     pub fn cast(&mut self, ctx: &egui::Context, media_id: u32, title: &str) {
         self.close_detail();
         // Updating a title does not invalidate an otherwise identical cast.
-        let same_cast = matches!(self.source, Source::Cast { media_id: id, .. } if id == media_id);
-        if same_cast {
-            self.source = Source::Cast {
-                media_id,
-                title: title.into(),
-            };
+        let source = Source::Cast {
+            media_id,
+            title: title.into(),
+        };
+        if matches!(self.source, Source::Cast { media_id: id, .. } if id == media_id) {
+            self.source = source;
         } else {
-            self.set_source(Source::Cast {
-                media_id,
-                title: title.into(),
-            });
+            self.set_source(source);
         }
         self.query.clear();
         if !self.listing.started {
@@ -232,23 +229,16 @@ impl CharacterBrowser {
                     });
                     ctx.request_repaint();
                 }
-                if force {
-                    return match source {
-                        Source::Browse(search) => {
-                            community::refresh_characters(&search, page).await
-                        }
-                        Source::Favorites { ids, .. } => {
-                            community::favorite_characters(&ids, page, true).await
-                        }
-                        Source::Cast { media_id, .. } => {
-                            community::refresh_media_characters(media_id, page).await
-                        }
-                    };
-                }
                 match source {
+                    Source::Browse(search) if force => {
+                        community::refresh_characters(&search, page).await
+                    }
                     Source::Browse(search) => community::characters(&search, page).await,
                     Source::Favorites { ids, .. } => {
-                        community::favorite_characters(&ids, page, false).await
+                        community::favorite_characters(&ids, page, force).await
+                    }
+                    Source::Cast { media_id, .. } if force => {
+                        community::refresh_media_characters(media_id, page).await
                     }
                     Source::Cast { media_id, .. } => {
                         community::media_characters(media_id, page).await

@@ -209,14 +209,18 @@ impl Zanui {
             .map(|page| page.banner.as_ref().unwrap_or(&page.image).clone())
     }
 
-    pub(super) fn update_spotlight_slideshow(&mut self, ctx: &egui::Context) {
-        let now = Instant::now();
-        let ids: Vec<_> = self.listings[&List::Trending]
+    fn spotlight_ids(&self) -> Vec<usize> {
+        self.listings[&List::Trending]
             .items
             .iter()
             .take(5)
             .map(|page| page.id)
-            .collect();
+            .collect()
+    }
+
+    pub(super) fn update_spotlight_slideshow(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        let ids = self.spotlight_ids();
         self.spotlight_slideshow.sync(&ids, now);
         let hovered = self.spotlight_slideshow.bounds.is_some_and(|bounds| {
             ctx.input(|input| {
@@ -236,9 +240,7 @@ impl Zanui {
         self.spotlight_slideshow
             .advance(now, !widgets::reduced_motion(ctx), paused);
         if let Some(deadline) = self.spotlight_slideshow.next_at {
-            if !paused && !widgets::reduced_motion(ctx) && self.spotlight_slideshow.len() > 1 {
-                ctx.request_repaint_after(deadline.saturating_duration_since(now));
-            }
+            ctx.request_repaint_after(deadline.saturating_duration_since(now));
         }
     }
     pub(super) fn refresh_spotlight(&mut self, ctx: &egui::Context, force: bool) {
@@ -251,20 +253,20 @@ impl Zanui {
         let Some(page) = self.listings[&List::Trending]
             .items
             .get(self.spotlight_slideshow.index())
-            .cloned()
         else {
             return;
         };
-        if let Some(detail) = &self.spotlight
-            && detail.page.id == page.id
+        if !force
+            && self.spotlight.as_ref().is_some_and(|detail| {
+                detail.page.id == page.id && (detail.loading || detail.refreshed_at.is_some())
+            })
         {
-            if !force && (detail.loading || detail.refreshed_at.is_some()) {
-                return;
-            }
+            return;
         }
         let Ok(id) = u32::try_from(page.id) else {
             return;
         };
+        let page = Arc::clone(page);
         let generation = self
             .spotlight
             .as_ref()
@@ -362,13 +364,7 @@ impl Zanui {
             inactive.bg_fill = fill;
             inactive.weak_bg_fill = fill;
         }
-        let ids: Vec<_> = self.listings[&List::Trending]
-            .items
-            .iter()
-            .take(5)
-            .map(|page| page.id)
-            .collect();
-
+        let ids = self.spotlight_ids();
         self.spotlight_slideshow.sync(&ids, Instant::now());
         let feature = self.spotlight_page();
         if let Some(page) = feature {

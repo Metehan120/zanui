@@ -1,6 +1,6 @@
 use super::data::{Feed, Request};
 use super::{List, Message, View, Zanui};
-use eframe::egui::{self};
+use eframe::egui;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zanui::backend::cache::{ANIME_PAGE_CACHE, ClearScope};
@@ -105,15 +105,16 @@ impl Zanui {
     }
 
     pub(super) fn area_refresh_loading(&self) -> bool {
-        let lists: &[List] = match self.view {
-            View::Home => &[List::Trending, List::Popular, List::Upcoming],
-            View::Discover => &[List::Discover],
-            View::Search => &[List::Search],
-            View::Characters => return self.characters.is_loading(),
-            View::Studios => return self.studios.is_loading(),
-            _ => &[],
-        };
-        lists.iter().any(|list| self.listings[list].loading)
+        match self.view {
+            View::Home | View::Discover | View::Search => self
+                .view
+                .visible_lists()
+                .iter()
+                .any(|list| self.listings[list].loading),
+            View::Characters => self.characters.is_loading(),
+            View::Studios => self.studios.is_loading(),
+            _ => false,
+        }
     }
 
     pub(super) fn refresh_visible_view(&mut self, ctx: &egui::Context) {
@@ -147,11 +148,6 @@ impl Zanui {
     }
 
     fn refresh_area(&mut self, ctx: &egui::Context, force: bool) {
-        let refresh_list = if force {
-            Self::force_refresh_list
-        } else {
-            Self::refresh_list
-        };
         match self.view {
             View::Home => {
                 for (list, feed) in [
@@ -163,16 +159,16 @@ impl Zanui {
                         .request
                         .clone()
                         .unwrap_or_else(|| Request::feed(feed));
-                    refresh_list(self, ctx, list, request);
+                    self.revalidate_list(ctx, list, request, force);
                 }
             }
             View::Discover => {
                 let request = self.discover_request();
-                refresh_list(self, ctx, List::Discover, request);
+                self.revalidate_list(ctx, List::Discover, request, force);
             }
             View::Search => {
                 if let Some(request) = self.listings[&List::Search].request.clone() {
-                    refresh_list(self, ctx, List::Search, request);
+                    self.revalidate_list(ctx, List::Search, request, force);
                 }
             }
             View::Detail if !force => {

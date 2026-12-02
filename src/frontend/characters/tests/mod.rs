@@ -1,6 +1,6 @@
-use super::super::data::plain_text;
+use super::super::data::{entry_artwork, plain_text};
 use super::detail::{anime_placeholder, spoiler_text};
-use super::widgets::{CARD_GAP, PortraitLayout, artwork, card_layout, portrait_card};
+use super::widgets::{CARD_GAP, PortraitLayout, card_layout, portrait_card};
 use super::*;
 use eframe::egui::vec2;
 use zanui::backend::{

@@ -57,12 +57,12 @@ pub(super) fn airing(ui: &mut egui::Ui, page: &AnimePage, compact: bool) {
     let remaining = countdown(next.airing_at, now);
     let local = date.with_timezone(&Local);
     let schedule_hint = tr!(anilist_s_broadcast_schedule_not_a_guarantee);
+    let label = if compact && future {
+        tr!(detail_episode_countdown; next.episode, remaining)
+    } else {
+        tr!(prefix_episode; next.episode, remaining, prefix = prefix)
+    };
     if compact {
-        let label = if future {
-            tr!(detail_episode_countdown; next.episode, remaining)
-        } else {
-            tr!(prefix_episode; next.episode, remaining, prefix = prefix)
-        };
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(label).size(13.0).color(ACCENT()))
                 .on_hover_text(schedule_hint);
@@ -74,12 +74,8 @@ pub(super) fn airing(ui: &mut egui::Ui, page: &AnimePage, compact: bool) {
                 ));
         });
     } else {
-        ui.label(
-            RichText::new(tr!(prefix_episode; next.episode, remaining, prefix = prefix))
-                .size(13.0)
-                .color(ACCENT()),
-        )
-        .on_hover_text(schedule_hint);
+        ui.label(RichText::new(label).size(13.0).color(ACCENT()))
+            .on_hover_text(schedule_hint);
         ui.label(
             RichText::new(
                 local
@@ -101,7 +97,6 @@ pub(super) fn supplementary(ui: &mut egui::Ui, page: &AnimePage) -> Option<Studi
     if !has_supplementary(page) {
         return None;
     }
-    let mut selected_studio = None;
     ui.push_id(("anime-more-information", page.id), |ui| {
         let response = ui.add(super::widgets::ripple_button(
             egui::Button::new(
@@ -112,31 +107,34 @@ pub(super) fn supplementary(ui: &mut egui::Ui, page: &AnimePage) -> Option<Studi
             .frame(false),
         ));
         if !ui.is_enabled() {
-            return;
+            return None;
         }
-        egui::Popup::menu(&response).show(|ui| {
-            selected_studio = supplementary_fields(ui, page);
-            if let Some(count) = page.popularity {
-                ui.label(
-                    RichText::new(tr!(count_tracking; count = count))
-                        .size(12.0)
-                        .color(MUTED()),
-                )
-                .on_hover_text(tr!(anilist_users_who_have_this_title_on));
-            }
-            if let Some(count) = page.favourites {
-                ui.label(
-                    RichText::new(tr!(count_favorites; count = count))
-                        .size(12.0)
-                        .color(MUTED()),
-                );
-            }
-            if selected_studio.is_some() {
-                ui.close();
-            }
-        });
-    });
-    selected_studio
+        egui::Popup::menu(&response)
+            .show(|ui| {
+                let selected_studio = supplementary_fields(ui, page);
+                if let Some(count) = page.popularity {
+                    ui.label(
+                        RichText::new(tr!(count_tracking; count = count))
+                            .size(12.0)
+                            .color(MUTED()),
+                    )
+                    .on_hover_text(tr!(anilist_users_who_have_this_title_on));
+                }
+                if let Some(count) = page.favourites {
+                    ui.label(
+                        RichText::new(tr!(count_favorites; count = count))
+                            .size(12.0)
+                            .color(MUTED()),
+                    );
+                }
+                if selected_studio.is_some() {
+                    ui.close();
+                }
+                selected_studio
+            })
+            .and_then(|popup| popup.inner)
+    })
+    .inner
 }
 
 /// Shared fields for the detail and preview metadata popups.
@@ -144,16 +142,16 @@ pub(super) fn supplementary_fields(ui: &mut egui::Ui, page: &AnimePage) -> Optio
     let mut selected_studio = None;
     let manga = page.media_type == Some(MediaKind::Manga);
     for name in page.studios.iter().filter(|_| !manga) {
-        if let Some(studio) = page.studio_links.iter().find(|studio| studio.name == *name) {
-            if ui
-                .link(RichText::new(tr!(studio_name; name = name)).size(12.0))
-                .on_hover_text(tr!(open_this_studio))
-                .clicked()
-            {
-                selected_studio = Some(studio.clone());
-            }
-        } else {
+        let Some(studio) = page.studio_links.iter().find(|studio| studio.name == *name) else {
             field(ui, tr!(studio), name);
+            continue;
+        };
+        if ui
+            .link(RichText::new(tr!(studio_name; name = name)).size(12.0))
+            .on_hover_text(tr!(open_this_studio))
+            .clicked()
+        {
+            selected_studio = Some(studio.clone());
         }
     }
     for (label, value) in [

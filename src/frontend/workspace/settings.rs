@@ -20,8 +20,6 @@ use zanui::backend::{
     },
 };
 
-const MANGA_PROVIDERS_CATEGORY: usize = 6;
-
 fn title_language_label(value: TitleLanguage) -> &'static str {
     match value {
         TitleLanguage::Preferred => {
@@ -302,16 +300,7 @@ impl Workspace {
                                         tr!(artwork_and_public_catalog_data_only_your),
                                     ),
                                 };
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 7.0;
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(16.0, 16.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    icon(ui.painter(), rect, symbol, ACCENT());
-                                    ui.label(RichText::new(heading).strong());
-                                });
-                                ui.add_space(4.0);
+                                settings_card_heading(ui, symbol, heading);
                                 ui.label(RichText::new(description).small().color(MUTED()));
                                 ui.add_space(4.0);
                                 match card {
@@ -640,83 +629,85 @@ impl Workspace {
             Some(Jump::Settings(category)) => Some(category),
             _ => None,
         };
+        // Keep the existing stored indices separate from the tab display order.
+        let categories = [
+            (
+                SettingsCategory::Appearance,
+                tr!(appearance),
+                Icon::Settings,
+                tr!(your_space_your_style_fine_tune_the),
+            ),
+            (
+                SettingsCategory::Content,
+                tr!(content),
+                Icon::Library,
+                tr!(choose_the_titles_and_content_you_want),
+            ),
+            (
+                SettingsCategory::StorageNetwork,
+                tr!(storage_network),
+                Icon::Statistics,
+                tr!(balance_fast_browsing_with_your_disk_space),
+            ),
+            (
+                SettingsCategory::Advanced,
+                tr!(advanced),
+                Icon::Settings,
+                tr!(manage_library_backups_and_diagnostic_controls),
+            ),
+            (
+                SettingsCategory::Shortcuts,
+                tr!(shortcuts),
+                Icon::Settings,
+                tr!(customize_keyboard_shortcuts_for_search_and_navigation),
+            ),
+            (
+                SettingsCategory::Notifications,
+                tr!(notifications),
+                Icon::Settings,
+                tr!(choose_which_activity_appears_in_your_notifications),
+            ),
+            (
+                SettingsCategory::MangaProviders,
+                tr!(manga_providers),
+                Icon::Library,
+                tr!(manga_plugins_local_only),
+            ),
+        ];
         let requested = self.settings_category_request.take();
-        let mut category = jump
-            .map(|category| match category {
-                SettingsCategory::Appearance => 0,
-                SettingsCategory::Content => 1,
-                SettingsCategory::MangaProviders => MANGA_PROVIDERS_CATEGORY,
-                SettingsCategory::Shortcuts => 4,
-                SettingsCategory::Notifications => 5,
-                SettingsCategory::StorageNetwork => 2,
-                SettingsCategory::Advanced => 3,
-            })
+        let mut selected = jump
             .or(requested)
+            .and_then(|target| {
+                categories
+                    .iter()
+                    .position(|&(category, ..)| category == target)
+            })
             .unwrap_or_else(|| {
                 ui.data(|data| data.get_temp::<usize>(category_id))
                     .unwrap_or(0)
             })
-            .min(MANGA_PROVIDERS_CATEGORY);
+            .min(categories.len() - 1);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            for (index, label) in [
-                (0, tr!(appearance)),
-                (1, tr!(content)),
-                (MANGA_PROVIDERS_CATEGORY, tr!(manga_providers)),
-                (4, tr!(shortcuts)),
-                (5, tr!(notifications)),
-                (2, tr!(storage_network)),
-                (3, tr!(advanced)),
-            ] {
-                if crate::frontend::widgets::segmented(ui, label, category == index).clicked()
+            for index in [0, 1, 6, 4, 5, 2, 3] {
+                let (_, label, _, _) = categories[index];
+                if crate::frontend::widgets::segmented(ui, label, selected == index).clicked()
                     && jump.is_none()
                 {
-                    category = index;
+                    selected = index;
                 }
             }
         });
-        ui.data_mut(|data| data.insert_temp(category_id, category));
+        ui.data_mut(|data| data.insert_temp(category_id, selected));
         ui.add_space(12.0);
         if let Some(category) = jump {
             jumps::anchor(ui, Jump::Settings(category));
         }
-        settings_card_heading(
-            ui,
-            [
-                Icon::Settings,
-                Icon::Library,
-                Icon::Statistics,
-                Icon::Settings,
-                Icon::Settings,
-                Icon::Settings,
-                Icon::Library,
-            ][category],
-            [
-                tr!(appearance),
-                tr!(content),
-                tr!(storage_network),
-                tr!(advanced),
-                tr!(shortcuts),
-                tr!(notifications),
-                tr!(manga_providers),
-            ][category],
-        );
-        ui.label(
-            RichText::new(
-                [
-                    tr!(your_space_your_style_fine_tune_the),
-                    tr!(choose_the_titles_and_content_you_want),
-                    tr!(balance_fast_browsing_with_your_disk_space),
-                    tr!(manage_library_backups_and_diagnostic_controls),
-                    tr!(customize_keyboard_shortcuts_for_search_and_navigation),
-                    tr!(choose_which_activity_appears_in_your_notifications),
-                    tr!(manga_plugins_local_only),
-                ][category],
-            )
-            .color(MUTED()),
-        );
+        let (category, label, symbol, description) = categories[selected];
+        settings_card_heading(ui, symbol, label);
+        ui.label(RichText::new(description).color(MUTED()));
         ui.add_space(12.0);
-        if category == 0 {
+        if category == SettingsCategory::Appearance {
             section(ui, tr!(interface), |ui| {
                 settings_row(
                     ui,
@@ -801,7 +792,7 @@ impl Workspace {
             });
             self.theme_settings(ui);
         }
-        if category == 1 {
+        if category == SettingsCategory::Content {
             section(ui, tr!(content_preferences), |ui| {
                 settings_row(
                     ui,
@@ -864,7 +855,7 @@ impl Workspace {
                 );
             });
         }
-        if category == 2 {
+        if category == SettingsCategory::StorageNetwork {
             section(ui, tr!(network_pacing), |ui| {
                 ui.label(
                     RichText::new(tr!(control_how_quickly_zanui_contacts_anilist))
@@ -1053,10 +1044,10 @@ impl Workspace {
             });
             });
         }
-        if category == 4 {
+        if category == SettingsCategory::Shortcuts {
             section(ui, tr!(keyboard_shortcuts), |ui| self.shortcut_settings(ui));
         }
-        if category == 5 {
+        if category == SettingsCategory::Notifications {
             section(ui, tr!(notification_preferences), |ui| {
                 ui.label(
                     RichText::new(tr!(notifications_are_kept_for_this_session_changes))
@@ -1131,10 +1122,10 @@ impl Workspace {
                 );
             });
         }
-        if category == MANGA_PROVIDERS_CATEGORY {
+        if category == SettingsCategory::MangaProviders {
             self.manga_plugin_settings(ui);
         }
-        if category == 3 {
+        if category == SettingsCategory::Advanced {
             self.backup_settings(ui);
 
             section(ui, tr!(advanced), |ui| {

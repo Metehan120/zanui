@@ -17,7 +17,7 @@ use zanui::backend::{
     community,
 };
 
-use super::{detail::ArtworkImage, request_timeout};
+use super::{data::nonzero_media_id, detail::ArtworkImage, request_timeout};
 
 #[derive(Clone)]
 pub(super) enum Target {
@@ -113,6 +113,12 @@ struct RelationState {
     items: Vec<AnimePage>,
     loading: bool,
     error: Option<String>,
+}
+
+impl RelationState {
+    fn is_visible(&self) -> bool {
+        !self.items.is_empty() || self.loading || self.error.is_some()
+    }
 }
 
 pub(super) struct Preview {
@@ -215,6 +221,14 @@ impl Preview {
         let sender = self.sender.clone();
         let ctx = ctx.clone();
         self.task = Some(self.runtime.spawn(async move {
+            let publish = |finished, result| {
+                let _ = sender.send(Message {
+                    generation,
+                    finished,
+                    result,
+                });
+                ctx.request_repaint();
+            };
             let result = request_timeout::run(async {
                 match target {
                     Target::Cast {
@@ -242,12 +256,7 @@ impl Preview {
                         if let Some(cached) =
                             community::cached_media_characters(media_id, page).await
                         {
-                            let _ = sender.send(Message {
-                                generation,
-                                finished: false,
-                                result: Ok(merge(cached)),
-                            });
-                            ctx.request_repaint();
+                            publish(false, Ok(merge(cached)));
                         }
                         community::media_characters(media_id, page).await.map(merge)
                     }
@@ -260,17 +269,10 @@ impl Preview {
                             })
                     }
                     Target::Anime(page) => {
-                        let id = u32::try_from(page.id)
-                            .ok()
-                            .filter(|id| *id > 0)
+                        let id = nonzero_media_id(page.id)
                             .ok_or_else(|| tr!(invalid_anime_id).to_owned())?;
                         if let Some(cached) = anilist::ANILIST_CLIENT.cached_media_by_id(id).await {
-                            let _ = sender.send(Message {
-                                generation,
-                                finished: false,
-                                result: Ok(Target::Anime(Arc::new(cached))),
-                            });
-                            ctx.request_repaint();
+                            publish(false, Ok(Target::Anime(Arc::new(cached))));
                         }
                         anilist::ANILIST_CLIENT
                             .get_media_by_id(id)
@@ -283,12 +285,7 @@ impl Preview {
                             return Err(tr!(invalid_character_id).to_owned());
                         }
                         if let Some(cached) = community::cached_character(character.id).await {
-                            let _ = sender.send(Message {
-                                generation,
-                                finished: false,
-                                result: Ok(Target::Character(Arc::new(cached))),
-                            });
-                            ctx.request_repaint();
+                            publish(false, Ok(Target::Character(Arc::new(cached))));
                         }
                         community::character(character.id)
                             .await
@@ -297,12 +294,7 @@ impl Preview {
                 }
             })
             .await;
-            let _ = sender.send(Message {
-                generation,
-                finished: true,
-                result,
-            });
-            ctx.request_repaint();
+            publish(true, result);
         }));
     }
 
@@ -397,12 +389,9 @@ impl Preview {
         }
         self.clear_relations();
         self.relation_key = Some((source, include_adult));
-        let Ok(id) = u32::try_from(source) else {
+        let Some(id) = nonzero_media_id(source) else {
             return;
         };
-        if id == 0 {
-            return;
-        }
         for (index, kind) in [
             anilist::RelationKind::Prequel,
             anilist::RelationKind::Sequel,

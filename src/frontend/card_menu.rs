@@ -91,14 +91,20 @@ pub(super) fn queue_characters(ctx: &egui::Context, page: Arc<AnimePage>) -> boo
     true
 }
 
-fn queue_action(ctx: &egui::Context, page: &AnimePage, action: Action) -> bool {
-    queue_action_with(ctx, page.id, action, || page.clone())
+fn queue_action(
+    ctx: &egui::Context,
+    page: &AnimePage,
+    action: Action,
+    anchor: Option<egui::Rect>,
+) -> bool {
+    queue_action_with(ctx, page.id, action, anchor, || page.clone())
 }
 
 fn queue_action_with(
     ctx: &egui::Context,
     id: usize,
     action: Action,
+    anchor: Option<egui::Rect>,
     page: impl FnOnce() -> AnimePage,
 ) -> bool {
     let state = ctx.data(|data| data.get_temp::<State>(state_id()));
@@ -112,7 +118,7 @@ fn queue_action_with(
             Command {
                 page,
                 action,
-                anchor: None,
+                anchor,
             },
         );
     });
@@ -189,48 +195,21 @@ fn library_actions_layout(ui: &mut egui::Ui, page: &AnimePage, measuring: bool) 
                 } else {
                     ui.button(label)
                 };
-                if !measuring
-                    && response.clicked()
-                    && queue_action(ui.ctx(), page, action)
-                    && action == Action::Edit
-                {
-                    ui.ctx().data_mut(|data| {
-                        if let Some(mut command) = data.get_temp::<Command>(command_id()) {
-                            command.anchor = Some(response.rect);
-                            data.insert_temp(command_id(), command);
-                        }
-                    });
+                if !measuring && response.clicked() {
+                    let anchor = (action == Action::Edit).then_some(response.rect);
+                    queue_action(ui.ctx(), page, action, anchor);
                 }
             };
             if let Some(&(favorite, excluded)) = state.entries.get(&(page.id as u32)) {
-                item(ui, tr!(edit_library_entry), Action::Edit);
-                item(
-                    ui,
-                    if favorite {
-                        tr!(unfavorite)
-                    } else {
-                        tr!(favorite)
-                    },
-                    Action::Favorite(!favorite),
-                );
-                item(
-                    ui,
-                    if excluded {
-                        tr!(include_in_sync)
-                    } else {
-                        tr!(exclude_from_sync)
-                    },
-                    Action::ExcludeSync(!excluded),
-                );
-                removal(ui, |ui| {
-                    if ui.button(tr!(confirm_removal)).clicked() {
-                        queue_action(ui.ctx(), page, Action::Remove);
-                        ui.close();
-                    }
+                for (label, action) in entry_actions(favorite, excluded) {
+                    item(ui, label, action);
+                }
+                removal(ui, |ctx| {
+                    queue_action(ctx, page, Action::Remove, None);
                 });
             } else {
                 if let Some(action) = default_add_action(ui, false, measuring) {
-                    queue_action(ui.ctx(), page, action);
+                    queue_action(ui.ctx(), page, action, None);
                 }
                 let (label, action) = explicit_add_action(ui.ctx());
                 item(ui, label, action);
@@ -239,7 +218,29 @@ fn library_actions_layout(ui: &mut egui::Ui, page: &AnimePage, measuring: bool) 
     });
 }
 
-fn removal(ui: &mut egui::Ui, confirm: impl FnOnce(&mut egui::Ui)) {
+fn entry_actions(favorite: bool, excluded: bool) -> [(&'static str, Action); 3] {
+    [
+        (tr!(edit_library_entry), Action::Edit),
+        (
+            if favorite {
+                tr!(unfavorite)
+            } else {
+                tr!(favorite)
+            },
+            Action::Favorite(!favorite),
+        ),
+        (
+            if excluded {
+                tr!(include_in_sync)
+            } else {
+                tr!(exclude_from_sync)
+            },
+            Action::ExcludeSync(!excluded),
+        ),
+    ]
+}
+
+fn removal(ui: &mut egui::Ui, confirm: impl FnOnce(&egui::Context)) {
     menu_button(ui, tr!(remove_from_library), |ui| {
         ui.set_max_width(
             260.0_f32
@@ -248,7 +249,10 @@ fn removal(ui: &mut egui::Ui, confirm: impl FnOnce(&mut egui::Ui)) {
         );
         ui.label(tr!(remove_this_entry_and_its_local_rating));
         ui.label(tr!(this_does_not_delete_it_from_anilist));
-        confirm(ui);
+        if ui.button(tr!(confirm_removal)).clicked() {
+            confirm(ui.ctx());
+            ui.close();
+        }
     });
 }
 
@@ -294,38 +298,16 @@ fn show_with(
             item(ui, tr!(copy_anilist_link), Action::CopyAniListLink);
             ui.separator();
             if let Some(&(favorite, excluded)) = state.entries.get(&(id as u32)) {
-                item(ui, tr!(edit_library_entry), Action::Edit);
-
-                item(
-                    ui,
-                    if favorite {
-                        tr!(unfavorite)
-                    } else {
-                        tr!(favorite)
-                    },
-                    Action::Favorite(!favorite),
-                );
-                item(
-                    ui,
-                    if excluded {
-                        tr!(include_in_sync)
-                    } else {
-                        tr!(exclude_from_sync)
-                    },
-                    Action::ExcludeSync(!excluded),
-                );
-                removal(ui, |ui| {
-                    if ui.button(tr!(confirm_removal)).clicked() {
-                        selected = Some(Action::Remove);
-                        ui.close();
-                    }
-                });
+                for (label, action) in entry_actions(favorite, excluded) {
+                    item(ui, label, action);
+                }
+                removal(ui, |_| selected = Some(Action::Remove));
             } else if let Some(action) = default_add_action(ui, true, false) {
                 selected = Some(action);
                 ui.close();
             }
             if let Some(action) = selected {
-                queue_action_with(ctx, id, action, page);
+                queue_action_with(ctx, id, action, None, page);
             }
         });
     });
@@ -395,7 +377,7 @@ mod tests {
                     Action::ExcludeSync(true),
                     Action::Remove,
                 ] {
-                    let queued = queue_action(&ctx, &page, action);
+                    let queued = queue_action(&ctx, &page, action, None);
                     assert_eq!(queued, enabled && id == 42);
                     assert_eq!(
                         take(&ctx).map(|command| command.action),

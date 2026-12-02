@@ -103,9 +103,7 @@ impl Zanui {
         });
         if self.workspace.startup_loading() || self.workspace.needs_welcome() {
             self.welcome(ui);
-            self.workspace.persist_settings_if_changed();
-            self.show_timeout_notice(ctx);
-            self.images.finish_frame(ctx);
+            self.finish_draw(ctx);
             return;
         }
         super::card_menu::prepare(
@@ -229,33 +227,25 @@ impl Zanui {
                                     }
                                 }
                             }
-                            View::Characters => {
+                            View::Characters | View::Studios => {
                                 ui.add_enabled_ui(!self.refreshing_cache, |ui| {
+                                    let view = self.view;
                                     let previous = self.location();
-                                    let old_route = self.characters.scroll_key();
-                                    let anime = self.characters.show(
-                                        ui,
-                                        &mut self.images,
-                                        &mut self.workspace.favorite_characters,
-                                    );
-                                    if old_route != self.characters.scroll_key() {
-                                        self.remember_location(previous);
-                                    }
-                                    if let Some(page) = anime {
-                                        self.open(ui.ctx(), Arc::new(page));
-                                    }
-                                });
-                            }
-                            View::Studios => {
-                                ui.add_enabled_ui(!self.refreshing_cache, |ui| {
-                                    let previous = self.location();
-                                    let old_route = self.studios.scroll_key();
-                                    let anime = self.studios.show(
-                                        ui,
-                                        &mut self.images,
-                                        &mut self.workspace.favorite_studios,
-                                    );
-                                    if old_route != self.studios.scroll_key() {
+                                    let old_route = self.browser_route(view);
+                                    let anime = if view == View::Characters {
+                                        self.characters.show(
+                                            ui,
+                                            &mut self.images,
+                                            &mut self.workspace.favorite_characters,
+                                        )
+                                    } else {
+                                        self.studios.show(
+                                            ui,
+                                            &mut self.images,
+                                            &mut self.workspace.favorite_studios,
+                                        )
+                                    };
+                                    if old_route != self.browser_route(view) {
                                         self.remember_location(previous);
                                     }
                                     if let Some(page) = anime {
@@ -296,6 +286,16 @@ impl Zanui {
                     widgets::vertical_fades(ui, &scroll);
                 }
             });
+        self.handle_card_command(ctx);
+        if let Some(target) = markdown::take_navigation(ctx) {
+            self.follow_markdown_link(ctx, target);
+        }
+
+        self.draw_overlays(ctx);
+        self.finish_draw(ctx);
+    }
+
+    fn handle_card_command(&mut self, ctx: &egui::Context) {
         if let Some(command) = super::card_menu::take(ctx)
             && self.workspace.ready
             && !self.refreshing_cache
@@ -351,10 +351,9 @@ impl Zanui {
                 }
             }
         }
-        if let Some(target) = markdown::take_navigation(ctx) {
-            self.follow_markdown_link(ctx, target);
-        }
+    }
 
+    fn draw_overlays(&mut self, ctx: &egui::Context) {
         self.show_detail_artwork(ctx);
         self.show_standalone_artwork(ctx);
         let editor_over_preview = self.preview.is_open();
@@ -421,6 +420,9 @@ impl Zanui {
             ctx.request_repaint();
         }
         self.draw_quick_switcher(ctx);
+    }
+
+    fn finish_draw(&mut self, ctx: &egui::Context) {
         self.workspace.persist_settings_if_changed();
         self.show_timeout_notice(ctx);
         self.images.finish_frame(ctx);

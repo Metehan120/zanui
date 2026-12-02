@@ -27,7 +27,7 @@ const PICK_COUNT: usize = 10;
 const DISCOVERY_PAGES: i32 = 5;
 
 struct RefreshResult {
-    picks: Vec<Pick>,
+    picks: Vec<Arc<AnimePage>>,
     notice: Option<String>,
 }
 
@@ -50,13 +50,9 @@ pub(super) struct Recommendations {
     refresh_at: Option<Instant>,
     pending: Option<oneshot::Receiver<RefreshResult>>,
     discovery_cursor: Option<(String, i32)>,
-    picks: Vec<Pick>,
+    picks: Vec<Arc<AnimePage>>,
     error: Option<String>,
     has_taste: bool,
-}
-
-struct Pick {
-    page: Arc<AnimePage>,
 }
 
 fn genres(values: &[String]) -> BTreeSet<String> {
@@ -100,7 +96,7 @@ fn rank(
     in_library: &BTreeSet<u32>,
     previous: &BTreeSet<usize>,
     seed: u64,
-) -> Vec<Pick> {
+) -> Vec<Arc<AnimePage>> {
     let mut seen = BTreeSet::new();
     let mut candidates = Vec::new();
     for page in pages {
@@ -127,14 +123,9 @@ fn rank(
         let jitter = xxh64(&id.to_le_bytes(), seed) % 51;
         let multiplier = if previous.contains(&page.id) { 75 } else { 100 };
         let score = u128::from(affinity) * u128::from(100 + jitter) * multiplier;
-        candidates.push((
-            score,
-            Pick {
-                page: Arc::new(page),
-            },
-        ));
+        candidates.push((score, Arc::new(page)));
     }
-    candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.page.id.cmp(&b.1.page.id)));
+    candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
     candidates
         .into_iter()
         .take(PICK_COUNT)
@@ -247,7 +238,7 @@ impl Recommendations {
             discovery_options(genre.to_owned(), page)
         };
         let in_library = library.entries.iter().map(|entry| entry.media_id).collect();
-        let previous = self.picks.iter().map(|pick| pick.page.id).collect();
+        let previous = self.picks.iter().map(|page| page.id).collect();
         self.seed = self.seed.wrapping_add(1);
         let seed = xxh64(&self.seed.to_le_bytes(), now() / REFRESH_INTERVAL.as_secs());
         let (mut send, receive) = oneshot::channel();
@@ -331,12 +322,13 @@ impl Zanui {
             ui.label(RichText::new(message).color(MUTED()))
                 .on_hover_text(error);
         }
-        let picks: Vec<_> = state
+        let pages: Vec<_> = state
             .picks
             .iter()
-            .filter(|pick| library.entry(pick.page.id as u32).is_none())
+            .filter(|page| library.entry(page.id as u32).is_none())
+            .cloned()
             .collect();
-        if picks.is_empty() {
+        if pages.is_empty() {
             if state.error.is_none() {
                 let message = if state.pending.is_some() {
                     tr!(fetching_anime_from_anilist)
@@ -347,7 +339,7 @@ impl Zanui {
             }
             return;
         }
-        let pages: Vec<_> = picks.iter().map(|pick| Arc::clone(&pick.page)).collect();
+
         self.home_recommendation_cards(ui, &pages);
         ui.add_space(30.0);
     }
@@ -445,10 +437,7 @@ mod tests {
             &BTreeSet::new(),
             123,
         );
-        assert_eq!(
-            picks.iter().map(|pick| pick.page.id).collect::<Vec<_>>(),
-            [5, 6]
-        );
+        assert_eq!(picks.iter().map(|page| page.id).collect::<Vec<_>>(), [5, 6]);
     }
 
     #[test]
@@ -463,7 +452,7 @@ mod tests {
                 seed,
             )
             .into_iter()
-            .map(|pick| pick.page.id)
+            .map(|page| page.id)
             .collect::<Vec<_>>()
         };
         let first = picks(1);
@@ -490,9 +479,7 @@ mod tests {
         app.recommendations = Recommendations {
             has_taste: true,
             refresh_at: Some(Instant::now() + REFRESH_INTERVAL),
-            picks: vec![Pick {
-                page: Arc::new(recommendation),
-            }],
+            picks: vec![Arc::new(recommendation)],
             ..Default::default()
         };
         let ctx = egui::Context::default();
@@ -542,7 +529,7 @@ mod tests {
             result
                 .picks
                 .iter()
-                .map(|pick| pick.page.id)
+                .map(|page| page.id)
                 .collect::<BTreeSet<_>>(),
             BTreeSet::from([1, 2, 3])
         );
@@ -571,7 +558,7 @@ mod tests {
             assert!(send.send(refresh(cached)).is_ok());
             state.pending = Some(receive);
             state.poll();
-            assert_eq!(state.picks[0].page.id, 2);
+            assert_eq!(state.picks[0].id, 2);
             assert!(state.error.as_ref().unwrap().contains(message));
         }
     }

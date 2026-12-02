@@ -40,6 +40,33 @@ struct Listing<T> {
     retry_after: Option<Instant>,
 }
 
+impl<T> Listing<T> {
+    fn due_page(&self, ctx: &egui::Context) -> Option<u32> {
+        if self.loading || !self.started {
+            return None;
+        }
+        if self.requested_page.is_some() {
+            return self.requested_page;
+        }
+        if let Some(retry_after) = self.retry_after {
+            let delay = retry_after.saturating_duration_since(Instant::now());
+            if !delay.is_zero() {
+                ctx.request_repaint_after(delay);
+                return None;
+            }
+        }
+        // Preserve the cache's timestamp, including for previews and disk hits.
+        let age = now().checked_sub(self.fetched_at).map(Duration::from_secs);
+        if self.fetched_at != 0
+            && let Some(age) = age.filter(|age| *age < CACHE_TTL)
+        {
+            ctx.request_repaint_after(CACHE_TTL - age);
+            return None;
+        }
+        Some(1)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct NavigationState {
     cache_generation: u64,
@@ -51,6 +78,18 @@ pub(super) struct NavigationState {
     sort: StudioAnimeSort,
     listing: Listing<Studio>,
     catalog: Listing<AnimePage>,
+}
+
+impl NavigationState {
+    fn invalidate_cache(&mut self, generation: u64) {
+        self.cache_generation = generation;
+        self.listing.fetched_at = 0;
+        self.catalog.fetched_at = 0;
+        self.listing.retry_after = None;
+        self.catalog.retry_after = None;
+        self.listing.requested_page = None;
+        self.catalog.requested_page = None;
+    }
 }
 
 #[derive(Clone)]
@@ -140,64 +179,23 @@ impl StudioBrowser {
     /// Cancel in-flight work and reject queued responses without hiding old data.
     pub fn invalidate(&mut self) {
         self.cancel();
-        self.state.cache_generation = self.state.cache_generation.wrapping_add(1);
-        self.state.listing.fetched_at = 0;
-        self.state.catalog.fetched_at = 0;
-        self.state.listing.retry_after = None;
-        self.state.catalog.retry_after = None;
-        self.state.listing.requested_page = None;
-        self.state.catalog.requested_page = None;
+        self.state
+            .invalidate_cache(self.state.cache_generation.wrapping_add(1));
     }
 
     /// Called only for the visible Studios view, outside a cache clear.
     pub fn refresh_if_due(&mut self, ctx: &egui::Context) {
-        // Favorites are fetched only by explicit user actions, never frame/TTL work.
-        if self.state.favorites_only && self.state.selected.is_none() {
-            return;
-        }
-        let (loading, requested, started, fetched_at, retry_after) =
-            if self.state.selected.is_some() {
-                let list = &self.state.catalog;
-                (
-                    list.loading,
-                    list.requested_page,
-                    list.started,
-                    list.fetched_at,
-                    list.retry_after,
-                )
-            } else {
-                let list = &self.state.listing;
-                (
-                    list.loading,
-                    list.requested_page,
-                    list.started,
-                    list.fetched_at,
-                    list.retry_after,
-                )
-            };
-        if loading || !started {
-            return;
-        }
-        if let Some(page) = requested {
+        let page = if self.state.selected.is_some() {
+            self.state.catalog.due_page(ctx)
+        } else if !self.state.favorites_only {
+            self.state.listing.due_page(ctx)
+        } else {
+            // Favorites are fetched only by explicit user actions, never frame/TTL work.
+            None
+        };
+        if let Some(page) = page {
             self.load(ctx, page);
-            return;
         }
-        if let Some(retry_after) = retry_after {
-            let delay = retry_after.saturating_duration_since(Instant::now());
-            if !delay.is_zero() {
-                ctx.request_repaint_after(delay);
-                return;
-            }
-        }
-        // Preserve the cache's timestamp, including for previews and disk hits.
-        let age = now().checked_sub(fetched_at).map(Duration::from_secs);
-        if started && fetched_at != 0 {
-            if let Some(age) = age.filter(|age| *age < CACHE_TTL) {
-                ctx.request_repaint_after(CACHE_TTL - age);
-                return;
-            }
-        }
-        self.refresh(ctx);
     }
 
     /// Drain completions even while hidden; this never paints or starts requests.
@@ -275,13 +273,7 @@ impl StudioBrowser {
     ) {
         self.cancel();
         if state.cache_generation != self.state.cache_generation {
-            state.cache_generation = self.state.cache_generation;
-            state.listing.fetched_at = 0;
-            state.catalog.fetched_at = 0;
-            state.listing.retry_after = None;
-            state.catalog.retry_after = None;
-            state.listing.requested_page = None;
-            state.catalog.requested_page = None;
+            state.invalidate_cache(self.state.cache_generation);
         }
         self.state = state;
         self.state.listing.loading = false;

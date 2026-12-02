@@ -47,9 +47,9 @@ fn related_anime_is_a_minimal_placeholder_and_blank_artwork_is_missing() {
     assert_eq!(anime.title_native, media.title_native);
     assert!(matches!(anime.image, ImageType::Missing));
     assert!(anime.description.is_empty());
-    assert!(matches!(artwork("  "), ImageType::Missing));
+    assert!(matches!(entry_artwork("  "), ImageType::Missing));
     assert!(matches!(
-        artwork("https://example.invalid/art.jpg"),
+        entry_artwork("https://example.invalid/art.jpg"),
         ImageType::ImageUrl(_)
     ));
 }

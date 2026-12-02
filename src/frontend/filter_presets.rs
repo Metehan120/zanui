@@ -28,38 +28,9 @@ pub(super) fn menu<T>(
                     .show(ui, |ui| {
                         for (index, preset) in presets.iter().enumerate() {
                             let (name, manga) = row(preset);
-                            ui.push_id(name, |ui| {
-                                ui.horizontal(|ui| {
-                                    let media = if manga {
-                                        BrowseMedia::Manga
-                                    } else {
-                                        BrowseMedia::Anime
-                                    };
-                                    let label = format!("{name} · {}", media.label());
-                                    let width =
-                                        (ui.available_width() - 36.0 - ui.spacing().item_spacing.x)
-                                            .max(1.0);
-                                    if ui
-                                        .add_sized(
-                                            [width, 36.0],
-                                            egui::Button::new(&label).truncate(),
-                                        )
-                                        .on_hover_text(&label)
-                                        .clicked()
-                                    {
-                                        action = Some(Action::Apply(index));
-                                    }
-                                    if widgets::icon_button(
-                                        ui,
-                                        widgets::Icon::Minus,
-                                        tr!(discover_delete_preset),
-                                    )
-                                    .clicked()
-                                    {
-                                        action = Some(Action::Delete(index));
-                                    }
-                                });
-                            });
+                            if let Some(clicked) = preset_row(ui, index, name, manga) {
+                                action = Some(clicked);
+                            }
                         }
                     });
                 ui.separator();
@@ -94,4 +65,30 @@ pub(super) fn menu<T>(
             action
         })
         .and_then(|response| response.inner)
+}
+
+fn preset_row(ui: &mut egui::Ui, index: usize, name: &str, manga: bool) -> Option<Action> {
+    ui.push_id(name, |ui| {
+        ui.horizontal(|ui| {
+            let media = if manga {
+                BrowseMedia::Manga
+            } else {
+                BrowseMedia::Anime
+            };
+            let label = format!("{name} · {}", media.label());
+            let width = (ui.available_width() - 36.0 - ui.spacing().item_spacing.x).max(1.0);
+            let apply = ui
+                .add_sized([width, 36.0], egui::Button::new(&label).truncate())
+                .on_hover_text(&label)
+                .clicked();
+            if widgets::icon_button(ui, widgets::Icon::Minus, tr!(discover_delete_preset)).clicked()
+            {
+                Some(Action::Delete(index))
+            } else {
+                apply.then_some(Action::Apply(index))
+            }
+        })
+        .inner
+    })
+    .inner
 }

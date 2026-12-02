@@ -3,23 +3,15 @@ use crate::frontend::widgets::favorite::{FavoriteButton, favorite_toggle};
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText, vec2};
-use zanui::backend::cache::ImageType;
 
 use super::super::{
     GOLD, MUTED, TEXT,
+    data::entry_artwork,
     images::Images,
     widgets::{card_hover, contextual_panel, listing_feedback, secondary},
 };
 
 pub(in crate::frontend) const CARD_GAP: f32 = 16.0;
-
-pub(super) fn artwork(url: &str) -> ImageType {
-    if url.trim().is_empty() {
-        ImageType::Missing
-    } else {
-        ImageType::ImageUrl(url.to_owned())
-    }
-}
 
 pub(in crate::frontend) fn card_layout(available_width: f32) -> (usize, f32) {
     let available_width = available_width.max(1.0);
@@ -81,7 +73,7 @@ pub(in crate::frontend) fn portrait_card(
             ui.set_width(content);
             images.paint_with_radius_zoomed(
                 ui,
-                &artwork(image),
+                &entry_artwork(image),
                 vec2(content, (content * 1.42).min(300.0)),
                 title,
                 10,

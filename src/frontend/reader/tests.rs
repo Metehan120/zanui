@@ -1,11 +1,21 @@
 use std::{
     fs::{self, OpenOptions},
+    io::Cursor,
+    path::Path,
     sync::atomic::Ordering,
 };
 
 use super::{
+    chapters::{
+        Pick, PickResult, ReaderWork, WorkResult, discovery_from_title, first_added_chapter,
+        remove_association,
+    },
+    decode::{
+        DecodeResult, Decoded, MAX_PIXELS, MAX_TEXTURE_PIXELS, WEB_TEXTURE_PIXELS, decode_page,
+        decode_page_bytes, texture_dimensions,
+    },
     settings::{SETTINGS_TEMP_SEQUENCE, read_settings, update_settings},
-    view::{page_size, web_cache_plan, web_page_size},
+    view::{page_size, web_cache_plan, web_page_size, web_size_adjustment},
     *,
 };
 

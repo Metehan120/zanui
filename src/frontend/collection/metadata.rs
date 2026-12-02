@@ -59,10 +59,6 @@ pub(super) fn recorded_volumes(entry: &Entry) -> u32 {
         })
 }
 
-pub(super) fn status_label(status: ListStatus, kind: Option<MediaKind>) -> &'static str {
-    crate::frontend::data::library_status_label(status, kind)
-}
-
 pub(super) fn valid_score(score: f32) -> f32 {
     if score.is_finite() && (0.0..=10.0).contains(&score) {
         score

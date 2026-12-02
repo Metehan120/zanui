@@ -1,6 +1,6 @@
 use super::Workspace;
-use crate::frontend::i18n::tr;
 use crate::frontend::widgets::ripple_button;
+use crate::frontend::{i18n::tr, jumps::SettingsCategory};
 use eframe::egui::{self, RichText};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -297,7 +297,7 @@ impl Workspace {
     }
 
     pub(in crate::frontend) fn open_notification_settings(&mut self) {
-        self.settings_category_request = Some(5);
+        self.settings_category_request = Some(SettingsCategory::Notifications);
     }
 
     pub(in crate::frontend) fn show_notification_popup(

@@ -265,27 +265,20 @@ impl Request {
     }
 
     pub async fn load(self, page: i32) -> Result<SearchPage, String> {
-        if let Self::Related {
-            id,
-            kind,
-            include_adult,
-        } = self
-        {
-            return ANILIST_CLIENT
-                .related_anime(id, kind, include_adult)
-                .await
-                .map_err(|error| error.to_string());
+        match self {
+            Self::Related {
+                id,
+                kind,
+                include_adult,
+            } => ANILIST_CLIENT.related_anime(id, kind, include_adult).await,
+            Self::Recommendations { id, include_adult } => {
+                ANILIST_CLIENT
+                    .recommendations(id, page, include_adult)
+                    .await
+            }
+            request => ANILIST_CLIENT.fetch_media(&request.options(page)).await,
         }
-        if let Self::Recommendations { id, include_adult } = self {
-            return ANILIST_CLIENT
-                .recommendations(id, page, include_adult)
-                .await
-                .map_err(|error| error.to_string());
-        }
-        ANILIST_CLIENT
-            .fetch_media(&self.options(page))
-            .await
-            .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())
     }
 
     /// Force a public browse/search page without invalidating unrelated queries.

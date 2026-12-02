@@ -12,7 +12,7 @@ use crate::frontend::{
     widgets::{eyebrow, glass_panel, panel, slider, toolbar_panel},
 };
 
-use super::{Fit, Pick, Reader, SAVE_DELAY, WEB_TEXTURE_PIXELS, WebLayout};
+use super::{Fit, Reader, SAVE_DELAY, WebLayout, chapters::Pick, decode::WEB_TEXTURE_PIXELS};
 
 const MAX_WEB_CACHE_PIXELS: u64 = 48 * 1024 * 1024;
 const MAX_WEB_TEXTURES: usize = 64;
@@ -41,10 +41,7 @@ impl Reader {
                             shown = Some(image.rect.bottom() <= ui.clip_rect().bottom() + 1.0);
                         }
                     });
-                    if self.picker.is_none()
-                        && self.confirm_replace.is_none()
-                        && self.confirm_remove.is_none()
-                    {
+                    if !self.chapter_dialog_open() {
                         scroll_reader_with_keys(ui, displayed.y - view.max.y);
                     }
                 });
@@ -81,11 +78,13 @@ impl Reader {
         }
     }
 
+    fn chapter_dialog_open(&self) -> bool {
+        self.picker.is_some() || self.confirm_replace.is_some() || self.confirm_remove.is_some()
+    }
+
     fn wheel_zoom(&mut self, ui: &egui::Ui, viewport: egui::Vec2) {
         if self.chapter.is_none()
-            || self.picker.is_some()
-            || self.confirm_replace.is_some()
-            || self.confirm_remove.is_some()
+            || self.chapter_dialog_open()
             || egui::Popup::is_any_open(ui.ctx())
             || ui.ctx().current_pass_index() != 0
             || !ui.rect_contains_pointer(egui::Rect::from_min_size(
@@ -131,7 +130,7 @@ impl Reader {
         let sizes = &self.web_sizes;
         let fit = self.fit;
         let zoom = self.zoom;
-        let height = |page: usize| {
+        let size_for_page = |page: usize| {
             web_page_size(
                 sizes
                     .get(&page)
@@ -142,14 +141,17 @@ impl Reader {
                 fit,
                 zoom,
             )
-            .y
         };
         let mut area = egui::ScrollArea::both()
             .id_salt(("webtoon", self.generation))
             .animated(!reader_key_scroll_held(ui))
             .scroll_source(egui::scroll_area::ScrollSource::ALL);
         if self.web_jump {
-            area = area.vertical_scroll_offset((0..self.page.min(count)).map(&height).sum());
+            area = area.vertical_scroll_offset(
+                (0..self.page.min(count))
+                    .map(|page| size_for_page(page).y)
+                    .sum(),
+            );
             self.web_jump = false;
         } else if let Some(layout) = self.web_layout.filter(|layout| {
             layout.viewport == viewport
@@ -173,13 +175,9 @@ impl Reader {
             let mut y = 0.0;
             let mut width = viewport.x;
             for page in 0..count {
-                let native = sizes
-                    .get(&page)
-                    .copied()
-                    .map(|s| s / ppp)
-                    .unwrap_or(estimate);
-                width = width.max(web_page_size(native, viewport, fit, zoom).x);
-                let h = height(page);
+                let size = size_for_page(page);
+                width = width.max(size.x);
+                let h = size.y;
                 let overlap = (view.max.y.min(y + h) - view.min.y.max(y)).max(0.0);
                 if overlap > 0.0 {
                     visible_pages.push((page, y));
@@ -190,19 +188,11 @@ impl Reader {
                 y += h;
             }
             ui.set_min_size(egui::vec2(width, y));
-            if self.picker.is_none()
-                && self.confirm_replace.is_none()
-                && self.confirm_remove.is_none()
-            {
+            if !self.chapter_dialog_open() {
                 scroll_reader_with_keys(ui, y - view.max.y);
             }
             for (page, y) in visible_pages.iter().copied() {
-                let native = sizes
-                    .get(&page)
-                    .copied()
-                    .map(|s| s / ppp)
-                    .unwrap_or(estimate);
-                let size = web_page_size(native, viewport, fit, zoom);
+                let size = size_for_page(page);
                 let rect = egui::Rect::from_min_size(
                     ui.max_rect().min + egui::vec2(((width - size.x) / 2.0).max(0.0), y),
                     size,
@@ -312,16 +302,16 @@ impl Reader {
         if self.picker.is_none()
             && !egui::Popup::is_any_open(ctx)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            && self.confirm_remove.take().is_none()
+            && self.confirm_replace.take().is_none()
         {
-            if self.confirm_remove.take().is_none() && self.confirm_replace.take().is_none() {
-                if self.fullscreen {
-                    self.fullscreen = false;
-                } else {
-                    self.close();
-                    self.sync_fullscreen(ctx);
-                    ctx.request_repaint();
-                    return;
-                }
+            if self.fullscreen {
+                self.fullscreen = false;
+            } else {
+                self.close();
+                self.sync_fullscreen(ctx);
+                ctx.request_repaint();
+                return;
             }
         }
         let mut visible = self.visible;
@@ -374,65 +364,53 @@ impl Reader {
                 .fixed_pos(rect.min + egui::vec2(12.0, 12.0))
                 .show(ctx, |ui| {
                     ui.set_max_width((rect.width() - 24.0).max(1.0));
-                    let frame = if self.fullscreen_controls {
+                    let controls = self.fullscreen_controls;
+                    let frame = if controls {
                         toolbar_panel(ui)
                     } else {
                         glass_panel()
                     };
                     frame.inner_margin(10).show(ui, |ui| {
-                        if !self.fullscreen_controls {
-                            ui.horizontal_wrapped(|ui| {
-                                if ui
-                                    .add(ripple_button(reader_button(tr!(show_controls))))
-                                    .clicked()
-                                {
-                                    self.fullscreen_controls = true;
-                                }
-                                if ui
-                                    .add(ripple_button(reader_button(tr!(exit_fullscreen))))
-                                    .on_hover_text(tr!(escape_exits_fullscreen))
-                                    .clicked()
-                                {
-                                    self.fullscreen = false;
-                                }
-                            });
-                        } else {
-                            ui.horizontal_wrapped(|ui| {
-                                if ui
-                                    .add(ripple_button(reader_button(tr!(hide_controls))))
+                        ui.horizontal_wrapped(|ui| {
+                            let toggle = if controls {
+                                ui.add(ripple_button(reader_button(tr!(hide_controls))))
                                     .on_hover_text(tr!(hide_the_toolbar_to_see_the_artwork))
-                                    .clicked()
-                                {
-                                    self.fullscreen_controls = false;
-                                }
-                                if ui
-                                    .add(ripple_button(reader_button(tr!(exit_fullscreen))))
-                                    .on_hover_text(tr!(escape_exits_fullscreen))
-                                    .clicked()
-                                {
-                                    self.fullscreen = false;
-                                }
+                            } else {
+                                ui.add(ripple_button(reader_button(tr!(show_controls))))
+                            };
+                            if toggle.clicked() {
+                                self.fullscreen_controls = !controls;
+                            }
+                            if ui
+                                .add(ripple_button(reader_button(tr!(exit_fullscreen))))
+                                .on_hover_text(tr!(escape_exits_fullscreen))
+                                .clicked()
+                            {
+                                self.fullscreen = false;
+                            }
+                            if !controls {
+                                return;
+                            }
 
-                                let position = match (self.chapter_label(), self.page_count()) {
-                                    (Some(label), Some(count)) => format!(
-                                        "{label}  •  {} {} / {count}",
-                                        tr!(reader_page_2),
-                                        self.page + 1
-                                    ),
-                                    _ => tr!(no_chapter_selected).to_owned(),
-                                };
-                                ui.strong(position);
-                                self.chapter_selector(ui);
-                                self.webtoon_button(ui);
-                                menu_button(ui, tr!(reading_options), |ui| {
-                                    if feedback_button(ui, tr!(close_reader)).clicked() {
-                                        visible = false;
-                                        ui.close();
-                                    }
-                                    self.reading_options(ui);
-                                });
+                            let position = match (self.chapter_label(), self.page_count()) {
+                                (Some(label), Some(count)) => format!(
+                                    "{label}  •  {} {} / {count}",
+                                    tr!(reader_page_2),
+                                    self.page + 1
+                                ),
+                                _ => tr!(no_chapter_selected).to_owned(),
+                            };
+                            ui.strong(position);
+                            self.chapter_selector(ui);
+                            self.webtoon_button(ui);
+                            menu_button(ui, tr!(reading_options), |ui| {
+                                if feedback_button(ui, tr!(close_reader)).clicked() {
+                                    visible = false;
+                                    ui.close();
+                                }
+                                self.reading_options(ui);
                             });
-                        }
+                        });
                         if let Some(online) = &mut self.online {
                             online.status_ui(ui);
                         }
@@ -610,12 +588,13 @@ impl Reader {
                             ui.weak(tr!(reader_supported_chapter_examples));
                         });
 
-                    if let Some((chapter, kind, path, expected)) = self.confirm_replace.clone() {
+                    if let Some((chapter, _, path, _)) = &self.confirm_replace {
+                        let prompt = format!(
+                            "Replace chapter {chapter} with {}? Its saved page will reset.",
+                            path.display()
+                        );
                         ui.group(|ui| {
-                            ui.label(format!(
-                                "Replace chapter {chapter} with {}? Its saved page will reset.",
-                                path.display()
-                            ));
+                            ui.label(prompt);
                             ui.horizontal(|ui| {
                                 if ui
                                     .add_enabled(
@@ -623,15 +602,10 @@ impl Reader {
                                         ripple_button(egui::Button::new(tr!(replace_and_reset))),
                                     )
                                     .clicked()
+                                    && let Some((chapter, kind, path, expected)) =
+                                        self.confirm_replace.take()
                                 {
-                                    self.confirm_replace = None;
-                                    self.associate(
-                                        ui.ctx(),
-                                        chapter,
-                                        kind,
-                                        path.clone(),
-                                        Some(expected.clone()),
-                                    );
+                                    self.associate(ui.ctx(), chapter, kind, path, Some(expected));
                                 }
                                 if ui
                                     .add_enabled(

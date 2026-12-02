@@ -1,11 +1,11 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use eframe::egui;
-use tokio::{runtime::Runtime, sync::oneshot, task::JoinHandle};
+use tokio::{runtime::Runtime, sync::oneshot};
 use zanui::backend::{
     cache::{
         AnimePage, MediaKind,
@@ -20,6 +20,10 @@ use super::{
     data::{self, BrowseMedia},
     widgets,
 };
+
+mod online;
+
+pub(super) use online::OnlineTitles;
 
 // Short queries already match many titles; keep those literal. The upper
 // bound keeps the edit-distance work and scratch space small on the UI thread.
@@ -46,15 +50,17 @@ impl TypoQuery {
         let mut word_start = true;
         let mut best = None;
         for (index, ch) in title.char_indices() {
-            if word_start && ch.is_alphanumeric() {
-                if let Some(distance) = self.prefix_distance(&title[index..]) {
-                    best = Some(best.map_or(distance, |old: usize| old.min(distance)));
-                    if best == Some(0) {
-                        break;
-                    }
+            let alphanumeric = ch.is_alphanumeric();
+            if word_start
+                && alphanumeric
+                && let Some(distance) = self.prefix_distance(&title[index..])
+            {
+                best = Some(best.map_or(distance, |old: usize| old.min(distance)));
+                if distance == 0 {
+                    break;
                 }
             }
-            word_start = !ch.is_alphanumeric();
+            word_start = !alphanumeric;
         }
         best
     }
@@ -180,20 +186,6 @@ impl TitleQuery {
     }
 }
 
-type Score<T> = (usize, usize, T, usize);
-
-#[derive(Clone, Default)]
-pub(super) struct Corrections {
-    best: [Option<Score<String>>; 2],
-}
-
-impl Corrections {
-    pub(super) fn labels(self) -> [Option<String>; 2] {
-        self.best
-            .map(|candidate| candidate.map(|(_, _, label, _)| label))
-    }
-}
-
 struct TitleRef<'a> {
     id: usize,
     name: &'a str,
@@ -210,46 +202,35 @@ fn rank_corrections<'a>(
     typo: &TypoQuery,
     language: TitleLanguage,
     preferred: BrowseMedia,
-    skip: [bool; 2],
-) -> Corrections {
-    let mut best: [Option<Score<&str>>; 2] = [None, None];
-    let mut literal = skip;
-    for title in titles {
+    mut skip: [bool; 2],
+) -> [Option<String>; 2] {
+    let mut best = [None, None];
+    'titles: for title in titles {
         let slot = usize::from(BrowseMedia::from(title.media) != preferred);
-        if literal[slot] {
+        if skip[slot] {
             continue;
         }
-        let name = title.name;
-        let label = language.select(name, title.english, title.romaji, title.native);
+        let label = title.label(language);
         let mut distance = None;
-        for name in [Some(name), title.english, title.romaji, title.native]
-            .into_iter()
-            .flatten()
-            .chain(title.synonyms.iter().map(String::as_str))
-        {
+        for name in title.names() {
             let key = name.to_lowercase();
             if key.contains(query) {
-                literal[slot] = true;
+                skip[slot] = true;
                 best[slot] = None;
-                break;
+                continue 'titles;
             }
             if let Some(edits) = typo.distance(&key) {
                 distance = Some(distance.map_or(edits, |old: usize| old.min(edits)));
             }
         }
-        if !literal[slot]
-            && let Some(edits) = distance
-        {
+        if let Some(edits) = distance {
             let score = (edits, label.len(), label, title.id);
             if best[slot].is_none_or(|old| score < old) {
                 best[slot] = Some(score);
             }
         }
     }
-    Corrections {
-        best: best
-            .map(|score| score.map(|(edits, len, label, id)| (edits, len, label.to_owned(), id))),
-    }
+    best.map(|score| score.map(|(_, _, label, _)| label.to_owned()))
 }
 
 impl<'a> TitleRef<'a> {
@@ -296,7 +277,7 @@ pub(super) fn corrections<'a>(
     typo: &TypoQuery,
     language: TitleLanguage,
     preferred: BrowseMedia,
-) -> Corrections {
+) -> [Option<String>; 2] {
     rank_corrections(
         known_titles.into_iter().filter_map(TitleRef::page),
         query,
@@ -401,13 +382,11 @@ fn literal_matches<'a>(
         };
         for (key, index) in &snapshot.keys[start..] {
             let prefix = key.starts_with(query);
-            if !prefix {
-                if !scan_disk {
-                    break;
-                }
-                if !key.contains(query) {
-                    continue;
-                }
+            if !prefix && !scan_disk {
+                break;
+            }
+            if !prefix && !key.contains(query) {
+                continue;
             }
             let row = &snapshot.titles[*index];
             if scope.allow_adult || !row.is_adult {
@@ -416,19 +395,20 @@ fn literal_matches<'a>(
         }
     }
     for page in live {
-        if !(scope.allow_adult || page.is_adult != Some(true)) {
+        if !scope.allow_adult && page.is_adult == Some(true) {
             continue;
         }
-        if let Some(row) = TitleRef::page(page) {
-            let mut contains = false;
-            let prefix = row.names().any(|name| {
-                let key = name.to_lowercase();
-                contains |= key.contains(query);
-                key.starts_with(query)
-            });
-            if contains {
-                consider(row, prefix);
-            }
+        let Some(row) = TitleRef::page(page) else {
+            continue;
+        };
+        let mut contains = false;
+        let prefix = row.names().any(|name| {
+            let key = name.to_lowercase();
+            contains |= key.contains(query);
+            key.starts_with(query)
+        });
+        if contains {
+            consider(row, prefix);
         }
     }
     (
@@ -461,6 +441,10 @@ impl DiskTitles {
 
     pub(super) fn start(&mut self) {
         self.active = true;
+    }
+
+    fn is_ready_for_online(&self) -> bool {
+        self.active && self.loaded.is_some()
     }
 
     pub(super) fn invalidate(&mut self) {
@@ -515,7 +499,56 @@ struct LookupState {
     normalized: String,
     suggestions: Suggestions,
     exact: [bool; 2],
-    fallback: Option<(Instant, Option<TypoQuery>, Vec<Arc<AnimePage>>, bool)>,
+    fallback: Option<LookupFallback>,
+}
+
+struct LookupFallback {
+    deadline: Instant,
+    typo: Option<TypoQuery>,
+    live: Vec<Arc<AnimePage>>,
+    scan_disk: bool,
+}
+
+impl LookupFallback {
+    fn run(
+        &self,
+        snapshot: Option<&TitleSnapshot>,
+        query: &str,
+        scope: DiskScope,
+        fast_skip: [bool; 2],
+    ) -> LookupResult {
+        let literal = self
+            .scan_disk
+            .then(|| literal_matches(snapshot, &self.live, query, scope, true));
+        let skip = literal
+            .as_ref()
+            .map_or(fast_skip, |(rows, _)| skip_typos(rows, scope.both_media));
+        let typos = if let Some(typo) = &self.typo
+            && skip.contains(&false)
+        {
+            let disk = snapshot
+                .into_iter()
+                .flat_map(|s| &s.titles)
+                .filter(|row| scope.allow_adult || !row.is_adult)
+                .map(TitleRef::cached);
+            let live = self
+                .live
+                .iter()
+                .filter(|page| scope.allow_adult || page.is_adult != Some(true))
+                .filter_map(|page| TitleRef::page(page));
+            rank_corrections(
+                live.chain(disk),
+                query,
+                typo,
+                scope.language,
+                scope.preferred,
+                skip,
+            )
+        } else {
+            [None, None]
+        };
+        LookupResult { literal, typos }
+    }
 }
 
 struct LookupResult {
@@ -567,24 +600,20 @@ impl DiskLookup {
                     literal_matches(titles.snapshot.as_deref(), &live, &normalized, scope, false);
                 let scan_disk = titles.snapshot.as_ref().is_some_and(|s| !s.keys.is_empty());
                 let typo = TypoQuery::new(&normalized);
-                if scan_disk
-                    || (!live.is_empty()
-                        && typo.is_some()
-                        && !skip_typos(&suggestions.literal, both_media)
-                            .into_iter()
-                            .all(|skip| skip))
-                {
-                    let delay = if scan_disk
-                        && (typo.is_none()
-                            || skip_typos(&suggestions.literal, both_media)
-                                .into_iter()
-                                .all(|skip| skip))
-                    {
-                        Duration::ZERO
-                    } else {
+                let needs_typos =
+                    typo.is_some() && skip_typos(&suggestions.literal, both_media).contains(&false);
+                if scan_disk || (needs_typos && !live.is_empty()) {
+                    let delay = if needs_typos {
                         TYPO_DELAY
+                    } else {
+                        Duration::ZERO
                     };
-                    fallback = Some((Instant::now() + delay, typo, live, scan_disk));
+                    fallback = Some(LookupFallback {
+                        deadline: Instant::now() + delay,
+                        typo,
+                        live,
+                        scan_disk,
+                    });
                 }
             }
             self.token = self.token.wrapping_add(1);
@@ -601,29 +630,27 @@ impl DiskLookup {
         let state = self.state.as_mut().unwrap();
         if let Some((token, pending)) = &mut self.pending {
             match pending.try_recv() {
-                Ok(result) => {
-                    if *token == self.token {
-                        if let Some((literal, exact)) = result.literal {
-                            state.suggestions.literal = literal;
-                            state.exact = exact;
-                        }
-                        state.suggestions.typos = result.typos;
-                        self.token = self.token.wrapping_add(1);
+                Ok(result) if *token == self.token => {
+                    if let Some((literal, exact)) = result.literal {
+                        state.suggestions.literal = literal;
+                        state.exact = exact;
                     }
+                    state.suggestions.typos = result.typos;
+                    self.token = self.token.wrapping_add(1);
                     self.pending = None;
                 }
+                Ok(_) | Err(oneshot::error::TryRecvError::Closed) => self.pending = None,
                 Err(oneshot::error::TryRecvError::Empty) => {}
-                Err(oneshot::error::TryRecvError::Closed) => self.pending = None,
             }
         }
         if self.pending.is_none()
-            && let Some((deadline, _, _, _)) = state.fallback.as_ref()
+            && let Some(fallback) = state.fallback.as_ref()
         {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining = fallback.deadline.saturating_duration_since(Instant::now());
             if !remaining.is_zero() {
                 ctx.request_repaint_after(remaining);
             } else {
-                let (_, typo, live, scan_disk) = state.fallback.take().unwrap();
+                let fallback = state.fallback.take().unwrap();
                 let (send, receive) = oneshot::channel();
                 self.pending = Some((self.token, receive));
                 let snapshot = titles.snapshot.clone();
@@ -632,37 +659,8 @@ impl DiskLookup {
                 let ctx = ctx.clone();
                 runtime.spawn_blocking(move || {
                     if !send.is_closed() {
-                        let literal = scan_disk.then(|| {
-                            literal_matches(snapshot.as_deref(), &live, &query, scope, true)
-                        });
-                        let skip = literal
-                            .as_ref()
-                            .map_or(fast_skip, |(rows, _)| skip_typos(rows, both_media));
-                        let typos = if let Some(typo) = typo
-                            && !skip.into_iter().all(|skip| skip)
-                        {
-                            let disk = snapshot
-                                .iter()
-                                .flat_map(|s| &s.titles)
-                                .filter(|row| allow_adult || !row.is_adult)
-                                .map(TitleRef::cached);
-                            let live = live
-                                .iter()
-                                .filter(|page| allow_adult || page.is_adult != Some(true))
-                                .filter_map(|page| TitleRef::page(page));
-                            rank_corrections(
-                                live.chain(disk),
-                                &query,
-                                &typo,
-                                language,
-                                preferred,
-                                skip,
-                            )
-                            .labels()
-                        } else {
-                            [None, None]
-                        };
-                        let _ = send.send(LookupResult { literal, typos });
+                        let _ =
+                            send.send(fallback.run(snapshot.as_deref(), &query, scope, fast_skip));
                     }
                     ctx.request_repaint();
                 });
@@ -675,160 +673,6 @@ impl DiskLookup {
                 .is_some_and(|(token, _)| *token == self.token)
             && !state.exact[0];
         (self.token, &state.suggestions, settled_miss)
-    }
-}
-
-const ONLINE_DELAY: Duration = Duration::from_millis(450);
-const ONLINE_SPACING: Duration = Duration::from_secs(1);
-const ONLINE_CACHE_LIMIT: usize = 64;
-
-type OnlineResult = Result<Vec<CachedTitle>, anilist_moe::AniListError>;
-
-struct OnlineEntry {
-    key: (BrowseMedia, String),
-    until: Instant,
-    labels: [Vec<String>; 4],
-    token: u64,
-}
-
-#[derive(Default)]
-pub(super) struct OnlineTitles {
-    draft: Option<(egui::Id, (BrowseMedia, String), Instant)>,
-    pending: Option<(
-        (BrowseMedia, String),
-        JoinHandle<()>,
-        oneshot::Receiver<OnlineResult>,
-    )>,
-    cache: VecDeque<OnlineEntry>,
-    last_request: Option<Instant>,
-    token: u64,
-}
-
-impl OnlineTitles {
-    pub(super) fn invalidate(&mut self) {
-        if let Some((_, task, _)) = self.pending.take() {
-            task.abort();
-        }
-        self.draft = None;
-        self.cache.clear();
-    }
-
-    pub(super) fn disarm(&mut self, id: egui::Id) {
-        if self
-            .draft
-            .as_ref()
-            .is_some_and(|(owner, _, _)| *owner == id)
-        {
-            self.draft = None;
-        }
-    }
-
-    fn remember(&mut self, key: (BrowseMedia, String), result: OnlineResult, now: Instant) {
-        let ttl = if result.is_ok() {
-            Duration::from_secs(300)
-        } else {
-            Duration::from_secs(30)
-        };
-        let rows = result.unwrap_or_default();
-        let labels = TitleLanguage::ALL.map(|language| {
-            let mut labels = Vec::<String>::new();
-            for row in &rows {
-                let label = TitleRef::cached(row).label(language);
-                if !label.eq_ignore_ascii_case(&key.1) && !labels.iter().any(|old| old == label) {
-                    labels.push(label.to_owned());
-                }
-            }
-            labels
-        });
-        self.token = self.token.wrapping_add(1);
-        self.cache
-            .retain(|entry| entry.until > now && entry.key != key);
-        if self.cache.len() == ONLINE_CACHE_LIMIT {
-            self.cache.pop_front();
-        }
-        self.cache.push_back(OnlineEntry {
-            key,
-            until: now + ttl,
-            labels,
-            token: self.token,
-        });
-    }
-
-    pub(super) fn result(
-        &mut self,
-        ctx: &egui::Context,
-        runtime: &Runtime,
-        titles: &DiskTitles,
-        id: egui::Id,
-        input: &str,
-        language: TitleLanguage,
-        media: BrowseMedia,
-    ) -> Option<(u64, &[String])> {
-        let query = input.trim();
-        if !(3..=80).contains(&query.chars().take(81).count()) {
-            self.disarm(id);
-            return None;
-        }
-        let now = Instant::now();
-        if let Some((_, _, receiver)) = &mut self.pending {
-            match receiver.try_recv() {
-                Ok(result) => {
-                    let (query, _, _) = self.pending.take().unwrap();
-                    self.remember(query, result, now);
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {}
-                Err(oneshot::error::TryRecvError::Closed) => self.pending = None,
-            }
-        }
-        if let Some(entry) = self
-            .cache
-            .iter()
-            .find(|entry| entry.until > now && entry.key.0 == media && entry.key.1 == query)
-        {
-            let index = TitleLanguage::ALL
-                .iter()
-                .position(|value| *value == language)
-                .unwrap();
-            return Some((entry.token, &entry.labels[index]));
-        }
-        // Wait for the first local snapshot before sending anything. The empty
-        // app used by UI tests likewise never starts network autocomplete.
-        if !titles.active || titles.loaded.is_none() {
-            return None;
-        }
-        if self
-            .draft
-            .as_ref()
-            .is_none_or(|(owner, old, _)| *owner != id || old.0 != media || old.1 != query)
-        {
-            self.draft = Some((id, (media, query.to_owned()), now + ONLINE_DELAY));
-        }
-        if self.pending.is_none() {
-            let deadline = self.draft.as_ref().unwrap().2;
-            let deadline = self
-                .last_request
-                .map_or(deadline, |last| deadline.max(last + ONLINE_SPACING));
-            if deadline > now {
-                ctx.request_repaint_after(deadline - now);
-            } else {
-                let query = query.to_owned();
-                let request = query.clone();
-                let (send, receiver) = oneshot::channel();
-                let ctx = ctx.clone();
-                let task = runtime.spawn(async move {
-                    let kind = match media {
-                        BrowseMedia::Anime => MediaKind::Anime,
-                        BrowseMedia::Manga => MediaKind::Manga,
-                    };
-                    let _ =
-                        send.send(zanui::backend::anilist::title_suggestions(&request, kind).await);
-                    ctx.request_repaint();
-                });
-                self.pending = Some(((media, query), task, receiver));
-                self.last_request = Some(now);
-            }
-        }
-        None
     }
 }
 
@@ -1088,90 +932,5 @@ impl Zanui {
             return true;
         }
         false
-    }
-}
-
-#[cfg(test)]
-mod online_tests {
-    use super::*;
-
-    #[test]
-    fn late_anilist_response_is_only_used_for_its_own_query_and_media() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let ctx = egui::Context::default();
-        let titles = DiskTitles::default();
-        let id = egui::Id::unique("online-suggestions-test");
-        let mut online = OnlineTitles::default();
-        let (send, receive) = oneshot::channel();
-        online.pending = Some((
-            (BrowseMedia::Manga, "Cowb".into()),
-            runtime.spawn(async {}),
-            receive,
-        ));
-        send.send(Ok(vec![CachedTitle {
-            id: 1,
-            title: "Cowboy Bebop".into(),
-            title_english: None,
-            title_romaji: None,
-            title_native: None,
-            synonyms: Vec::new(),
-            media_type: MediaKind::Manga,
-            is_adult: false,
-        }]))
-        .unwrap();
-        assert!(
-            online
-                .result(
-                    &ctx,
-                    &runtime,
-                    &titles,
-                    id,
-                    "Trig",
-                    TitleLanguage::Preferred,
-                    BrowseMedia::Manga,
-                )
-                .is_none()
-        );
-        assert!(
-            online
-                .result(
-                    &ctx,
-                    &runtime,
-                    &titles,
-                    id,
-                    "Cowb",
-                    TitleLanguage::Preferred,
-                    BrowseMedia::Anime
-                )
-                .is_none()
-        );
-        let (_, labels) = online
-            .result(
-                &ctx,
-                &runtime,
-                &titles,
-                id,
-                "Cowb",
-                TitleLanguage::Preferred,
-                BrowseMedia::Manga,
-            )
-            .unwrap();
-        assert_eq!(labels, ["Cowboy Bebop"]);
-        online.invalidate();
-        assert!(
-            online
-                .result(
-                    &ctx,
-                    &runtime,
-                    &titles,
-                    id,
-                    "Cowb",
-                    TitleLanguage::Preferred,
-                    BrowseMedia::Manga,
-                )
-                .is_none()
-        );
     }
 }

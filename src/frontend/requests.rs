@@ -3,13 +3,13 @@ use super::page_merge::{append_unique_by, prepare_final_merge, stage_cached_appe
 use super::request_timeout::{TIMEOUT_MESSAGE, run};
 use super::{CACHE_REFRESH_COOLDOWN, Detail, List, Listing, Message, View, Zanui};
 use crate::frontend::i18n::tr;
-use eframe::egui::{self};
+use eframe::egui;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zanui::backend::anilist;
 use zanui::backend::cache::storage::CACHE_TTL;
-use zanui::backend::cache::{AnimePage, SearchPage};
+use zanui::backend::cache::{AnimePage, ClearScope, SearchPage};
 
 impl Zanui {
     pub(super) fn load(&mut self, ctx: &egui::Context, list: List, request: Request, append: bool) {
@@ -126,15 +126,9 @@ impl Zanui {
                 self.cache_refresh_ready_at = Some(Instant::now() + CACHE_REFRESH_COOLDOWN);
                 self.cache_refresh_task = None;
                 self.images.set_paused(false);
+                let cleared_metadata = self.cache_clear_scope != ClearScope::Images;
                 match result {
-                    Ok(())
-                        if self.cache_clear_scope == zanui::backend::cache::ClearScope::Images =>
-                    {
-                        if self.view == View::Settings {
-                            self.cache_reload_pending = true;
-                        }
-                    }
-                    Ok(()) => {
+                    Ok(()) if cleared_metadata => {
                         let now = Instant::now();
                         let expired = now - CACHE_TTL;
                         for state in self.listings.values_mut() {
@@ -146,11 +140,13 @@ impl Zanui {
                         }
                         self.cache_reload_pending = true;
                     }
+                    Ok(()) if self.view == View::Settings => self.cache_reload_pending = true,
+                    Ok(()) => {}
                     Err(error) => {
                         self.workspace
                             .notify_error("Cache refresh failed", error.clone());
                         self.cache_refresh_error = Some(error);
-                        if self.cache_clear_scope != zanui::backend::cache::ClearScope::Images {
+                        if cleared_metadata {
                             for state in self.listings.values_mut() {
                                 state.refreshed_at = Some(Instant::now());
                             }
@@ -237,13 +233,11 @@ impl Zanui {
                     return;
                 }
                 if let Ok(page) = &result {
-                    self.images.invalidate(&detail.page.image);
-                    if let Some(banner) = &detail.page.banner {
-                        self.images.invalidate(banner);
-                    }
-                    self.images.invalidate(&page.image);
-                    if let Some(banner) = &page.banner {
-                        self.images.invalidate(banner);
+                    for page in [detail.page.as_ref(), page] {
+                        self.images.invalidate(&page.image);
+                        if let Some(banner) = &page.banner {
+                            self.images.invalidate(banner);
+                        }
                     }
                 }
                 self.accept(Message::Detail { generation, result });
@@ -295,14 +289,7 @@ impl Zanui {
             })
             .collect();
         for (list, request) in requests {
-            let state = self.listings.get_mut(&list).unwrap();
-            if let Some(task) = state.task.take() {
-                task.abort();
-            }
-            *state = Listing {
-                generation: state.generation + 1,
-                ..Default::default()
-            };
+            self.listings.get_mut(&list).unwrap().reset();
             self.load(ctx, list, request, false);
         }
     }
@@ -333,55 +320,40 @@ impl Zanui {
         });
 
         let id = page.id;
-        if reuse_spotlight {
-            let refreshed_at = Some(refresh_origin(page.fetched_at, CACHE_TTL));
-            self.detail_loading_since = None;
-            self.detail = Some(Detail {
-                page,
-                refreshed_at,
-                generation,
-                loading: false,
-                error: None,
-                task: None,
-            });
-            self.view = View::Detail;
-            return;
-        }
-        self.detail_loading_since = Some(Instant::now());
+        let refreshed_at = reuse_spotlight.then(|| refresh_origin(page.fetched_at, CACHE_TTL));
+        self.detail_loading_since = (!reuse_spotlight).then(Instant::now);
         self.detail = Some(Detail {
             page,
-            refreshed_at: None,
+            refreshed_at,
             generation,
-            loading: true,
+            loading: !reuse_spotlight,
             error: None,
             task: None,
         });
-
         self.view = View::Detail;
+        if reuse_spotlight {
+            return;
+        }
         let sender = self.sender.clone();
         let ctx = ctx.clone();
 
         let task = self.runtime.spawn(async move {
             let result = run(async {
-                match u32::try_from(id) {
-                    Ok(id) => {
-                        if let Some(cached) = anilist::ANILIST_CLIENT.cached_media_by_id(id).await {
-                            if cache_is_fresh(cached.fetched_at, CACHE_TTL) {
-                                return Ok(cached);
-                            }
-                            let _ = sender.send(Message::CachedDetail {
-                                generation,
-                                page: cached,
-                            });
-                            ctx.request_repaint();
-                        }
-                        anilist::ANILIST_CLIENT
-                            .get_media_by_id(id)
-                            .await
-                            .map_err(|error| error.to_string())
+                let id = u32::try_from(id).map_err(|_| String::from("Invalid AniList ID"))?;
+                if let Some(cached) = anilist::ANILIST_CLIENT.cached_media_by_id(id).await {
+                    if cache_is_fresh(cached.fetched_at, CACHE_TTL) {
+                        return Ok(cached);
                     }
-                    Err(_) => Err("Invalid AniList ID".into()),
+                    let _ = sender.send(Message::CachedDetail {
+                        generation,
+                        page: cached,
+                    });
+                    ctx.request_repaint();
                 }
+                anilist::ANILIST_CLIENT
+                    .get_media_by_id(id)
+                    .await
+                    .map_err(|error| error.to_string())
             })
             .await;
             let _ = sender.send(Message::Detail { generation, result });
@@ -428,25 +400,24 @@ impl Zanui {
         self.revalidate_list(ctx, list, request, false);
     }
 
-    pub(super) fn force_refresh_list(&mut self, ctx: &egui::Context, list: List, request: Request) {
-        self.revalidate_list(ctx, list, request, true);
-    }
-
-    fn revalidate_list(&mut self, ctx: &egui::Context, list: List, request: Request, force: bool) {
+    pub(super) fn revalidate_list(
+        &mut self,
+        ctx: &egui::Context,
+        list: List,
+        request: Request,
+        force: bool,
+    ) {
         let request = request.adult_allowed(self.workspace.enable_hentai);
         if self.refreshing_cache {
             return;
         }
-        if !force && self.listings[&list].request.as_ref() != Some(&request) {
+        let state = self.listings.get_mut(&list).unwrap();
+        let same_request = state.request.as_ref() == Some(&request);
+        if !force && !same_request {
             self.load(ctx, list, request, false);
             return;
         }
-        let state = self.listings.get_mut(&list).unwrap();
-        let pages = if state.request.as_ref() == Some(&request) {
-            state.page.max(1)
-        } else {
-            1
-        };
+        let pages = if same_request { state.page.max(1) } else { 1 };
         if let Some(task) = state.task.take() {
             task.abort();
         }
@@ -501,19 +472,7 @@ impl Zanui {
         if self.refreshing_cache {
             return;
         }
-        let visible: &[List] = match self.view {
-            View::Home => &[List::Trending, List::Popular, List::Upcoming],
-            View::Discover => &[List::Discover],
-            View::Search => &[List::Search],
-            View::Detail => &[List::Recommendations, List::Prequels, List::Sequels],
-            View::Library
-            | View::Characters
-            | View::Studios
-            | View::Statistics
-            | View::Account
-            | View::Settings => &[],
-        };
-        for &list in visible {
+        for &list in self.view.visible_lists() {
             let state = &self.listings[&list];
             if state.loading {
                 continue;

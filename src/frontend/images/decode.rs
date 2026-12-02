@@ -12,21 +12,15 @@ pub(super) async fn decode_with_permit(
     target: u32,
     slots: Arc<Semaphore>,
 ) -> Result<(egui::ColorImage, u32), String> {
-    with_decode_permit(slots, move || decode(&bytes, target)).await
-}
-
-async fn with_decode_permit<T: Send + 'static>(
-    slots: Arc<Semaphore>,
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
     let permit = slots
         .acquire_owned()
         .await
         .map_err(|error| error.to_string())?;
     decode_pool::run(move || {
-        // A started decode cannot be aborted. Keep the permit until it exits.
+        // A started decode cannot be aborted. Drop its bytes before releasing the permit.
         let _permit = permit;
-        work()
+        let bytes = bytes;
+        decode(&bytes, target)
     })
     .await
 }

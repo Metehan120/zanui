@@ -16,7 +16,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-use super::collection::CollectionUi;
+use super::{collection::CollectionUi, jumps::SettingsCategory};
 use eframe::egui;
 use persistence::Write;
 use std::{
@@ -195,7 +195,7 @@ pub struct Workspace {
     watching_metadata: continue_watching::SortMetadata,
     notifications: notifications::Notifications,
     manga_plugins: manga_plugins::State,
-    settings_category_request: Option<usize>,
+    settings_category_request: Option<SettingsCategory>,
     pub(super) settings_ready: bool,
     settings_observed: Settings,
     settings_initial: Settings,

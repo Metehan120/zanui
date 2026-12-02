@@ -33,7 +33,7 @@ pub(super) struct ThemeFiles {
 
 impl Workspace {
     /// File actions never change the palette synchronously; the import message handler applies it.
-    pub(super) fn theme_file_controls(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(super) fn theme_file_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_space(10.0);
         if !self.theme_files.path.is_empty() {
             ui.label(RichText::new(tr!(last_selected_theme_file)).strong());
@@ -73,7 +73,6 @@ impl Workspace {
         if let Some(notice) = &self.theme_files.notice {
             ui.label(RichText::new(notice).small().color(MUTED()));
         }
-        false
     }
 
     fn start_theme_file(&mut self, ctx: &egui::Context, import: bool) {

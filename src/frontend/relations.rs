@@ -14,23 +14,44 @@ use super::{
     widgets::{self, secondary},
 };
 
-impl Zanui {
-    pub(super) fn detail_relations(&mut self, ui: &mut egui::Ui, source: usize) {
-        let Ok(id) = u32::try_from(source) else {
-            return;
-        };
-        if id == 0 {
-            return;
-        }
-        for (list, kind) in [
-            (List::Prequels, RelationKind::Prequel),
-            (List::Sequels, RelationKind::Sequel),
-        ] {
-            let request = Request::Related {
+fn relation_requests(id: u32, include_adult: bool) -> impl Iterator<Item = (List, Request)> {
+    [
+        (List::Prequels, RelationKind::Prequel),
+        (List::Sequels, RelationKind::Sequel),
+    ]
+    .into_iter()
+    .map(move |(list, kind)| {
+        (
+            list,
+            Request::Related {
                 id,
                 kind,
-                include_adult: self.workspace.enable_hentai,
-            };
+                include_adult,
+            },
+        )
+    })
+}
+
+impl Zanui {
+    pub(super) fn detail_relations_visible(&self, source: usize) -> bool {
+        let Some(id) = data::nonzero_media_id(source) else {
+            return false;
+        };
+        relation_requests(id, self.workspace.enable_hentai).any(|(list, request)| {
+            let state = &self.listings[&list];
+            // The renderer starts mismatched requests before checking its visibility gate.
+            (!self.refreshing_cache && state.request.as_ref() != Some(&request))
+                || !state.items.is_empty()
+                || state.loading
+                || state.error.is_some()
+        })
+    }
+
+    pub(super) fn detail_relations(&mut self, ui: &mut egui::Ui, source: usize) {
+        let Some(id) = data::nonzero_media_id(source) else {
+            return;
+        };
+        for (list, request) in relation_requests(id, self.workspace.enable_hentai) {
             if !self.refreshing_cache && self.listings[&list].request.as_ref() != Some(&request) {
                 self.load(ui.ctx(), list, request, false);
             }

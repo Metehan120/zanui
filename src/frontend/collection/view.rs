@@ -1,6 +1,6 @@
 //! Collection toolbar and grid/list orchestration.
 
-use crate::frontend::data::entry_page;
+use crate::frontend::data::{entry_page, library_status_label};
 use crate::frontend::i18n::tr;
 use crate::frontend::widgets::ComboBoxRipple;
 use eframe::egui::{self, RichText, vec2};
@@ -14,7 +14,7 @@ use super::super::{
 };
 use super::{
     CollectionAction, CollectionUi, ItemAction, Section, Sort, View,
-    metadata::{status_counts_for, status_label},
+    metadata::status_counts_for,
     widgets::{CARD_GAP, card, empty_state, grid_layout, list_row, table_heading},
 };
 
@@ -61,7 +61,7 @@ impl CollectionUi {
                         ui,
                         &format!(
                             "{}  {}",
-                            status_label(status, self.media_kind),
+                            library_status_label(status, self.media_kind),
                             counts[index]
                         ),
                         self.section == Section::Titles && self.status == Some(status),

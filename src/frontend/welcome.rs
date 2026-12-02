@@ -30,6 +30,83 @@ fn sign_in_backdrop(rect: egui::Rect) -> egui::Mesh {
     mesh
 }
 
+fn welcome_step_header(
+    ui: &mut egui::Ui,
+    step: usize,
+    reached: usize,
+    scale: f32,
+) -> Option<usize> {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("Z")
+                .size(22.0 * scale)
+                .strong()
+                .color(ACCENT()),
+        );
+        ui.label(
+            RichText::new("zanui")
+                .size(20.0 * scale)
+                .strong()
+                .color(TEXT()),
+        );
+        ui.label(RichText::new(tr!(setup)).size(13.0 * scale).color(MUTED()));
+    });
+    ui.add_space(10.0 * scale);
+    ui.horizontal_wrapped(|ui| {
+        let mut requested = None;
+        for (index, label) in [tr!(welcome), tr!(preferences), "AniList"]
+            .into_iter()
+            .enumerate()
+        {
+            let active = index == step;
+            let available = index <= reached;
+            let color = if available { ACCENT() } else { MUTED() };
+            let can_review = available && !active;
+            let marker = if index < reached && !active {
+                "✓".into()
+            } else {
+                format!("{:02}", index + 1)
+            };
+            let response = ui.add(
+                egui::Button::new(
+                    RichText::new(format!("{marker}  {label}"))
+                        .size(12.0 * scale)
+                        .color(color),
+                )
+                .sense(if can_review {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                })
+                .fill(if active {
+                    super::SURFACE().lerp_to_gamma(ACCENT(), 0.09)
+                } else {
+                    egui::Color32::TRANSPARENT
+                })
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    if active {
+                        super::theme::alpha(ACCENT(), 70)
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    },
+                ))
+                .corner_radius(8)
+                .min_size(vec2(0.0, 30.0 * scale)),
+            );
+            if can_review
+                && response
+                    .on_hover_text(tr!(review_step; step = label.to_lowercase()))
+                    .clicked()
+            {
+                requested = Some(index);
+            }
+        }
+        requested
+    })
+    .inner
+}
+
 impl Zanui {
     pub(super) fn welcome(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -99,28 +176,7 @@ impl Zanui {
                                     ui.set_min_height((height - 2.0 * margin as f32 - 2.0).max(1.0));
                                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                                     let top = ui.cursor().top();
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new("Z").size(22.0 * scale).strong().color(ACCENT()));
-                                        ui.label(RichText::new("zanui").size(20.0 * scale).strong().color(TEXT()));
-                                        ui.label(RichText::new(tr!(setup)).size(13.0 * scale).color(MUTED()));
-                                    });
-                                    ui.add_space(10.0 * scale);
-                                    ui.horizontal_wrapped(|ui| {
-                                        for (index, label) in [tr!(welcome), tr!(preferences), "AniList"].into_iter().enumerate() {
-                                            let color = if index <= reached { ACCENT() } else { MUTED() };
-                                            let completed = index < reached && index != step;
-                                            let can_review = index <= reached && index != step;
-                                            let marker = if completed { "✓".into() } else { format!("{:02}", index + 1) };
-                                            let response = ui.add(egui::Button::new(RichText::new(format!("{marker}  {label}")).size(12.0 * scale).color(color))
-                                                .sense(if can_review { egui::Sense::click() } else { egui::Sense::hover() })
-                                                .fill(if index == step { super::SURFACE().lerp_to_gamma(ACCENT(), 0.09) } else { egui::Color32::TRANSPARENT })
-                                                .stroke(egui::Stroke::new(1.0, if index == step { super::theme::alpha(ACCENT(), 70) } else { egui::Color32::TRANSPARENT }))
-                                                .corner_radius(8).min_size(vec2(0.0, 30.0 * scale)));
-                                            if can_review && response.on_hover_text(tr!(review_step; step = label.to_lowercase())).clicked() {
-                                                requested_step = Some(index);
-                                            }
-                                        }
-                                    });
+                                    requested_step = welcome_step_header(ui, step, reached, scale);
                                     ui.add_space(8.0);
                                     let motion = if ui.style().animation_time > 0.0 { 0.22 } else { 0.0 };
                                     let progress = ctx.animate_value_with_time(egui::Id::unique("welcome-step-progress"), (step + 1) as f32 / 3.0, motion);

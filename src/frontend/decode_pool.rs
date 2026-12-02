@@ -7,6 +7,8 @@ use std::{
 use tokio::sync::oneshot;
 use zanui::rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
 
+const DECODER_STOPPED: &str = "Image decoder stopped unexpectedly";
+
 pub(super) static CAPACITY: LazyLock<usize> =
     LazyLock::new(|| (thread::available_parallelism().map_or(8, |n| n.get()) / 2).max(1));
 
@@ -23,7 +25,7 @@ fn pool() -> Result<&'static ThreadPool, String> {
 }
 
 fn execute<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    catch_unwind(AssertUnwindSafe(work)).map_err(|_| "Image decoder stopped unexpectedly")?
+    catch_unwind(AssertUnwindSafe(work)).map_err(|_| DECODER_STOPPED)?
 }
 
 pub(super) async fn run<T: Send + 'static>(
@@ -35,9 +37,7 @@ pub(super) async fn run<T: Send + 'static>(
             let _ = sender.send(execute(work));
         }
     });
-    receiver
-        .await
-        .map_err(|_| "Image decoder stopped unexpectedly".to_owned())?
+    receiver.await.map_err(|_| DECODER_STOPPED.to_owned())?
 }
 
 pub(super) fn submit<T: Send + 'static>(

@@ -6,7 +6,7 @@ use crate::frontend::widgets::{ComboBoxRipple, menu_button};
 use eframe::egui::{self, RichText};
 use zanui::backend::library::{Entry, ListStatus};
 
-use super::Draft;
+use super::{Draft, progress_step_labels};
 use crate::frontend::{
     data::{library_status_label, title_language},
     theme::{ACCENT, MUTED, TEXT},
@@ -20,10 +20,9 @@ use crate::frontend::{
 const REMOVE: egui::Color32 = egui::Color32::from_rgb(245, 115, 115);
 
 pub(super) fn header(ui: &mut egui::Ui) -> bool {
-    let mut close = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        close = ui
+        let close = ui
             .scope(|ui| {
                 ui.spacing_mut().button_padding = egui::Vec2::ZERO;
                 ui.add_sized(
@@ -51,8 +50,9 @@ pub(super) fn header(ui: &mut egui::Ui) -> bool {
             )
             .selectable(false),
         );
-    });
-    close
+        close
+    })
+    .inner
 }
 
 pub(super) fn body(ui: &mut egui::Ui, entry: &Entry, draft: &mut Draft) {
@@ -168,11 +168,7 @@ fn status(ui: &mut egui::Ui, entry: &Entry, draft: &mut Draft) {
 }
 
 fn progress(ui: &mut egui::Ui, entry: &Entry, draft: &mut Draft) {
-    let (decrement, increment) = if entry.is_manga() {
-        (tr!(editor_chapter_decrement), tr!(editor_chapter_increment))
-    } else {
-        (tr!(editor_episode_decrement), tr!(editor_episode_increment))
-    };
+    let (decrement, increment) = progress_step_labels(entry.is_manga());
     label(
         ui,
         if entry.is_manga() {

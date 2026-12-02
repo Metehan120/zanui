@@ -2,12 +2,41 @@ use super::data::{self, Request, media_format_label};
 use super::theme::{BORDER, GOLD, MUTED, SURFACE, TEXT};
 use super::widgets::{self, listing_feedback};
 
-use super::{List, Zanui, images::Images};
+use super::{List, Listing, View, Zanui, images::Images};
 use crate::frontend::i18n::tr;
 use crate::frontend::preview::NavigationResponse;
 use eframe::egui::{self, FontId, RichText, vec2};
 use std::sync::Arc;
 use zanui::backend::cache::AnimePage;
+
+impl View {
+    pub(super) fn visible_lists(self) -> &'static [List] {
+        match self {
+            Self::Home => &[List::Trending, List::Popular, List::Upcoming],
+            Self::Discover => &[List::Discover],
+            Self::Search => &[List::Search],
+            Self::Detail => &[List::Recommendations, List::Prequels, List::Sequels],
+            Self::Library
+            | Self::Characters
+            | Self::Studios
+            | Self::Statistics
+            | Self::Account
+            | Self::Settings => &[],
+        }
+    }
+}
+
+impl Listing {
+    pub(super) fn reset(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        *self = Self {
+            generation: self.generation + 1,
+            ..Default::default()
+        };
+    }
+}
 
 impl Zanui {
     pub(super) fn shelf(
@@ -249,40 +278,10 @@ impl Zanui {
                 return;
             }
             ui.add_space(14.0);
-            if !empty {
-                ui.label(RichText::new(tr!(updating_results)).small().color(MUTED()));
-            }
             if empty {
-                let count = columns(ui.available_width());
-                let width = grid_card_width(ui.available_width(), count);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 16.0;
-                    for _ in 0..count {
-                        widgets::contextual_panel(ui)
-                            .inner_margin(10)
-                            .show(ui, |ui| {
-                                ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                    let content = (width - 22.0).max(1.0);
-                                    ui.set_width(content);
-                                    listing_feedback::skeleton_block(
-                                        ui,
-                                        vec2(content, content * 1.42),
-                                        7,
-                                        SURFACE().lerp_to_gamma(TEXT(), 0.05),
-                                        7.0,
-                                    );
-                                    ui.add_space(12.0);
-                                    for ratio in [0.88, 0.55] {
-                                        listing_feedback::skeleton_line(
-                                            ui,
-                                            vec2(content * ratio, 9.0),
-                                        );
-                                    }
-                                    ui.add_space(10.0);
-                                });
-                            });
-                    }
-                });
+                loading_skeletons(ui);
+            } else {
+                ui.label(RichText::new(tr!(updating_results)).small().color(MUTED()));
             }
         } else if let Some(error) = error {
             if listing_feedback::retry_panel(
@@ -321,6 +320,36 @@ impl Zanui {
             self.load(ctx, list, request, true);
         }
     }
+}
+
+fn loading_skeletons(ui: &mut egui::Ui) {
+    let available = ui.available_width();
+    let count = columns(available);
+    let content = (grid_card_width(available, count) - 22.0).max(1.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 16.0;
+        for _ in 0..count {
+            widgets::contextual_panel(ui)
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                        ui.set_width(content);
+                        listing_feedback::skeleton_block(
+                            ui,
+                            vec2(content, content * 1.42),
+                            7,
+                            SURFACE().lerp_to_gamma(TEXT(), 0.05),
+                            7.0,
+                        );
+                        ui.add_space(12.0);
+                        for ratio in [0.88, 0.55] {
+                            listing_feedback::skeleton_line(ui, vec2(content * ratio, 9.0));
+                        }
+                        ui.add_space(10.0);
+                    });
+                });
+        }
+    });
 }
 
 fn shelf_loading_status(ui: &mut egui::Ui, row_height: f32) {

@@ -34,9 +34,7 @@ impl Images {
         let target = upload_target(ctx.content_rect().size(), ctx.pixels_per_point());
         self.request_if_needed(ctx, url, target, Instant::now());
         if let Some(entry) = self.entries.get_mut(url) {
-            self.visible_order += 1;
-            entry.last_visible = Some(ctx.cumulative_frame_nr());
-            entry.visible_order = self.visible_order;
+            entry.mark_visible(ctx, &mut self.visible_order);
         }
     }
 
@@ -59,11 +57,9 @@ impl Images {
             return;
         }
         let fade = entry.texture_opacity(ui.ctx());
-        let texture = entry.texture.as_ref().unwrap();
-        self.visible_order += 1;
-        entry.last_visible = Some(ui.ctx().cumulative_frame_nr());
-        entry.visible_order = self.visible_order;
+        entry.mark_visible(ui.ctx(), &mut self.visible_order);
         entry.unpainted_upload = false;
+        let texture = entry.texture.as_ref().unwrap();
         let uv = crop_uv(texture.resolution_vec2(), rect.size());
         if frosted {
             // Fixed UV taps soften the resident artwork without CPU image processing
@@ -126,9 +122,7 @@ impl Images {
             if entry.texture.is_some() {
                 fade = entry.texture_opacity(ui.ctx());
             }
-            self.visible_order += 1;
-            entry.last_visible = Some(ui.ctx().cumulative_frame_nr());
-            entry.visible_order = self.visible_order;
+            entry.mark_visible(ui.ctx(), &mut self.visible_order);
             entry.unpainted_upload = false;
         }
         let entry = entry.as_deref();
@@ -187,6 +181,12 @@ impl Images {
 }
 
 impl Entry {
+    fn mark_visible(&mut self, ctx: &egui::Context, order: &mut u64) {
+        *order += 1;
+        self.last_visible = Some(ctx.cumulative_frame_nr());
+        self.visible_order = *order;
+    }
+
     // Called only while painting visible artwork. The egui clock also makes the
     // fade deterministic in tests, without a separate animation registry.
     pub(super) fn texture_opacity(&mut self, ctx: &egui::Context) -> f32 {

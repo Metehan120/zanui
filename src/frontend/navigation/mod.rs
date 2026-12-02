@@ -445,37 +445,37 @@ impl Zanui {
 
 impl Zanui {
     pub(super) fn navigate(&mut self, ctx: &egui::Context, view: View) {
-        let character_origin =
-            (self.view == View::Characters && view == View::Characters).then(|| self.location());
-        let old_character_route = self.characters.scroll_key();
-        let studio_origin =
-            (self.view == View::Studios && view == View::Studios).then(|| self.location());
-        let old_studio_route = self.studios.scroll_key();
+        // Switching pages already records the origin in `visit`. Only a
+        // same-page browse can add a second kind of history entry here.
+        let previous = (self.view == view && !self.refreshing_cache)
+            .then(|| {
+                self.browser_route(view)
+                    .map(|route| (self.location(), route))
+            })
+            .flatten();
         self.visit(view);
-        if view == View::Discover && self.listings[&List::Discover].request.is_none() {
-            self.discover(ctx);
-        }
-        if view == View::Search && self.listings[&List::Search].request.is_none() {
-            self.search(ctx);
-        }
-        if view == View::Characters && !self.refreshing_cache {
-            self.characters.browse(ctx);
-            if self.characters.scroll_key() != old_character_route
-                && let Some(origin) = character_origin
-            {
-                self.remember_location(origin);
+        match view {
+            View::Discover if self.listings[&List::Discover].request.is_none() => {
+                self.discover(ctx)
             }
+            View::Search if self.listings[&List::Search].request.is_none() => self.search(ctx),
+            View::Characters if !self.refreshing_cache => self.characters.browse(ctx),
+            View::Studios if !self.refreshing_cache => self.studios.browse(ctx),
+            View::Settings => self.workspace.inspect_cache(ctx),
+            _ => {}
         }
-        if view == View::Studios && !self.refreshing_cache {
-            self.studios.browse(ctx);
-            if self.studios.scroll_key() != old_studio_route
-                && let Some(origin) = studio_origin
-            {
-                self.remember_location(origin);
-            }
+        if let Some((origin, route)) = previous
+            && self.browser_route(view).as_ref() != Some(&route)
+        {
+            self.remember_location(origin);
         }
-        if view == View::Settings {
-            self.workspace.inspect_cache(ctx);
+    }
+
+    pub(super) fn browser_route(&self, view: View) -> Option<String> {
+        match view {
+            View::Characters => Some(self.characters.scroll_key()),
+            View::Studios => Some(self.studios.scroll_key()),
+            _ => None,
         }
     }
 

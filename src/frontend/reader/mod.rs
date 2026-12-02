@@ -1,5 +1,7 @@
 //! Manga reader for local chapters and installed providers. The parent calls `show` each frame.
 
+mod chapters;
+mod decode;
 mod online;
 mod settings;
 #[cfg(test)]
@@ -9,37 +11,27 @@ mod view;
 use crate::frontend::i18n::tr;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::Cursor,
     ops::Bound::{Excluded, Unbounded},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
 use eframe::egui;
-use image::ImageDecoder as _;
 
 use zanui::backend::{
     cache::AnimePage,
-    chapters::{ChapterCollection, ChapterDiscovery, ChapterStore, DiscoveryReport, scan_chapters},
+    chapters::{ChapterCollection, ChapterDiscovery, ChapterStore},
     local_manga::{LocalManga, SourceKind},
 };
 
 use self::{
+    chapters::{PickResult, ReaderWork},
+    decode::DecodeResult,
     online::{Online, Selection},
     settings::{SettingsPatch, read_settings, settings_path},
-    view::web_size_adjustment,
 };
-
-const MAX_TEXTURE_EDGE: u32 = 8192;
-const MAX_TEXTURE_PIXELS: u64 = 16 * 1024 * 1024;
-const WEB_TEXTURE_PIXELS: u64 = 4 * 1024 * 1024;
-const MAX_IMAGE_WIDTH: u32 = 16_384;
-const MAX_IMAGE_HEIGHT: u32 = 65_535;
-// Keep source image bounds independent of the smaller GPU texture bounds.
-const MAX_PIXELS: u64 = 32 * 1024 * 1024;
-const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
 
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
@@ -51,40 +43,6 @@ enum Fit {
     Page,
     #[default]
     Zoom,
-}
-
-#[derive(Clone, Copy)]
-enum Pick {
-    Discovery,
-    Chapter(u32, SourceKind),
-}
-
-struct PickResult {
-    generation: u64,
-    kind: Pick,
-    path: Option<PathBuf>,
-}
-enum WorkResult {
-    Discovery(Result<ChapterDiscovery, String>),
-    Association(u32, Result<Result<ChapterCollection, String>, String>),
-    Removal(u32, Result<Result<ChapterCollection, String>, String>),
-    Apply(Result<(DiscoveryReport, Result<ChapterCollection, String>), String>),
-}
-
-struct ReaderWork {
-    generation: u64,
-    label: &'static str,
-    receiver: mpsc::Receiver<WorkResult>,
-}
-
-struct Decoded {
-    image: egui::ColorImage,
-    native_size: egui::Vec2,
-    name: String,
-}
-struct DecodeResult {
-    generation: u64,
-    result: Result<Decoded, String>,
 }
 
 struct FailedProgress {
@@ -450,7 +408,9 @@ impl Reader {
         let Some(entry) = self.manga().and_then(|m| m.chapters.get(&chapter)) else {
             return;
         };
-        let page = entry.page;
+        self.select_local_page(chapter, entry.page);
+    }
+    fn select_local_page(&mut self, chapter: u32, page: usize) {
         if self.chapter != Some(chapter) {
             self.remember_chapter(chapter);
         }
@@ -529,407 +489,16 @@ impl Reader {
             return;
         }
         let Some(id) = self.id else { return };
-        let result =
-            ChapterStore::open().and_then(|store| save_page(&store, id, chapter, &expected, next));
-        match result {
-            Ok(()) => {
-                self.resume_dirty = true;
-                self.failed_progress.remove(&(id, chapter));
-                if let Some(entry) = self
-                    .collection
-                    .entries
-                    .get_mut(&id)
-                    .and_then(|m| m.chapters.get_mut(&chapter))
-                {
-                    entry.page = next;
-                }
-                if self.chapter != Some(chapter) {
-                    self.remember_chapter(chapter);
-                }
-                self.invalidate();
-                self.chapter = Some(chapter);
-                self.chapter_input = chapter.to_string();
-                self.page = next;
-                self.pending = true;
-                self.error = None;
-            }
-            Err(e) => {
-                self.error = Some(format!(
-                    "Could not save page: {e}. Reload chapters before retrying."
-                ));
-            }
-        }
-    }
-    fn reload(&mut self) -> bool {
-        self.flush_progress();
-        match ChapterStore::open().and_then(|s| s.load()) {
-            Ok(collection) => {
-                self.resume_dirty = true;
-                let selected = self.chapter;
-                self.collection = collection;
-                if let Some(chapter) =
-                    selected.filter(|c| self.manga().is_some_and(|m| m.chapters.contains_key(c)))
-                {
-                    self.select_chapter(chapter);
-                } else {
-                    self.invalidate();
-                    self.chapter = None;
-                }
-                true
-            }
-            Err(e) => {
-                self.error = Some(format!("Could not reload chapters: {e}"));
-                false
-            }
-        }
-    }
-    fn start_picker(&mut self, ctx: &egui::Context, kind: Pick) {
-        if self.picker.is_some() || self.work.is_some() {
-            return;
-        }
-        let Some(runtime) = &self.picker_runtime else {
-            self.error = Some(tr!(file_picker_runtime_is_unavailable).into());
-            return;
-        };
-        self.message = None;
-        self.error = None;
-        let (tx, rx) = mpsc::channel();
-        let generation = self.generation;
-        let ctx = ctx.clone();
-        runtime.spawn(async move {
-            let selected = match kind {
-                Pick::Discovery => {
-                    rfd::AsyncFileDialog::new()
-                        .set_title(tr!(select_the_manga_title_directory))
-                        .pick_folder()
-                        .await
-                }
-                Pick::Chapter(_, SourceKind::Folder) => {
-                    rfd::AsyncFileDialog::new()
-                        .set_title(tr!(select_a_chapter_image_folder))
-                        .pick_folder()
-                        .await
-                }
-                Pick::Chapter(_, SourceKind::Cbz) => {
-                    rfd::AsyncFileDialog::new()
-                        .set_title(tr!(select_a_chapter_cbz_or_zip_file))
-                        .add_filter(tr!(cbz_and_zip_archives), &["cbz", "zip"])
-                        .pick_file()
-                        .await
-                }
-            };
-            let path = selected.map(|file| file.path().to_path_buf());
-            let _ = tx.send(PickResult {
-                generation,
-                kind,
-                path,
-            });
-            ctx.request_repaint();
-        });
-        self.picker = Some(rx);
-    }
-    fn poll_picker(&mut self, ctx: &egui::Context) {
-        let result = self.picker.as_ref().map(|rx| rx.try_recv());
-        match result {
-            Some(Ok(result)) => {
-                self.picker = None;
-                if !self.visible || result.generation != self.generation {
-                    return;
-                }
-                let Some(path) = result.path else { return };
-                match result.kind {
-                    Pick::Discovery => {
-                        self.discovery = None;
-                        self.start_work(ctx, tr!(scanning_chapters), move || {
-                            WorkResult::Discovery(discovery_from_title(&path))
-                        });
-                    }
-                    Pick::Chapter(chapter, kind) => {
-                        if let Some(existing) =
-                            self.manga().and_then(|m| m.chapters.get(&chapter)).cloned()
-                        {
-                            self.confirm_replace = Some((chapter, kind, path, existing));
-                        } else {
-                            self.associate(ctx, chapter, kind, path, None);
-                        }
-                    }
-                }
-            }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.picker = None;
-                self.error = Some(tr!(file_picker_stopped_unexpectedly).into());
-            }
-            _ => {}
-        }
-    }
-    fn start_work(
-        &mut self,
-        ctx: &egui::Context,
-        label: &'static str,
-        task: impl FnOnce() -> WorkResult + Send + 'static,
-    ) {
-        if self.work.is_some() {
-            return;
-        }
-        self.message = None;
-        self.error = None;
-        let (tx, receiver) = mpsc::channel();
-        let repaint = ctx.clone();
-        match thread::Builder::new()
-            .name("reader-chapters".into())
-            .spawn(move || {
-                let result = task();
-                let _ = tx.send(result);
-                repaint.request_repaint();
-            }) {
-            Ok(_) => {
-                self.work = Some(ReaderWork {
-                    generation: self.generation,
-                    label,
-                    receiver,
-                })
-            }
-            Err(e) => self.error = Some(format!("Could not start chapter operation: {e}")),
-        }
-    }
-    fn associate(
-        &mut self,
-        ctx: &egui::Context,
-        chapter: u32,
-        kind: SourceKind,
-        path: PathBuf,
-        expected: Option<LocalManga>,
-    ) {
-        let Some(id) = self.id else { return };
-        self.start_work(ctx, tr!(associating_chapter), move || {
-            let result = ChapterStore::open().and_then(|s| {
-                s.update(|c| {
-                    let current = c.entries.get(&id).and_then(|m| m.chapters.get(&chapter));
-                    if current != expected.as_ref() {
-                        return Err(
-                            tr!(chapter_association_or_progress_changed_reload_before).into()
-                        );
-                    }
-                    c.associate_chapter(id, chapter, kind, &path)
-                })
-                .map_err(|e| e.to_string())?;
-                Ok(s.load())
-            });
-            WorkResult::Association(chapter, result)
-        });
-    }
-    fn remove_chapter(&mut self, ctx: &egui::Context, chapter: u32) {
-        if self.work.is_some() || self.picker.is_some() {
-            return;
-        }
-        self.flush_progress();
-        let Some((id, expected)) = self.removal_snapshot(chapter) else {
-            return;
-        };
-        self.start_work(ctx, tr!(removing_chapter_association), move || {
-            let result = ChapterStore::open().and_then(|store| {
-                remove_association(&store, id, chapter, &expected)?;
-                Ok(store.load())
-            });
-            WorkResult::Removal(chapter, result)
-        });
-    }
-    fn removal_snapshot(&mut self, chapter: u32) -> Option<(i32, LocalManga)> {
-        let id = self.id?;
-        if self.failed_progress.contains_key(&(id, chapter)) {
-            self.error = Some(tr!(resolve_or_discard_unsaved_progress_for_this).into());
-            return None;
-        }
-        let Some(expected) = self.manga().and_then(|m| m.chapters.get(&chapter)).cloned() else {
-            self.error = Some(tr!(chapter_is_no_longer_available_reload_chapters).into());
-            return None;
-        };
-        Some((id, expected))
-    }
-    fn apply_discovery(&mut self, ctx: &egui::Context) {
-        let (Some(id), Some(scan)) = (self.id, self.discovery.clone()) else {
-            return;
-        };
-        self.flush_progress();
-        if self
-            .failed_progress
-            .keys()
-            .any(|&(manga, chapter)| manga == id && scan.candidates.contains_key(&chapter))
+        if let Err(e) =
+            ChapterStore::open().and_then(|store| save_page(&store, id, chapter, &expected, next))
         {
-            self.error = Some(tr!(resolve_or_discard_unsaved_progress_for_this).into());
+            self.error = Some(format!(
+                "Could not save page: {e}. Reload chapters before retrying."
+            ));
             return;
         }
-        self.start_work(ctx, tr!(applying_discovery), move || {
-            let result = ChapterStore::open().and_then(|s| {
-                let report = s
-                    .update(|c| c.apply_discovery(id, &scan))
-                    .map_err(|e| e.to_string())?;
-                Ok((report, s.load()))
-            });
-            WorkResult::Apply(result)
-        });
-    }
-    fn install_collection(&mut self, result: Result<ChapterCollection, String>) -> bool {
-        self.flush_progress();
-        match result {
-            Ok(collection) => {
-                let selected = self.chapter;
-                self.collection = collection;
-                if let Some(chapter) =
-                    selected.filter(|c| self.manga().is_some_and(|m| m.chapters.contains_key(c)))
-                {
-                    self.select_chapter(chapter);
-                } else {
-                    self.invalidate();
-                    self.chapter = None;
-                }
-                true
-            }
-            Err(e) => {
-                self.error = Some(format!("Could not reload chapters: {e}"));
-                false
-            }
-        }
-    }
-    fn poll_work(&mut self) {
-        let Some(work) = self.work.as_ref() else {
-            return;
-        };
-        let result = work.receiver.try_recv();
-        let generation = work.generation;
-        if matches!(result, Err(mpsc::TryRecvError::Empty)) {
-            return;
-        }
-        self.work = None;
-        // Store mutations can finish even if the reader closed or moved on.
-        if matches!(
-            &result,
-            Ok(WorkResult::Association(..) | WorkResult::Removal(..) | WorkResult::Apply(..))
-        ) {
-            self.resume_dirty = true;
-        }
-        if self.visible && generation == self.generation {
-            match result {
-                Ok(WorkResult::Discovery(Ok(scan))) => self.discovery = Some(scan),
-                Ok(WorkResult::Discovery(Err(e))) => {
-                    self.error = Some(format!("Discovery failed: {e}"))
-                }
-                Ok(WorkResult::Association(chapter, Ok(collection))) => {
-                    if self.install_collection(collection) {
-                        self.select_chapter(chapter);
-                    }
-                    self.message = Some(format!("Associated chapter {chapter}."));
-                }
-                Ok(WorkResult::Association(_, Err(e))) => {
-                    self.error = Some(format!(
-                        "Could not associate chapter: {e}. Reload chapters before retrying."
-                    ))
-                }
-                Ok(WorkResult::Removal(chapter, Ok(collection))) => {
-                    if let Some(manga) = self.id.and_then(|id| self.collection.entries.get_mut(&id))
-                    {
-                        manga.chapters.remove(&chapter);
-                    }
-                    if self.chapter == Some(chapter) {
-                        self.invalidate();
-                        self.chapter = None;
-                        self.page = 0;
-                        self.chapter_input.clear();
-                    }
-                    if self.install_collection(collection) {
-                        if self.chapter.is_none() {
-                            self.page = 0;
-                            self.chapter_input.clear();
-                        }
-                        self.message = Some(format!(
-                            "Removed chapter {chapter} association and saved progress. Source files were not deleted."
-                        ));
-                    } else {
-                        self.error =
-                            Some(tr!(chapter_association_was_removed_but_chapters_could).into());
-                    }
-                }
-                Ok(WorkResult::Removal(_, Err(e))) => {
-                    self.error = Some(format!(
-                        "Could not remove chapter association: {e}. Reload chapters before retrying."
-                    ));
-                }
-                Ok(WorkResult::Apply(Ok((report, collection)))) => {
-                    self.discovery = None;
-                    if self.install_collection(collection) {
-                        self.select_first_added(&report.added);
-                    }
-                    let mut message = tr!(applied_chapter_discovery;
-                        added = report.added.len(), updated = report.reassociated.len());
-                    if !report.conflicts.is_empty() {
-                        message.push(' ');
-                        message.push_str(&report.conflicts.join("; "));
-                    }
-                    self.message = Some(message);
-                }
-                Ok(WorkResult::Apply(Err(e))) => {
-                    self.error = Some(format!(
-                        "Could not apply discovery: {e}. Reload chapters before retrying."
-                    ))
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.error =
-                        Some(tr!(chapter_operation_stopped_unexpectedly_reload_chapters).into())
-                }
-                Err(mpsc::TryRecvError::Empty) => unreachable!(),
-            }
-        }
-        if self.visible {
-            if let Some(page) = self.deferred_open.take() {
-                self.open(&page);
-            }
-        }
-    }
-    fn select_first_added(&mut self, added: &[u32]) {
-        if self.chapter.is_none() {
-            if let Some(chapter) = first_added_chapter(self.manga(), added) {
-                self.select_chapter(chapter);
-            }
-        }
-    }
-    fn poll_decode(&mut self, ctx: &egui::Context) {
-        let result = self.decode.as_ref().map(|rx| rx.try_recv());
-        match result {
-            Some(Ok(result)) => {
-                self.decode = None;
-                self.remote_decode = None;
-                if self.visible && result.generation == self.generation {
-                    match result.result {
-                        Ok(decoded) => {
-                            self.page_name = decoded.name;
-                            self.texture = Some(ctx.load_texture(
-                                "local-manga-page",
-                                decoded.image,
-                                egui::TextureOptions::LINEAR,
-                            ));
-                        }
-                        Err(e) => self.error = Some(format!("Could not load page: {e}")),
-                    }
-                }
-            }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.decode = None;
-                self.remote_decode = None;
-                if self.visible && !self.pending {
-                    self.error = Some(tr!(page_decoder_stopped_unexpectedly).into());
-                }
-            }
-            _ => {}
-        }
-        if self.visible
-            && !self.webtoon
-            && self.pending
-            && self.decode.is_none()
-            && self.web_decode.is_none()
-        {
-            self.pending = false;
-            self.decode = self.spawn_page_decode(ctx, self.page);
-        }
+        self.record_saved_page(id, chapter, next);
+        self.select_local_page(chapter, next);
     }
 
     fn toggle_webtoon(&mut self) {
@@ -994,18 +563,7 @@ impl Reader {
         result: Result<(), String>,
     ) {
         match result {
-            Ok(()) => {
-                self.resume_dirty = true;
-                self.failed_progress.remove(&(id, chapter));
-                if let Some(entry) = self
-                    .collection
-                    .entries
-                    .get_mut(&id)
-                    .and_then(|m| m.chapters.get_mut(&chapter))
-                {
-                    entry.page = page;
-                }
-            }
+            Ok(()) => self.record_saved_page(id, chapter, page),
             Err(error) => {
                 self.failed_progress.insert(
                     (id, chapter),
@@ -1016,6 +574,19 @@ impl Reader {
                     },
                 );
             }
+        }
+    }
+
+    fn record_saved_page(&mut self, id: i32, chapter: u32, page: usize) {
+        self.resume_dirty = true;
+        self.failed_progress.remove(&(id, chapter));
+        if let Some(entry) = self
+            .collection
+            .entries
+            .get_mut(&id)
+            .and_then(|m| m.chapters.get_mut(&chapter))
+        {
+            entry.page = page;
         }
     }
 
@@ -1045,118 +616,6 @@ impl Reader {
                 Err(error) => self.failed_progress.get_mut(&(id, chapter)).unwrap().error = error,
             }
         }
-    }
-
-    fn poll_web_decode(&mut self, ctx: &egui::Context) {
-        if let Some((page, generation, rx)) = &self.web_decode {
-            let page = *page;
-            let generation = *generation;
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.web_decode = None;
-                    self.remote_decode = None;
-                    if self.visible && self.webtoon && result.generation == self.generation {
-                        match result.result {
-                            Ok(decoded) => {
-                                let size = decoded.native_size;
-                                if let Some(layout) = self.web_layout {
-                                    let old = self
-                                        .web_sizes
-                                        .get(&page)
-                                        .copied()
-                                        .unwrap_or(egui::vec2(800.0, 1200.0));
-                                    self.web_adjust += web_size_adjustment(layout, page, old, size);
-                                }
-                                self.web_sizes.insert(page, size);
-                                let texture = ctx.load_texture(
-                                    format!("webtoon-{page}"),
-                                    decoded.image,
-                                    egui::TextureOptions::LINEAR,
-                                );
-                                self.web_cache.insert(page, (texture, decoded.name));
-                            }
-                            Err(e) => {
-                                self.web_failed.insert(page);
-                                self.error = Some(format!("Could not load page {}: {e}", page + 1));
-                            }
-                        }
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.web_decode = None;
-                    self.remote_decode = None;
-                    if self.visible && self.webtoon && generation == self.generation {
-                        self.web_failed.insert(page);
-                        self.error = Some(tr!(page_decoder_stopped_unexpectedly).into());
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        if !self.visible || !self.webtoon || self.web_decode.is_some() || self.decode.is_some() {
-            return;
-        }
-        let Some(page) = self
-            .web_wanted
-            .filter(|p| !self.web_cache.contains_key(p) && !self.web_failed.contains(p))
-        else {
-            return;
-        };
-        if let Some(rx) = self.spawn_page_decode(ctx, page) {
-            self.web_decode = Some((page, self.generation, rx));
-        }
-    }
-
-    fn spawn_page_decode(
-        &mut self,
-        ctx: &egui::Context,
-        page: usize,
-    ) -> Option<mpsc::Receiver<DecodeResult>> {
-        let generation = self.generation;
-        let max_side = ctx
-            .input(|i| i.max_texture_side)
-            .clamp(1, MAX_TEXTURE_EDGE as usize) as u32;
-        let max_texture_pixels = if self.webtoon {
-            WEB_TEXTURE_PIXELS
-        } else {
-            MAX_TEXTURE_PIXELS
-        };
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
-        if let Some(remote) = &self.remote_chapter {
-            let pages = remote.pages.clone();
-            let runtime = self.picker_runtime.as_ref()?;
-            self.remote_decode = Some(runtime.spawn(async move {
-                let result = match pages.fetch(page).await {
-                    Ok(bytes) => {
-                        super::decode_pool::run(move || {
-                            decode_page_bytes(&bytes, String::new(), max_side, max_texture_pixels)
-                        })
-                        .await
-                    }
-                    Err(error) => Err(error),
-                };
-                let _ = tx.send(DecodeResult { generation, result });
-                ctx.request_repaint();
-            }));
-        } else {
-            let (id, chapter) = (self.id?, self.chapter?);
-            let collection = self.collection.clone();
-            thread::spawn(move || {
-                let complete = move |result| {
-                    let _ = tx.send(DecodeResult { generation, result });
-                    ctx.request_repaint();
-                };
-                match read_local_page(&collection, id, chapter, page) {
-                    Ok((bytes, name)) => super::decode_pool::submit(
-                        move || decode_page_bytes(&bytes, name, max_side, max_texture_pixels),
-                        complete,
-                    ),
-                    Err(error) => complete(Err(error)),
-                }
-            });
-        }
-        Some(rx)
     }
 
     fn close(&mut self) {
@@ -1262,40 +721,6 @@ fn page_step(
     Some((next, if forward { 0 } else { count - 1 }))
 }
 
-fn first_added_chapter(
-    manga: Option<&zanui::backend::chapters::ChapterManga>,
-    added: &[u32],
-) -> Option<u32> {
-    let manga = manga?;
-    added
-        .iter()
-        .copied()
-        .find(|n| manga.chapters.contains_key(n))
-}
-fn remove_association(
-    store: &ChapterStore,
-    id: i32,
-    chapter: u32,
-    expected: &LocalManga,
-) -> Result<(), String> {
-    store
-        .update(|collection| {
-            let chapters = &mut collection
-                .entries
-                .get_mut(&id)
-                .ok_or(tr!(manga_is_no_longer_registered))?
-                .chapters;
-            if chapters.get(&chapter) != Some(expected) {
-                return Err(
-                    tr!(reader_chapter_association_or_progress_changed_reload_before).into(),
-                );
-            }
-            chapters.remove(&chapter);
-            Ok(())
-        })
-        .map_err(|e| e.to_string())
-}
-
 fn save_page(
     store: &ChapterStore,
     id: i32,
@@ -1320,99 +745,4 @@ fn save_page(
 
 fn same_source(a: &LocalManga, b: &LocalManga) -> bool {
     a.path == b.path && a.source == b.source && a.page_count == b.page_count
-}
-fn discovery_from_title(path: &Path) -> Result<ChapterDiscovery, String> {
-    let parent = path
-        .parent()
-        .ok_or(tr!(select_a_title_directory_with_a_parent))?;
-    let name = path
-        .file_name()
-        .ok_or(tr!(select_a_title_directory_with_a_name))?;
-    scan_chapters(parent, Path::new(name))
-}
-fn read_local_page(
-    collection: &ChapterCollection,
-    id: i32,
-    chapter: u32,
-    page: usize,
-) -> Result<(Vec<u8>, String), String> {
-    let mut source = collection.open_chapter(id, chapter)?;
-    let name = source
-        .page_name(page)
-        .ok_or(tr!(page_index_out_of_range))?
-        .to_owned();
-    Ok((source.read_page(page)?, name))
-}
-
-#[cfg(test)]
-fn decode_page(
-    collection: &ChapterCollection,
-    id: i32,
-    chapter: u32,
-    page: usize,
-    max_side: u32,
-    max_texture_pixels: u64,
-) -> Result<Decoded, String> {
-    let (bytes, name) = read_local_page(collection, id, chapter, page)?;
-    decode_page_bytes(&bytes, name, max_side, max_texture_pixels)
-}
-
-fn decode_page_bytes(
-    bytes: &[u8],
-    name: String,
-    max_side: u32,
-    max_texture_pixels: u64,
-) -> Result<Decoded, String> {
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_WIDTH);
-    limits.max_image_height = Some(MAX_IMAGE_HEIGHT);
-    limits.max_alloc = Some(MAX_DECODE_ALLOC);
-    let mut reader = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    reader.limits(limits.clone());
-
-    // Decoder construction can buffer the entire compressed file (e.g. JPEG).
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
-    let (width, height) = decoder.dimensions();
-
-    if width == 0
-        || height == 0
-        || width > MAX_IMAGE_WIDTH
-        || height > MAX_IMAGE_HEIGHT
-        || u64::from(width) * u64::from(height) > MAX_PIXELS
-    {
-        return Err(format!(
-            "Image dimensions {width}×{height} exceed reader limits ({MAX_IMAGE_WIDTH} wide, {MAX_IMAGE_HEIGHT} tall, {MAX_PIXELS} pixels)"
-        ));
-    }
-
-    // Match ImageReader::decode: reserve the output before giving the codec
-    // the remaining allocation budget for its own work.
-    limits
-        .reserve(decoder.total_bytes())
-        .map_err(|e| e.to_string())?;
-    decoder.set_limits(limits).map_err(|e| e.to_string())?;
-    let image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    let (texture_width, texture_height) =
-        texture_dimensions(width, height, max_side, max_texture_pixels);
-    let image = if (texture_width, texture_height) != (width, height) {
-        image.thumbnail_exact(texture_width, texture_height)
-    } else {
-        image
-    };
-    Ok(Decoded {
-        image: super::images::into_color_image(image),
-        native_size: egui::vec2(width as f32, height as f32),
-        name,
-    })
-}
-
-fn texture_dimensions(width: u32, height: u32, max_side: u32, max_pixels: u64) -> (u32, u32) {
-    let pixels = f64::from(width) * f64::from(height);
-    let scale = 1.0_f64
-        .min(f64::from(max_side) / f64::from(width.max(height)))
-        .min((max_pixels as f64 / pixels).sqrt());
-    let scale_dimension = |value| ((f64::from(value) * scale) as u32).max(1);
-    (scale_dimension(width), scale_dimension(height))
 }
