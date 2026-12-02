@@ -1,5 +1,7 @@
 # ZanUI
 
+**ZanUI is a personal hobby project, not a professional product.**
+
 **Find your next anime or manga. Keep your place. Read without leaving the app.**
 
 ZanUI is a desktop app for discovery, local library tracking, and manga reading. Use it without an account, or connect AniList when you want to sync your lists.
