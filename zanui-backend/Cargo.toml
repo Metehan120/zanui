@@ -1,0 +1,49 @@
+[package]
+name = "zanui-backend"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anilist_moe.workspace = true
+region = "4"
+arc-swap = "1.9.5"
+chrono.workspace = true
+crossbeam-skiplist.workspace = true
+directories.workspace = true
+egui = { version = "0.38", default-features = false }
+futures-util.workspace = true
+getrandom.workspace = true
+rayon = "1.12"
+redb = "5"
+reqwest.workspace = true
+rkyv.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+thiserror = "2"
+tempfile = "3.27"
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+# Keep dispatch iterative even in unoptimized builds, where guest loops must hit the fuel limit.
+wasmi = { version = "=2.0.5", default-features = false, features = ["std", "validate", "portable-dispatch"] }
+wasmparser = { version = "=0.263.0", default-features = false }
+whirlwind = "0.1.1"
+xxhash-rust.workspace = true
+zeroize = "1.9"
+zip.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+wat = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "=3.6.3", default-features = false, features = [
+    "sync-secret-service",
+    "crypto-rust",
+    "vendored",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "=3.6.3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
