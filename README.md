@@ -29,22 +29,25 @@ cargo run --release --locked
 
 *ZanUI running on COSMIC. Catalog data and artwork are provided by AniList.*
 
-To slide between themes for Home, Quick Switcher, and Title Details, open [`docs/theme-comparison.html`](docs/theme-comparison.html) in a browser from a local clone. GitHub displays the static pairs.
+Open [`docs/theme-comparison.html`](docs/theme-comparison.html) in a browser from a local clone and drag directly across Home, Quick Switcher, or Title Details to compare themes. GitHub displays the static pairs.
 
 ## Highlights
 
 ### Jump there with the Quick Switcher
 
-Press `Ctrl+K` (`⌘K` on macOS) to open a page, find a library title, or jump to a section like **Airing Calendar**, **Up Next**, or **Manga Providers**. Leave the query empty to revisit your three most recent distinct titles from the current session. Jumps within a page don’t add a Back step.
+Press `Ctrl+K` (`⌘K` on macOS) to open a page, find a library title, or jump to a section like **Airing Calendar**, **Up Next**, or **Manga Providers**. Leave the query empty to revisit your three most recent titles from this session, or press `Ctrl+Enter` (`⌘Enter`) to search the catalog directly.
 
 | Light theme | Dark theme |
 | :---: | :---: |
 | ![Quick Switcher over Discover in the light theme](docs/screenshots/quick-switcher.webp) | ![Quick Switcher over Discover in the dark theme](docs/screenshots/quick-switcher-dark.webp) |
 
+### Find titles even with a typo
+
+**Fuzzy title matching** catches small typos in the Quick Switcher and library and offers corrections in the search box. Match available English, romaji, or native titles without changing your display language. Use `Tab` to accept a suggestion without submitting, or restore a previous search with its media type and filters intact.
 
 ### Discover something worth starting
 
-Browse trending, popular, and upcoming anime or manga; explore casts and studios; or save the filters you use often. The **Airing Calendar** can show your library or AniList’s public schedule, and recommendations use genres from your watch history to surface anime you haven’t added.
+Browse trending, popular, and upcoming anime or manga, explore casts and studios, or save the filters you use often. **Alt-click** a title card for a quick preview without leaving the page. The **Airing Calendar** can show your library or AniList’s public schedule, and recommendations use genres from your watch history to surface anime you haven’t added.
 
 | Title Details · Light theme | Title Details · Dark theme |
 | :---: | :---: |
@@ -52,7 +55,7 @@ Browse trending, popular, and upcoming anime or manga; explore casts and studios
 
 ### Keep a library that works without an account
 
-Track episodes, chapters, volumes, scores, and notes. Organize titles into custom lists and pick up from **Up Next**. Connect AniList later if you want sync, keep selected entries local, or export a checksummed JSON backup without signing in.
+Track episodes, chapters, volumes, scores, and notes. Organize titles into custom lists and use **Up Next** to log an episode with one click (with Undo) or resume a local manga chapter. Connect AniList later if you want sync, keep selected entries local, or export a checksummed JSON backup without signing in.
 
 ### Read in the same app
 

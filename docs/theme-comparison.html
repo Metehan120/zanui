@@ -8,11 +8,17 @@
     :root { color-scheme: light dark; font: 1rem system-ui, sans-serif; }
     body { max-width: 100rem; margin: 2rem auto; padding: 0 1rem; }
     .comparison { --split: 50%; position: relative; overflow: hidden; border-radius: .75rem; }
-    .comparison img { display: block; width: 100%; height: auto; }
+    .comparison.is-draggable { cursor: ew-resize; touch-action: pan-y; user-select: none; }
+    .comparison img { display: block; width: 100%; height: auto; pointer-events: none; }
     .light, .divider { position: absolute; pointer-events: none; }
     .light { inset: 0; clip-path: inset(0 calc(100% - var(--split)) 0 0); }
     .divider { inset-block: 0; left: var(--split); width: 2px; background: white;
                box-shadow: 0 0 4px black; transform: translateX(-50%); }
+    .is-draggable .divider::after {
+      content: '↔'; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 50%;
+      color: #181818; background: white; box-shadow: 0 0 4px black;
+    }
     label { display: block; margin-top: 1rem; }
     input { display: block; box-sizing: border-box; width: 100%; margin: .5rem 0; }
     .labels { display: flex; justify-content: space-between; }
@@ -22,7 +28,7 @@
 <body>
   <main>
     <h1>ZanUI: light vs. dark</h1>
-    <p>Drag each slider, or focus it and use the arrow keys.</p>
+    <p>Drag the divider directly on a screenshot, or use the slider below it with the mouse or arrow keys.</p>
     <nav aria-label="Screenshots"><a href="#home">Home</a> · <a href="#quick-switcher">Quick Switcher</a> · <a href="#title-details">Title Details</a></nav>
     <section id="home" aria-labelledby="home-heading">
       <h2 id="home-heading">Home</h2>
@@ -65,7 +71,22 @@
         comparison.style.setProperty('--split', `${slider.value}%`);
         slider.setAttribute('aria-valuetext', `${slider.value}% light theme`);
       };
+      const slideAt = (event) => {
+        const { left, width } = comparison.getBoundingClientRect();
+        if (width === 0) return;
+        slider.value = Math.round(100 * Math.min(1, Math.max(0, (event.clientX - left) / width)));
+        update();
+      };
+      comparison.addEventListener('pointerdown', (event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        comparison.setPointerCapture(event.pointerId);
+        slideAt(event);
+      });
+      comparison.addEventListener('pointermove', (event) => {
+        if (comparison.hasPointerCapture(event.pointerId)) slideAt(event);
+      });
       slider.addEventListener('input', update);
+      comparison.classList.add('is-draggable');
       update();
     }
   </script>
