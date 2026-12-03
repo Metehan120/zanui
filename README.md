@@ -6,6 +6,8 @@
 
 ZanUI is a desktop app for discovery, local library tracking, and manga reading. Use it without an account, or connect AniList when you want to sync your lists.
 
+**Desktop platforms: Linux, Windows, and macOS.** ZanUI targets all three; builds have been validated on x86-64 Linux. See [platform build notes](BUILDING.md).
+
 ZanUI uses a **native desktop UI** built in Rust with `egui` and rendered through `wgpu`. It doesn’t embed a WebView or bundle a browser engine.
 
 **Bring your own manga.** ZanUI does not host or distribute anime episodes or manga chapters. AniList provides catalog information and artwork, not playable episodes or readable chapters. To read manga, supply your own local files or install a provider plugin yourself; no providers are bundled. Only use files and sources you’re authorized to access.
