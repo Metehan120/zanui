@@ -1,6 +1,6 @@
 # Writing a manga provider for ZanUI
 
-A provider tells ZanUI how to find titles, list chapters, and locate page images. Start with **API v1** if you can bundle the catalog in the plugin. Use **API v2** if each operation needs to read from a live JSON API. Both versions are experimental.
+A provider tells ZanUI how to find titles, list chapters, and locate page images. Start with **API v1** if you can bundle the catalog in the plugin. Use **API v2** if each operation needs to read from a live catalog. Both versions are experimental.
 
 ## 1. Build and run the demo
 
@@ -20,7 +20,7 @@ Approval applies to the exact installed bytes. To test a changed build with the 
 
 1. Copy `crates/zanui-backend/tests/demo-manga-provider.wat` to a new `.wat` file. Change the manifest `id` and `name`. Keep `api_version` at `1` while working on the bundled catalog. For a first edit, `demo` → `mymg` and `Demo` → `MyMG` preserve the manifest’s byte length.
 2. Replace the three response arrays in the WAT data segments: the results for `search`, the chapters for a title, and the ordered image URLs for a chapter. Use pages you have permission to serve. Keep title and chapter IDs stable across releases so existing bookmarks still identify the same chapter.
-3. If you change a JSON string’s length, update the corresponding return value’s **low 32 bits** to its new UTF-8 byte count. Count the decoded JSON bytes, not the WAT escape sequences: `\22` is one byte. The **high 32 bits** hold the data segment’s offset. For example, the demo’s search result at offset `128` is `33` bytes, so it returns `(128 << 32) | 33`. If a response grows, move segments as needed so they do not overlap each other or the input buffer at offset `1024`.
+3. If you change a JSON string’s length, update the corresponding return value’s **low 32 bits** to its new UTF-8 byte count. Count the decoded JSON bytes, not the WAT escape sequences: `\22` is one byte. The **high 32 bits** hold the data segment’s offset. For example, the demo’s search result at offset `128` is `53` bytes, so it returns `(128 << 32) | 53`. If a response grows, move segments as needed so they do not overlap each other or the input buffer at offset `1024`.
 4. Rebuild the `.wat` with `wat2wasm`, then install and test it as above. For a real provider, parse each UTF-8 request as JSON and dispatch on `op`; the demo’s single-byte check is only a fixture. Filter searches by `query`, look up chapters by `title_id`, and resolve pages by `chapter_id`. Return `[]` when a search has no matches. A chapter needs at least one page to open.
 
 You can also use any language that produces a **core** `.wasm` module with the exports below. For Rust, start with a `cdylib` targeting `wasm32-unknown-unknown`, not a WASI target. Inspect the resulting module with `wasm-objdump -x` (also from WABT) to check the exports and make sure there are no imports or start section.
@@ -31,6 +31,26 @@ You can also use any language that produces a **core** `.wasm` module with the e
 2. In `zanui_request`, map `search`, `chapters`, and `pages` to GET endpoints on that **same host**. Percent-encode query values and path segments; don’t concatenate raw titles, search text, or IDs into a URL. Return a JSON object such as `{"get":"https://catalog.example.com/search?q=Demo"}`. The hostname here is illustrative; substitute your real public API host.
 3. Export `zanui_response`. ZanUI calls it with the catalog’s raw UTF-8 JSON bytes in a **fresh instance**. It will not receive the original request again or retain guest state from `zanui_request`. Make your endpoint responses self-describing, or normalize them on your server, so the response handler can tell which result array to return.
 4. Test one search, one chapter list, and one chapter’s pages in ZanUI. Each operation gets one GET: a provider cannot follow redirects, make additional calls for pagination, set custom request headers, or use a login flow. Return a compact JSON response with an appropriate `Content-Type`. Image URLs in the final page array can be on a different public HTTPS host from the catalog.
+
+### Optional catalog API key
+
+For a catalog that requires a key, add `"api_key": true` to the existing API v2 manifest. Omit it or set it to `false` for an unauthenticated catalog. **Do not put the key itself in the manifest or WASM.** There is no API version change or additional export.
+
+After approving the provider, users enter, replace, or clear the key in **Settings → Manga Providers → API key**. ZanUI stores it in the OS credential store for that profile and approved provider build. An opted-in catalog needs a saved key before ZanUI makes a request. The key must be 1–1024 printable ASCII characters without spaces.
+
+ZanUI sends the key as the `X-API-Key` header on catalog GETs to the exact approved `catalog_host`. It does not include the key in WASM inputs, URLs, or page-image requests. The catalog must not echo it back in its response. Replacing the approved build or uninstalling the provider clears its saved key.
+
+### Optional HTML catalog responses
+
+A v2 provider may return `{"get":"https://catalog.example.com/search?q=Demo","format":"html"}` to request one raw UTF-8 `text/html` response from its approved host. ZanUI passes the HTML to `zanui_response`, prefixed by one ASCII byte: `S` for search, `C` for chapters, or `P` for pages. The prefix counts toward the 512 KiB input limit. The provider parses the fragment in WASM and returns the same JSON result arrays as before. ZanUI does not render the HTML or run scripts. HTML requests do not support API keys, redirects, or custom headers.
+
+Existing JSON catalogs omit `format` (or set it to `"json"`) and receive the original JSON body without a prefix. See the [direct WeebCentral demo](example_plugings/weebcentral/README.md) for an example.
+
+### Optional title ratings
+
+Providers using either API version can declare `"title_ratings": true` in the manifest and add `"rating": "all_ages"` or `"rating": "teen"` to each eligible search result. Use a reliable age classification; do not label unknown results as all-ages. Every other rating value is treated as restricted. Missing and restricted ratings stay hidden regardless of the setting. Providers that omit the capability can still be installed and return `all_ages` titles, but need to declare the capability to include `teen` titles.
+
+**Settings → Manga Providers → All-ages results only** defaults to on. The setting applies to new reader sessions and resets on app restart. Turning it off adds only teen-rated results from providers that declare the capability. Resuming a saved chapter rechecks its title against the current filter before opening the chapter. Search requests are unchanged; the host filters the returned results.
 
 ## ABI reference
 
@@ -50,15 +70,18 @@ Each request uses a fresh instance, so there is no need for a deallocation expor
 
 | Request | Response |
 | --- | --- |
-| `{"op":"search","query":"Demo"}` | `[{"id":"title-a","title":"Demo"}]` |
+| `{"op":"search","query":"Demo"}` | `[{"id":"title-a","title":"Demo","rating":"all_ages"}]` |
 | `{"op":"chapters","title_id":"title-a"}` | `[{"id":"chapter-a","label":"12.5"}]` |
 | `{"op":"pages","chapter_id":"chapter-a"}` | `[{"url":"https://upload.wikimedia.org/wikipedia/commons/4/47/PNG_transparency_demonstration_1.png"}]` |
 
 Return arrays in display or reading order. Use stable IDs; chapter labels are
 not identifiers. API v1 has no host HTTP import: the plugin must supply its own
-catalog and return page URLs. For trusted providers, ZanUI downloads pages on
-demand from the public HTTPS hosts they return, only on port 443 and without
-redirects or proxies. Page URLs cannot
+catalog and return page URLs. For trusted providers, ZanUI downloads pages from
+the public HTTPS hosts they return, only on port 443 and without redirects or
+proxies. With **Download pages ahead** enabled, the reader may fetch up to three
+upcoming pages in the open chapter before the user reaches them. v1 and v2 use
+the same page URLs and need no manifest or ABI changes; the in-memory buffer
+is not offline storage. Page URLs cannot
 contain credentials, and downloads are capped at 64 MiB per page. The host caps
 module files at 2 MiB, guest memory at 16 MiB, manifests and requests at 4 KiB,
 and responses at 256 KiB. Guest execution also has an instruction budget.
@@ -67,7 +90,7 @@ and responses at 256 KiB. Guest execution also has an instruction budget.
 single bare public hostname such as `api.mangadex.org`. `zanui_request` returns
 `{"get":"https://api.mangadex.org/…"}` instead of the result array. After the user
 trusts the provider, ZanUI makes one HTTPS GET per operation, only to that
-exact hostname. It accepts up to 512 KiB of JSON and passes the raw bytes to
+exact hostname. By default it accepts up to 512 KiB of JSON and passes the raw bytes to
 `zanui_response(ptr: i32, len: i32) -> i64` in a fresh instance. Return the same
 result array as in v1. Plugins do not receive direct network, filesystem, or
 credential access.
@@ -81,7 +104,7 @@ The reader accepts up to 256 title matches, 1,024 chapters, and 512 pages per re
 | Plugin fails to install | Inspect the WASM for imports, a start section, and missing exports. Check that the manifest pointer, byte length, and JSON are valid. |
 | Provider isn’t available under **Read online** | Check **Settings → Manga Providers** and approve the currently installed bytes. |
 | Invalid response or empty results | Verify the packed pointer and length, the operation’s JSON shape, and the result limits. Search can return `[]`, but an empty page list cannot open a chapter. |
-| Catalog request fails | Check the exact `catalog_host`, public DNS, HTTPS on port 443, HTTP 200, JSON content type, and 512 KiB response cap. Redirects and compressed responses are not accepted. |
+| Catalog request fails | Check the exact `catalog_host`, public DNS, HTTPS on port 443, HTTP 200, the requested JSON or HTML content type, and the 512 KiB response cap. Redirects and compressed responses are not accepted. |
 | A chapter opens but a page won’t load | Check that the URL serves image bytes directly over public HTTPS, without a redirect or credentials, and fits the download and image decode limits. |
 
 When working in the ZanUI repository, run `cargo test --locked -p zanui-backend --lib manga` to exercise the bundled fixture, the v2 catalog contract, and the provider limits.

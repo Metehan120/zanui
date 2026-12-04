@@ -1201,6 +1201,25 @@ async fn online_reader_resumes_by_release_and_does_not_record_local_activity() {
     assert_eq!(reopened.page, 1);
 }
 
+#[test]
+fn manual_manga_uses_a_separate_chapter_and_settings_namespace() {
+    let manual = chapter_store(true).unwrap();
+    let catalog = chapter_store(false).unwrap();
+    assert_ne!(manual.path(), catalog.path());
+    assert_ne!(settings_path(&manual), settings_path(&catalog));
+    let media = i32::MAX as usize + 1;
+    assert_eq!(chapter_key(media, true), Ok(1));
+    assert_eq!(chapter_key(1, false), Ok(1));
+    assert_eq!(chapter_key(media, false), Err(()));
+    assert_eq!(chapter_key(1, true), Err(()));
+    let mut reader = Reader::default();
+    reader.manual = true;
+    reader.id = Some(chapter_key(media, true).unwrap());
+    reader.chapter = Some(1);
+    reader.note_reading(true);
+    assert_eq!(reader.take_reading_activity(), None);
+}
+
 #[tokio::test]
 async fn changing_online_chapters_retires_in_flight_decodes() {
     let mut reader = Reader::new(tokio::runtime::Handle::current());

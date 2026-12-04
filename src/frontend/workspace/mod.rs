@@ -29,7 +29,7 @@ use zanui::backend::{
     account::{ArcToken, SavedAccount, Token},
     cache::AnimePage,
     community::{AccountClient, Viewer},
-    library::{Entry, Library, ListStatus},
+    library::{Entry, Library, ListStatus, SyncFields},
     rate_limit,
     settings::{
         ContinueWatchingSort, PeriodicAction, Settings, ThemeMode, ThemePalette, TitleLanguage,
@@ -907,17 +907,20 @@ impl Workspace {
                 .map_or(chapter, |total| chapter.min(total));
             chapter.max(entry.progress)
         });
-        if !started && next == entry.progress {
-            return false;
-        }
+        let mut fields = SyncFields::NONE;
         if started {
             entry.status = ListStatus::Watching;
+            fields |= SyncFields::STATUS;
         }
         if next > entry.progress {
             entry.progress = next;
             entry.last_watched_at = Some(zanui::backend::cache::storage::now());
+            fields |= SyncFields::PROGRESS;
         }
-        entry.mark_dirty();
+        if fields.is_empty() {
+            return false;
+        }
+        entry.mark_dirty(fields);
         self.changed();
         true
     }

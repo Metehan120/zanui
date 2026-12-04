@@ -3,7 +3,7 @@
 use crate::frontend::i18n::tr;
 use crate::frontend::preview::NavigationResponse;
 use eframe::egui::{self, RichText, vec2};
-use zanui::backend::library::{Entry, ListStatus};
+use zanui::backend::library::{Entry, ListStatus, SyncFields};
 
 use super::super::{
     ACCENT, BORDER, GOLD, MUTED, TEXT,
@@ -48,7 +48,9 @@ pub(super) fn empty_state(ui: &mut egui::Ui, heading: &str, explanation: &str) {
 fn cover(ui: &mut egui::Ui, images: &mut Images, entry: &Entry, size: egui::Vec2) -> bool {
     let title = title(entry, super::super::data::title_language(ui.ctx()));
     let image = ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::LEFT), |ui| {
-        images.paint_with_radius_zoomed(ui, &entry_artwork(&entry.image), size, title, 10);
+        if !entry.is_manual() || !super::manual_detail::paint_poster(ui, entry.media_id, size) {
+            images.paint_with_radius_zoomed(ui, &entry_artwork(&entry.image), size, title, 10);
+        }
     });
     let response = card_target(
         ui,
@@ -57,7 +59,11 @@ fn cover(ui: &mut egui::Ui, images: &mut Images, entry: &Entry, size: egui::Vec2
         title,
         10,
     )
-    .on_hover_text(tr!(open_media_details_alt_shift_click_or));
+    .on_hover_text(if entry.is_manual() {
+        tr!(title_details)
+    } else {
+        tr!(open_media_details_alt_shift_click_or)
+    });
     super::super::card_menu::show_entry(&response, entry);
     response.navigation_clicked()
 }
@@ -227,8 +233,7 @@ pub(super) fn increment(entry: &mut Entry) -> bool {
     }
     entry.progress = next;
     entry.last_watched_at = Some(zanui::backend::cache::storage::now());
-    entry.normalize();
-    entry.mark_dirty();
+    entry.mark_dirty(SyncFields::PROGRESS);
     true
 }
 
@@ -236,9 +241,12 @@ pub(super) fn decrement(entry: &mut Entry) -> bool {
     if entry.progress == 0 {
         return false;
     }
-    entry.progress = entry.progress.saturating_sub(1);
-    entry.normalize();
-    entry.mark_dirty();
+    let next = entry.progress - 1;
+    entry.progress = entry
+        .progress_total()
+        .filter(|total| *total > 0)
+        .map_or(next, |total| next.min(total));
+    entry.mark_dirty(SyncFields::PROGRESS);
     true
 }
 

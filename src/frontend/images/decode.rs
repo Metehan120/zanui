@@ -32,7 +32,10 @@ pub(super) fn upload_target(size: Vec2, pixels_per_point: f32) -> u32 {
     edge.max(128).next_power_of_two().min(MAX_EDGE)
 }
 
-pub(super) fn decode(bytes: &[u8], target: u32) -> Result<(egui::ColorImage, u32), String> {
+pub(in crate::frontend) fn decode(
+    bytes: &[u8],
+    target: u32,
+) -> Result<(egui::ColorImage, u32), String> {
     let _activity = zanui::backend::timing::span(zanui::backend::timing::Category::Image);
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()

@@ -18,7 +18,7 @@ mod paint;
 mod request;
 mod residency;
 
-pub(super) use decode::into_color_image;
+pub(super) use decode::{decode as decode_local_art, into_color_image};
 
 const STALE_RETRY_DELAY: Duration = Duration::from_secs(60);
 static REQUEST_CAPACITY: LazyLock<usize> = LazyLock::new(|| {

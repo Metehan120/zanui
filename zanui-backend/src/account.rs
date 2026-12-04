@@ -69,7 +69,7 @@ pub trait CredentialBackend: Send + Sync {
     fn delete(&self, key: &str) -> Result<(), CredentialError>;
 }
 
-struct OsCredentials;
+pub(super) struct OsCredentials(pub(super) &'static str);
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn provider_error(error: keyring::Error) -> CredentialError {
@@ -84,7 +84,7 @@ fn provider_error(error: keyring::Error) -> CredentialError {
 impl CredentialBackend for OsCredentials {
     fn get(&self, key: &str) -> Result<String, CredentialError> {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        return keyring::Entry::new("zanui.anilist", key)
+        return keyring::Entry::new(self.0, key)
             .map_err(provider_error)?
             .get_password()
             .map_err(provider_error);
@@ -97,7 +97,7 @@ impl CredentialBackend for OsCredentials {
 
     fn set(&self, key: &str, token: &str) -> Result<(), CredentialError> {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        return keyring::Entry::new("zanui.anilist", key)
+        return keyring::Entry::new(self.0, key)
             .map_err(provider_error)?
             .set_password(token)
             .map_err(provider_error);
@@ -110,7 +110,7 @@ impl CredentialBackend for OsCredentials {
 
     fn delete(&self, key: &str) -> Result<(), CredentialError> {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        return match keyring::Entry::new("zanui.anilist", key)
+        return match keyring::Entry::new(self.0, key)
             .map_err(provider_error)?
             .delete_credential()
         {
@@ -206,7 +206,7 @@ impl std::fmt::Debug for AccountStore {
 
 impl AccountStore {
     pub fn at(path: PathBuf) -> Self {
-        Self::with_backend(path, Arc::new(OsCredentials))
+        Self::with_backend(path, Arc::new(OsCredentials("zanui.anilist")))
     }
 
     pub fn with_backend(path: PathBuf, credentials: Arc<dyn CredentialBackend>) -> Self {

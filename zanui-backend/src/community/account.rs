@@ -4,11 +4,11 @@ use std::collections::HashMap;
 
 use anilist_moe::AniListClient;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 use crate::{
     cache::MediaKind,
-    library::{Entry, ListStatus},
+    library::{Entry, ListStatus, SyncFields},
     rate_limit, timing,
 };
 
@@ -47,11 +47,11 @@ query CommunityList($userId: Int!, $chunk: Int!, $type: MediaType!) {
     }
 }"#;
 
-// Omitting private (rather than sending false or null) preserves private entries
-// and their notes. Other unrepresented fields, such as repeat and dates, stay intact.
+// Optional variables have no defaults: a missing variable omits the argument,
+// unlike an explicit null. This preserves unedited fields on AniList.
 const SAVE_QUERY: &str = r#"
-mutation CommunitySave($mediaId: Int!, $status: MediaListStatus!, $progress: Int!,
-                       $scoreRaw: Int!, $notes: String!, $progressVolumes: Int) {
+mutation CommunitySave($mediaId: Int!, $status: MediaListStatus, $progress: Int,
+                       $scoreRaw: Int, $notes: String, $progressVolumes: Int) {
     SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress,
                        scoreRaw: $scoreRaw, notes: $notes,
                        progressVolumes: $progressVolumes) { id mediaId }
@@ -170,34 +170,10 @@ impl AccountClient {
         Ok(entries)
     }
 
-    /// Saves list fields only; `favorite` is a separate AniList media preference.
+    /// Sends only pending list edits; omitted fields keep their remote values.
     pub async fn save_entry(&self, entry: &Entry) -> Result<(), String> {
         timing::measure(async {
-            if entry.sync_disabled {
-                return Err("This entry is excluded from sync".into());
-            }
-            valid_id(entry.media_id, "media ID")?;
-            if entry.progress > i32::MAX as u32
-                || (entry.is_manga() && entry.volume_progress > i32::MAX as u32)
-            {
-                return Err("Progress exceeds the GraphQL Int range".into());
-            }
-            if !entry.score.is_finite() || !(0.0..=10.0).contains(&entry.score) {
-                return Err("Score must be a finite number between 0 and 10".into());
-            }
-            let mut variables = json!({
-                "mediaId": entry.media_id,
-                "status": entry.status.api_value(),
-                "progress": entry.progress,
-                "scoreRaw": (entry.score * 10.0).round() as u32,
-                "notes": entry.notes,
-            });
-            // An absent nullable variable omits this argument for anime instead of
-            // overwriting a field the anime editor does not represent.
-            if entry.is_manga() {
-                variables["progressVolumes"] = json!(entry.volume_progress);
-            }
-            let data = query(&self.client, SAVE_QUERY, variables).await?;
+            let data = query(&self.client, SAVE_QUERY, save_variables(entry)?).await?;
             let saved = &data["SaveMediaListEntry"];
             if saved["id"].as_u64().filter(|id| *id > 0).is_none()
                 || saved["mediaId"].as_u64() != Some(u64::from(entry.media_id))
@@ -208,6 +184,50 @@ impl AccountClient {
         })
         .await
     }
+}
+
+fn save_variables(entry: &Entry) -> Result<Value, String> {
+    if entry.sync_disabled {
+        return Err("This entry is excluded from sync".into());
+    }
+    valid_id(entry.media_id, "media ID")?;
+    let fields = entry.sync_fields;
+    let progress = fields.contains(SyncFields::PROGRESS);
+    let volumes = entry.is_manga() && fields.contains(SyncFields::VOLUME_PROGRESS);
+    let score = fields.contains(SyncFields::SCORE);
+    if (progress && entry.progress > i32::MAX as u32)
+        || (volumes && entry.volume_progress > i32::MAX as u32)
+    {
+        return Err("Progress exceeds the GraphQL Int range".into());
+    }
+    if score && !(0.0..=10.0).contains(&entry.score) {
+        return Err("Score must be a finite number between 0 and 10".into());
+    }
+
+    let mut variables = Map::new();
+    if fields.contains(SyncFields::STATUS) {
+        variables.insert("status".into(), json!(entry.status.api_value()));
+    }
+    if progress {
+        variables.insert("progress".into(), json!(entry.progress));
+    }
+    if volumes {
+        variables.insert("progressVolumes".into(), json!(entry.volume_progress));
+    }
+    if score {
+        variables.insert(
+            "scoreRaw".into(),
+            json!((entry.score * 10.0).round() as u32),
+        );
+    }
+    if fields.contains(SyncFields::NOTES) {
+        variables.insert("notes".into(), json!(entry.notes));
+    }
+    if variables.is_empty() {
+        return Err("This entry has no pending sync fields".into());
+    }
+    variables.insert("mediaId".into(), json!(entry.media_id));
+    Ok(Value::Object(variables))
 }
 
 fn normalize_token(token: &str) -> Result<&str, String> {
@@ -334,9 +354,57 @@ impl RemoteEntry {
             updated_at: self.updated_at.unwrap_or_default(),
             last_watched_at: None,
             revision: 0,
-            dirty: false,
+            sync_fields: SyncFields::NONE,
         };
         entry.normalize();
         Ok(entry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache::AnimePage;
+
+    fn entry(kind: MediaKind) -> Entry {
+        Entry::from_page(&AnimePage {
+            id: 12,
+            media_type: Some(kind),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn progress_only_mutation_omits_stale_score_notes_status_and_volumes() {
+        let mut entry = entry(MediaKind::Manga);
+        entry.sync_fields = SyncFields::NONE;
+        entry.notes = "Old local note".into();
+        entry.score = 7.0;
+        entry.volume_progress = 2;
+        entry.progress = 8;
+        entry.mark_dirty(SyncFields::PROGRESS);
+
+        assert_eq!(
+            save_variables(&entry).unwrap(),
+            json!({"mediaId": 12, "progress": 8})
+        );
+    }
+
+    #[test]
+    fn mutation_sends_intentional_clears_and_accumulated_edits() {
+        let mut entry = entry(MediaKind::Manga);
+        assert_eq!(
+            save_variables(&entry).unwrap(),
+            json!({"mediaId": 12, "status": "PLANNING"})
+        );
+        entry.sync_fields = SyncFields::NONE;
+        entry.mark_dirty(SyncFields::NOTES | SyncFields::SCORE);
+        entry.mark_dirty(SyncFields::VOLUME_PROGRESS);
+        assert_eq!(
+            save_variables(&entry).unwrap(),
+            json!({"mediaId": 12, "notes": "", "scoreRaw": 0, "progressVolumes": 0})
+        );
+        entry.set_sync_disabled(true);
+        assert!(save_variables(&entry).is_err());
     }
 }

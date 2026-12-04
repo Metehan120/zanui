@@ -3,17 +3,25 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use directories::ProjectDirs;
+use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use wasmi::{
     Config, Engine, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
 };
 
-use super::manga_pages::{fetch_catalog_json, public_hostname};
+use super::{
+    account::{CredentialBackend, CredentialError, OsCredentials},
+    manga_pages::{CatalogFormat, catalog_url, fetch_catalog, public_hostname},
+};
+use zeroize::Zeroizing;
 
 const OFFLINE_API_VERSION: u32 = 1;
 pub const API_VERSION: u32 = 2;
@@ -24,8 +32,12 @@ const MAX_MANIFEST_BYTES: usize = 4096;
 const MAX_REQUEST_BYTES: usize = 4096;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const MAX_CATALOG_INPUT_BYTES: usize = 512 * 1024;
+pub const MAX_API_KEY_BYTES: usize = 1024;
 const CALL_FUEL: u64 = 2_000_000;
 const CATALOG_RESPONSE_FUEL: u64 = 30_000_000;
+// HTML parsing has more work per byte than JSON; only approved HTML responses get this budget.
+const HTML_RESPONSE_FUEL: u64 = 120_000_000;
+
 const FILE_PREFIX: &str = "provider-";
 static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -38,6 +50,10 @@ pub struct PluginManifest {
     pub api_version: u32,
     #[serde(default)]
     pub catalog_host: Option<String>,
+    #[serde(default)]
+    pub api_key: bool,
+    #[serde(default)]
+    pub title_ratings: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -56,10 +72,29 @@ pub enum VerifiedLoadError {
     Other(String),
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleRating {
+    AllAges,
+    Teen,
+    #[serde(other)]
+    Restricted,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct ProviderTitle {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub rating: Option<TitleRating>,
+}
+
+fn filter_titles(titles: &mut Vec<ProviderTitle>, rated_provider: bool, all_ages_only: bool) {
+    titles.retain(|title| match title.rating {
+        Some(TitleRating::AllAges) => true,
+        Some(TitleRating::Teen) => rated_provider && !all_ages_only,
+        Some(TitleRating::Restricted) | None => false,
+    });
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -82,6 +117,14 @@ enum Request<'a> {
 }
 
 impl Request<'_> {
+    fn html_operation(&self) -> u8 {
+        match self {
+            Self::Search { .. } => b'S',
+            Self::Chapters { .. } => b'C',
+            Self::Pages { .. } => b'P',
+        }
+    }
+
     fn encode(&self) -> Result<Vec<u8>, String> {
         let input = match *self {
             Self::Search { query } => query,
@@ -102,20 +145,30 @@ impl Request<'_> {
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum CatalogRequest {
-    Get { get: String },
+    Get {
+        get: String,
+        #[serde(default)]
+        format: CatalogFormat,
+    },
 }
 
 pub struct PluginStore {
     directory: PathBuf,
+    credentials: Arc<dyn CredentialBackend>,
 }
 
 impl PluginStore {
     pub fn open() -> Result<Self, String> {
         let dirs = ProjectDirs::from("dev", "zanui", "ZanUI")
             .ok_or("Could not locate the app data directory")?;
-        Ok(Self {
-            directory: dirs.data_local_dir().join("manga-providers"),
-        })
+        Ok(Self::at(dirs.data_local_dir().join("manga-providers")))
+    }
+
+    fn at(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            credentials: Arc::new(OsCredentials("zanui.manga-provider")),
+        }
     }
 
     pub fn list(&self) -> Result<Vec<InstalledPlugin>, String> {
@@ -155,10 +208,18 @@ impl PluginStore {
         let approval = self.approval_path(id).map_err(VerifiedLoadError::Other)?;
         // Read the module first so a pre-uninstall approval cannot authorize a new copy.
         let bytes = read_module(&module).map_err(VerifiedLoadError::Other)?;
-        if read_approval(&approval) != Some(Sha256::digest(&bytes).into()) {
+        let fingerprint = Sha256::digest(&bytes).into();
+        if read_approval(&approval) != Some(fingerprint) {
             return Err(VerifiedLoadError::Unverified);
         }
-        Self::validate(id, &bytes).map_err(VerifiedLoadError::Other)
+        let mut plugin = Self::validate(id, &bytes).map_err(VerifiedLoadError::Other)?;
+        if plugin.manifest.api_key {
+            plugin.api_key_scope = Some(
+                self.api_key_scope(id, fingerprint)
+                    .map_err(VerifiedLoadError::Other)?,
+            );
+        }
+        Ok(plugin)
     }
 
     fn validate(id: &str, bytes: &[u8]) -> Result<MangaPlugin, String> {
@@ -195,6 +256,7 @@ impl PluginStore {
         }
         let id = manifest.id.clone();
         let target = self.module_path(&id)?;
+        self.clear_saved_api_key(&id)?;
         clear_approval(&self.approval_path(&id)?)?;
         self.publish_staged(&bytes, |stage| {
             // Publish the complete copy without overwriting an existing plugin.
@@ -225,6 +287,12 @@ impl PluginStore {
                 "Plugin bytes changed; review the current plugin before trusting it".into(),
             );
         }
+        if self
+            .saved_key_fingerprint(id)?
+            .is_some_and(|previous| previous != fingerprint)
+        {
+            self.clear_saved_api_key(id)?;
+        }
         self.publish_staged(&fingerprint, |stage| {
             // Replace the sidecar entry; never open it for writing or follow a symlink.
             fs::rename(stage, approval).map_err(|e| format!("Could not save plugin approval: {e}"))
@@ -235,8 +303,97 @@ impl PluginStore {
         let module = self.module_path(id)?;
         let approval = self.approval_path(id)?;
         let _lock = self.lock_mutations()?;
+        self.clear_saved_api_key(id)?;
         fs::remove_file(module).map_err(|e| format!("Could not remove plugin: {e}"))?;
         clear_approval(&approval).map_err(|e| format!("Plugin was removed, but {e}"))
+    }
+
+    /// Store a key only for the reviewed, approved build. No key material is written to disk.
+    pub fn set_api_key(&self, id: &str, expected: [u8; 32], key: &str) -> Result<(), String> {
+        validate_api_key(key)?;
+        let _lock = self.lock_mutations()?;
+        let scope = self.approved_api_key_scope(id, expected)?;
+        if self.saved_key_fingerprint(id)? != Some(expected) {
+            self.clear_saved_api_key(id)?;
+            // Publish only a lookup reference first, so even a failed keyring
+            // write can be cleaned up on a later uninstall or reconfiguration.
+            self.publish_staged(&expected, |stage| {
+                fs::rename(stage, &scope.reference)
+                    .map_err(|_| "Could not save the provider API key reference".into())
+            })?;
+        }
+        #[cfg(unix)]
+        File::open(&self.directory)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| "Could not sync the provider API key reference")?;
+        scope
+            .credentials
+            .set(&scope.key_id, key)
+            .map_err(api_key_error)
+    }
+
+    pub fn clear_api_key(&self, id: &str, expected: [u8; 32]) -> Result<(), String> {
+        let _lock = self.lock_mutations()?;
+        self.approved_api_key_scope(id, expected)?;
+        self.clear_saved_api_key(id)
+    }
+
+    fn approved_api_key_scope(&self, id: &str, expected: [u8; 32]) -> Result<ApiKeyScope, String> {
+        let plugin = self.load_verified(id).map_err(|error| error.to_string())?;
+        plugin
+            .api_key_scope
+            .filter(|scope| scope.fingerprint == expected)
+            .ok_or_else(|| {
+                "API keys can only be managed for the approved build that requested one".into()
+            })
+    }
+
+    fn api_key_scope(&self, id: &str, fingerprint: [u8; 32]) -> Result<ApiKeyScope, String> {
+        let directory = self
+            .directory
+            .canonicalize()
+            .map_err(|_| "Could not identify the provider profile")?;
+        let mut hash = Sha256::new();
+        hash.update(directory.as_os_str().as_encoded_bytes());
+        hash.update([0]);
+        hash.update(id.as_bytes());
+        hash.update(fingerprint);
+        use std::fmt::Write as _;
+        let mut key_id = format!("{id}:");
+        for byte in hash.finalize() {
+            write!(key_id, "{byte:02x}").expect("writing to a String cannot fail");
+        }
+        Ok(ApiKeyScope {
+            key_id,
+            credentials: Arc::clone(&self.credentials),
+            fingerprint,
+            approval: self.approval_path(id)?,
+            reference: self.provider_path(id, "key-ref")?,
+        })
+    }
+
+    fn saved_key_fingerprint(&self, id: &str) -> Result<Option<[u8; 32]>, String> {
+        let path = self.provider_path(id, "key-ref")?;
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(_) => Err("Could not inspect the provider API key reference".into()),
+            Ok(_) => read_approval(&path)
+                .map(Some)
+                .ok_or_else(|| "Invalid provider API key reference".into()),
+        }
+    }
+
+    fn clear_saved_api_key(&self, id: &str) -> Result<(), String> {
+        if let Some(fingerprint) = self.saved_key_fingerprint(id)? {
+            let scope = self.api_key_scope(id, fingerprint)?;
+            scope
+                .credentials
+                .delete(&scope.key_id)
+                .map_err(api_key_error)?;
+            clear_approval(&scope.reference)
+                .map_err(|_| "Could not remove the provider API key reference")?;
+        }
+        Ok(())
     }
 
     // Serialize app writers across processes, particularly trust vs. same-byte reinstalls.
@@ -333,11 +490,10 @@ impl PluginStore {
 
 fn read_approval(path: &Path) -> Option<[u8; 32]> {
     let mut fingerprint = [0; 32];
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() != fingerprint.len() as u64 {
+    let mut file = crate::persistence::open_regular_import(path).ok()?;
+    if file.metadata().ok()?.len() != fingerprint.len() as u64 {
         return None;
     }
-    let mut file = File::open(path).ok()?;
     file.read_exact(&mut fingerprint).ok()?;
     (file.read(&mut [0]).ok()? == 0).then_some(fingerprint)
 }
@@ -381,10 +537,62 @@ fn read_module(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 #[derive(Clone)]
+struct ApiKeyScope {
+    key_id: String,
+    credentials: Arc<dyn CredentialBackend>,
+    fingerprint: [u8; 32],
+    approval: PathBuf,
+    reference: PathBuf,
+}
+
+impl ApiKeyScope {
+    fn load(&self) -> Result<HeaderValue, String> {
+        if read_approval(&self.approval) != Some(self.fingerprint) {
+            return Err("The manga provider is no longer approved for this API key".into());
+        }
+        if read_approval(&self.reference) != Some(self.fingerprint) {
+            return Err(api_key_error(CredentialError::Missing));
+        }
+        let key = Zeroizing::new(self.credentials.get(&self.key_id).map_err(api_key_error)?);
+        validate_api_key(key.as_str())?;
+        let mut header =
+            HeaderValue::from_str(&key).map_err(|_| api_key_error(CredentialError::Invalid))?;
+        header.set_sensitive(true);
+        Ok(header)
+    }
+}
+
+fn validate_api_key(key: &str) -> Result<(), String> {
+    if key.is_empty()
+        || key.len() > MAX_API_KEY_BYTES
+        || !key.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return Err("Use an API key of 1–1024 printable ASCII characters with no spaces".into());
+    }
+    Ok(())
+}
+
+fn api_key_error(error: CredentialError) -> String {
+    match error {
+        CredentialError::Missing => {
+            "This provider needs an API key. Set one in Settings → Manga Providers."
+        }
+        CredentialError::Unavailable | CredentialError::Denied => {
+            "The OS credential store is unavailable or locked. Unlock it and retry."
+        }
+        CredentialError::Invalid => {
+            "The OS credential store rejected the provider API key or returned invalid data."
+        }
+    }
+    .into()
+}
+
+#[derive(Clone)]
 pub struct MangaPlugin {
     engine: Engine,
     module: Module,
     manifest: PluginManifest,
+    api_key_scope: Option<ApiKeyScope>,
 }
 
 impl MangaPlugin {
@@ -425,8 +633,11 @@ impl MangaPlugin {
         let manifest: PluginManifest = read_json(memory, &store, result, MAX_MANIFEST_BYTES)?;
         match manifest.api_version {
             OFFLINE_API_VERSION => {
-                if manifest.catalog_host.is_some() {
-                    return Err("API version 1 must not declare a catalog_host".into());
+                if manifest.catalog_host.is_some() || manifest.api_key {
+                    return Err(
+                        "API version 1 must not declare a catalog_host or request an API key"
+                            .into(),
+                    );
                 }
             }
             API_VERSION => {
@@ -459,6 +670,7 @@ impl MangaPlugin {
             engine,
             module,
             manifest,
+            api_key_scope: None,
         })
     }
 
@@ -467,7 +679,9 @@ impl MangaPlugin {
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<ProviderTitle>, String> {
-        self.request(Request::Search { query })
+        let mut titles = self.request(Request::Search { query })?;
+        filter_titles(&mut titles, self.manifest.title_ratings, true);
+        Ok(titles)
     }
 
     pub fn chapters(&self, title_id: &str) -> Result<Vec<ProviderChapter>, String> {
@@ -484,8 +698,21 @@ impl MangaPlugin {
         query: &str,
         approved_host: Option<&str>,
     ) -> Result<Vec<ProviderTitle>, String> {
-        self.request_online(Request::Search { query }, approved_host)
+        self.search_online_filtered(query, approved_host, true)
             .await
+    }
+
+    pub async fn search_online_filtered(
+        &self,
+        query: &str,
+        approved_host: Option<&str>,
+        all_ages_only: bool,
+    ) -> Result<Vec<ProviderTitle>, String> {
+        let mut titles = self
+            .request_online(Request::Search { query }, approved_host)
+            .await?;
+        filter_titles(&mut titles, self.manifest.title_ratings, all_ages_only);
+        Ok(titles)
     }
 
     pub async fn chapters_online(
@@ -512,17 +739,32 @@ impl MangaPlugin {
         request: Request<'_>,
         approved_host: Option<&str>,
     ) -> Result<T, String> {
-        self.request_online_with(request, approved_host, |host, url| async move {
-            fetch_catalog_json(&host, &url).await
+        self.request_online_with(request, approved_host, |host, url, format| async move {
+            catalog_url(&host, &url)?;
+            let key = self.catalog_api_key().await?;
+            fetch_catalog(&host, &url, key, format).await
         })
         .await
+    }
+
+    async fn catalog_api_key(&self) -> Result<Option<HeaderValue>, String> {
+        if !self.manifest.api_key {
+            return Ok(None);
+        }
+        let scope = self
+            .api_key_scope
+            .clone()
+            .ok_or("An approved provider build is required to use a saved API key")?;
+        tokio::task::spawn_blocking(move || scope.load().map(Some))
+            .await
+            .map_err(|_| "Could not load the provider API key")?
     }
 
     async fn request_online_with<T, F>(
         &self,
         request: Request<'_>,
         approved_host: Option<&str>,
-        fetch: impl FnOnce(String, String) -> F,
+        fetch: impl FnOnce(String, String, CatalogFormat) -> F,
     ) -> Result<T, String>
     where
         T: DeserializeOwned + Send + 'static,
@@ -530,7 +772,7 @@ impl MangaPlugin {
     {
         if self.manifest.api_version == OFFLINE_API_VERSION {
             return self
-                .call_guest_blocking("zanui_request", request.encode()?)
+                .call_guest_blocking("zanui_request", request.encode()?, CALL_FUEL)
                 .await;
         }
 
@@ -540,26 +782,48 @@ impl MangaPlugin {
             .as_deref()
             .filter(|host| Some(*host) == approved_host)
             .ok_or("Manga provider catalog host has not been approved")?;
-        let CatalogRequest::Get { get } = self
-            .call_guest_blocking("zanui_request", request.encode()?)
+        let CatalogRequest::Get { get, format } = self
+            .call_guest_blocking("zanui_request", request.encode()?, CALL_FUEL)
             .await?;
-        let body = fetch(host.to_owned(), get).await?;
-        if body.is_empty() || body.len() > MAX_CATALOG_INPUT_BYTES {
+        if format == CatalogFormat::Html && self.manifest.api_key {
+            return Err("HTML catalog requests cannot use an API key".into());
+        }
+        let body = fetch(host.to_owned(), get, format).await?;
+        let marker_len = usize::from(format == CatalogFormat::Html);
+        if body.is_empty() || body.len() > MAX_CATALOG_INPUT_BYTES - marker_len {
             return Err("Catalog response is empty or exceeds the size limit".into());
         }
-        // Validate the body without reserializing it: the ABI passes the original bytes.
-        serde_json::from_slice::<serde_json::Value>(&body)
-            .map_err(|_| "Catalog response is not valid JSON")?;
-        self.call_guest_blocking("zanui_response", body).await
+        let input = match format {
+            CatalogFormat::Json => {
+                // Keep the existing JSON ABI byte-for-byte.
+                serde_json::from_slice::<serde_json::Value>(&body)
+                    .map_err(|_| "Catalog response is not valid JSON")?;
+                body
+            }
+            CatalogFormat::Html => {
+                std::str::from_utf8(&body).map_err(|_| "Catalog HTML is not valid UTF-8")?;
+                let mut input = Vec::with_capacity(body.len() + 1);
+                input.push(request.html_operation());
+                input.extend_from_slice(&body);
+                input
+            }
+        };
+        let fuel = match format {
+            CatalogFormat::Json => CATALOG_RESPONSE_FUEL,
+            CatalogFormat::Html => HTML_RESPONSE_FUEL,
+        };
+        self.call_guest_blocking("zanui_response", input, fuel)
+            .await
     }
 
     async fn call_guest_blocking<T: DeserializeOwned + Send + 'static>(
         &self,
         export: &'static str,
         bytes: Vec<u8>,
+        fuel: u64,
     ) -> Result<T, String> {
         let plugin = self.clone();
-        tokio::task::spawn_blocking(move || plugin.call_guest(export, &bytes))
+        tokio::task::spawn_blocking(move || plugin.call_guest(export, &bytes, fuel))
             .await
             .map_err(|e| format!("Plugin task failed: {e}"))?
     }
@@ -591,18 +855,18 @@ impl MangaPlugin {
         if self.manifest.api_version != OFFLINE_API_VERSION {
             return Err("API version 2 requires an approved online catalog request".into());
         }
-        self.call_guest("zanui_request", &request.encode()?)
+        self.call_guest("zanui_request", &request.encode()?, CALL_FUEL)
     }
 
-    fn call_guest<T: DeserializeOwned>(&self, export: &str, bytes: &[u8]) -> Result<T, String> {
+    fn call_guest<T: DeserializeOwned>(
+        &self,
+        export: &str,
+        bytes: &[u8],
+        fuel: u64,
+    ) -> Result<T, String> {
         // Fresh instances keep calls independent and reclaim all guest allocations on return.
         let (mut store, instance, memory) = Self::instantiate(&self.engine, &self.module)?;
-        if export == "zanui_response" {
-            // Catalog responses are substantially larger than guest requests, but still bounded.
-            store
-                .set_fuel(CATALOG_RESPONSE_FUEL)
-                .map_err(|e| e.to_string())?;
-        }
+        store.set_fuel(fuel).map_err(|e| e.to_string())?;
         let alloc = instance
             .get_typed_func::<i32, i32>(&store, "zanui_alloc")
             .map_err(|e| e.to_string())?;

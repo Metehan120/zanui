@@ -69,6 +69,7 @@ enum View {
     Detail,
 
     Library,
+    ManualLibrary,
     Characters,
     Studios,
     Statistics,
@@ -166,8 +167,10 @@ pub struct Zanui {
     online_titles: title_match::OnlineTitles,
     disk_title_lookup: title_match::DiskLookup,
     reader: reader::Reader,
+    manual_reader: reader::Reader,
     markdown: egui_commonmark::CommonMarkCache,
     workspace: workspace::Workspace,
+    manual_library: collection::ManualLibrary,
     window_title_language: zanui::backend::settings::UiLanguage,
     characters: characters::CharacterBrowser,
     studios: studios::StudioBrowser,
@@ -249,10 +252,12 @@ impl Zanui {
             online_titles: title_match::OnlineTitles::default(),
             disk_title_lookup: title_match::DiskLookup::default(),
             reader: reader::Reader::new(runtime.handle().clone()),
+            manual_reader: reader::Reader::new_manual(runtime.handle().clone()),
 
             markdown: egui_commonmark::CommonMarkCache::default(),
 
             workspace: workspace::Workspace::new(Arc::clone(&runtime)),
+            manual_library: Default::default(),
             window_title_language: Default::default(),
             characters: characters::CharacterBrowser::new(Arc::clone(&runtime)),
             studios: studios::StudioBrowser::new(Arc::clone(&runtime)),

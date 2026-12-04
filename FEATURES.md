@@ -38,6 +38,7 @@ For bindings shown with `Ctrl`, use `⌘` on macOS.
 ## Local library and statistics
 
 - Keep anime and manga in one local library without signing in. Search, sort, or filter by media, status, and favorites, and switch between grid and list views.
+- Choose **Manual Library** in the sidebar, then **Add manually** to track anime and manga without a catalog lookup. Set a title and optional episode, chapter, or volume totals, then track progress, status, scores, notes, favorites, and custom lists. Open a manual title’s detail page to attach a local poster or banner and save a description. For manual manga, **Read local manga** links chapter folders or CBZ/ZIP files and stores associations and bookmarks separately in `manual_reader/`. Manual titles stay in `library_manual.rkyv`, separate from AniList sync and the main library’s JSON backups.
 - Edit progress directly from the library with quick increment and decrement controls. Set a default add behavior in Settings or choose a different add action from the title’s controls.
 - Track status, ratings, personal notes, and episode or chapter progress. Manga volumes are tracked separately from chapters. Collection statistics use local progress; manga does not count toward watched episodes or watch time, and watch time requires known episode durations.
 - **Up Next** can surface a recent confirmed airing you haven’t logged, a saved local manga position, and a daily pick from planned titles. Log one episode at a time with a 12-second Undo window. Selecting a card’s title or cover opens Details.
@@ -47,7 +48,8 @@ For bindings shown with `Ctrl`, use `⌘` on macOS.
 ## Optional AniList sign-in and sync
 
 - Authorize in your browser and paste the token or redirect URL. Remembered tokens stay in the OS credential store, not the account archive. If the credential store is unavailable, you can still sign in for the session without a plaintext fallback. Signing out does not erase the local library or its account binding.
-- **Sync** uploads eligible local edits and then pulls both media lists. **Pull** only downloads. Status, scores, notes, episode/chapter counts, and manga volumes can sync. Favorites and custom lists stay local. Automatic sync after edits and periodic Sync/Pull are configurable separately.
+- **Sync** uploads eligible local edits and then pulls both media lists. **Pull** only downloads. Status, scores, notes, episode/chapter counts, and manga volumes can sync. Editing progress does not upload unchanged scores or notes. Favorites and custom lists stay local. Automatic sync after edits and periodic Sync/Pull are configurable separately.
+- Pending edits from older library files that did not record which fields changed are kept local and excluded from sync. To sync those titles again, review the entry, re-enable sync, and edit the fields you want to upload.
 - Keep entries local or exclude them from sync. Incoming pulls preserve pending edits and respect local removals. Removing a local title does not delete it from AniList; the **With Removed** actions can restore titles still on AniList. An incomplete pull does not merge a partial library, but uploads AniList already accepted are not rolled back.
 
 ## Manga reader
@@ -56,6 +58,9 @@ For bindings shown with `Ctrl`, use `⌘` on macOS.
 - Image folders and archives support JPG, PNG, WebP, and GIF pages. PDF, CBR/RAR, and EPUB are not supported. Large pages are downscaled as needed for GPU texture limits.
 - The reader remembers per-chapter page positions, the last chapter, and reader preferences. It supports page and chapter navigation, fit and zoom, right-to-left keyboard navigation, continuous vertical **Webtoon** scrolling, and fullscreen with hideable controls.
 - **Small reader controls:** Choose **Fit Width**, **Fit Page**, or **Zoom**. In fullscreen, `Ctrl` + wheel zooms and `Esc` returns to the windowed reader first. Adjacent chapters open at their own saved page. Webtoon layout is remembered per manga; slices share a column width and can be scrolled or dragged. If saving progress fails, you can retry or explicitly discard the unsaved position.
+- **All-ages results only** in Manga Providers settings is on by default. Turning it off adds teen-rated titles from providers that support ratings. Restricted and unrated results always stay hidden, including when reopening a saved title.
+- **Read online** reopens the last provider chapter and page for that manga after you have opened a chapter once. ZanUI remembers the provider and release IDs, rechecks approval, and refreshes the chapter list and page URLs. If the release is no longer listed, you can browse for another one. This does not save offline pages.
+- **Download pages ahead** in Manga Providers settings or the online reader buffers up to three upcoming pages from the open provider chapter. It is on by default. You can turn it off for the current session. It does not save offline copies.
 - Local page bookmarks are separate from library progress. Reading a local chapter can change an existing entry to **Reading**; reaching the end can advance its chapter count, but not its volume count. Those library edits follow your normal sync settings. Online bookmarks are separate and do not update library or AniList progress.
 
 ## Manga provider plugins

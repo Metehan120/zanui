@@ -9,7 +9,7 @@ use std::{
 use eframe::egui::{self, RichText, vec2};
 use zanui::backend::{
     cache::storage::now,
-    library::{Entry, Library, ListStatus},
+    library::{Entry, Library, ListStatus, SyncFields},
     watching::WatchingMetadata,
 };
 
@@ -51,7 +51,7 @@ impl ProgressUndo {
         let last_watched_at = entry.last_watched_at;
         entry.progress = episode;
         entry.last_watched_at = Some(timestamp);
-        entry.mark_dirty();
+        entry.mark_dirty(SyncFields::PROGRESS);
         Some(Self {
             media_id,
             owner_id,
@@ -82,7 +82,7 @@ impl ProgressUndo {
             entry.progress = self.episode - 1;
             entry.last_watched_at = self.last_watched_at;
             // An upload of the increment may already be in flight or acknowledged.
-            entry.mark_dirty();
+            entry.mark_dirty(SyncFields::PROGRESS);
             return true;
         }
         false
@@ -588,21 +588,25 @@ mod tests {
         let mut entry = entry(1, ListStatus::Watching);
         entry.progress = 4;
         entry.last_watched_at = Some(5);
+        entry.sync_fields = SyncFields::NONE;
         let mut library = Library {
             entries: vec![entry],
             ..Default::default()
         };
         let clock = Instant::now();
         let undo = ProgressUndo::log(&mut library, 1, 5, 7, clock, 9).unwrap();
-        let revision = library.entry(1).unwrap().revision;
+        let entry = library.entry_mut(1).unwrap();
+        let revision = entry.revision;
+        assert_eq!(entry.sync_fields, SyncFields::PROGRESS);
+        entry.sync_fields = SyncFields::NONE;
         assert!(!undo.available(&library, clock + UNDO_WINDOW));
         assert!(undo.apply(&mut library, clock));
         let entry = library.entry(1).unwrap();
         assert_eq!((entry.progress, entry.last_watched_at), (4, Some(5)));
         assert_ne!(entry.revision, revision);
-        assert!(entry.dirty);
+        assert_eq!(entry.sync_fields, SyncFields::PROGRESS);
         let undo = ProgressUndo::log(&mut library, 1, 5, 7, clock, 10).unwrap();
-        library.entry_mut(1).unwrap().mark_dirty();
+        library.entry_mut(1).unwrap().mark_dirty(SyncFields::NOTES);
         assert!(!undo.apply(&mut library, clock));
         assert_eq!(library.entry(1).unwrap().progress, 5);
     }

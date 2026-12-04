@@ -14,6 +14,7 @@ use zanui::backend::{
     },
 };
 
+use super::settings::OnlineResume;
 use crate::frontend::i18n::tr;
 
 const MAX_PROVIDERS: usize = 32;
@@ -23,6 +24,27 @@ const MAX_PAGES: usize = 512;
 const MAX_ID_BYTES: usize = 256;
 const MAX_LABEL_BYTES: usize = 512;
 const MAX_QUERY_CHARS: usize = 256;
+
+fn all_ages_id() -> egui::Id {
+    egui::Id::unique("manga-provider-all-ages-only")
+}
+
+fn all_ages_only(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(all_ages_id()))
+        .unwrap_or(true)
+}
+
+pub(in crate::frontend) fn all_ages_toggle(ui: &mut egui::Ui) {
+    let mut enabled = all_ages_only(ui.ctx());
+    if ui
+        .checkbox(&mut enabled, tr!(manga_plugins_all_ages_only))
+        .changed()
+    {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(all_ages_id(), enabled));
+    }
+    ui.small(tr!(manga_plugins_all_ages_hint));
+}
 
 pub(super) struct Selection {
     pub(super) index: u32,
@@ -45,11 +67,14 @@ pub(super) struct Online {
     task: Option<tokio::task::JoinHandle<()>>,
     state: State,
     reset: bool,
+    pending_resume: Option<OnlineResume>,
+    all_ages_only: bool,
 }
 
 #[derive(Clone)]
 enum Request {
     List,
+    Resume(OnlineResume),
     VerifyProvider(String),
     Search {
         provider_id: String,
@@ -73,6 +98,11 @@ enum Output {
     Titles(Vec<ProviderTitle>),
     Chapters(Vec<ProviderChapter>),
     Pages(Selection),
+    Resumed {
+        title: ProviderTitle,
+        chapters: Vec<ProviderChapter>,
+        selection: Selection,
+    },
 }
 
 enum WorkError {
@@ -80,6 +110,8 @@ enum WorkError {
     Backend(String),
     InvalidResults,
     NoPages,
+    MissingSavedChapter,
+    SavedTitleNotAvailable,
     WorkerStopped,
 }
 
@@ -94,8 +126,15 @@ enum State {
 }
 
 impl Online {
-    pub(super) fn new(query: String, runtime: Handle, ctx: &egui::Context) -> Self {
+    pub(super) fn new(
+        query: String,
+        runtime: Handle,
+        ctx: &egui::Context,
+        resume: Option<OnlineResume>,
+    ) -> Self {
         let mut online = Self::idle(query, runtime);
+        online.pending_resume = resume;
+        online.all_ages_only = all_ages_only(ctx);
         online.start(Request::List, ctx);
         online
     }
@@ -119,6 +158,8 @@ impl Online {
             task: None,
             state: State::Idle,
             reset: false,
+            pending_resume: None,
+            all_ages_only: true,
         }
     }
 
@@ -136,6 +177,7 @@ impl Online {
                     ui.spinner();
                     ui.label(match request {
                         Request::List | Request::VerifyProvider(_) => tr!(manga_plugins_loading),
+                        Request::Resume(_) => tr!(online_reader_resuming),
                         Request::Search { .. } => tr!(online_reader_searching),
                         Request::Chapters { .. } => tr!(online_reader_loading_chapters),
                         Request::Pages { .. } => tr!(online_reader_resolving_pages),
@@ -276,10 +318,7 @@ impl Online {
                         .clicked()
                         && !current
                     {
-                        picked = Some(ProviderTitle {
-                            id: title.id.clone(),
-                            title: title.title.clone(),
-                        });
+                        picked = Some(title.clone());
                     }
                 }
             });
@@ -347,7 +386,7 @@ impl Online {
         }
     }
 
-    pub(super) fn poll(&mut self) -> Option<Selection> {
+    pub(super) fn poll(&mut self, ctx: &egui::Context) -> Option<Selection> {
         if let State::Working(request, receiver) = &mut self.state {
             let result = match receiver.try_recv() {
                 Ok(result) => result,
@@ -358,6 +397,15 @@ impl Online {
             self.state = match result {
                 Ok(Output::Providers(providers)) => {
                     self.providers = providers;
+                    if let Some(resume) = self.pending_resume.take()
+                        && self
+                            .providers
+                            .iter()
+                            .any(|entry| entry.id == resume.provider_id)
+                    {
+                        self.start(Request::Resume(resume), ctx);
+                        return None;
+                    }
                     State::Idle
                 }
                 Ok(Output::Verified) => State::Idle,
@@ -369,6 +417,19 @@ impl Online {
                     self.chapters = Some(chapters);
                     State::Idle
                 }
+                Ok(Output::Resumed {
+                    title,
+                    chapters,
+                    selection,
+                }) => {
+                    self.provider = Some(selection.provider_id.clone());
+                    self.title = Some(title);
+                    self.titles = None;
+                    self.chapters = Some(chapters);
+                    self.active = Some(selection.index);
+                    self.state = State::Idle;
+                    return Some(selection);
+                }
                 Ok(Output::Pages(selection)) => {
                     self.state = State::Idle;
                     self.active = Some(selection.index);
@@ -379,6 +440,20 @@ impl Online {
         }
 
         None
+    }
+
+    pub(super) fn resume_target(&self, selection: &Selection) -> Option<OnlineResume> {
+        let title = self
+            .title
+            .as_ref()
+            .filter(|title| title.id == selection.title_id)?;
+        Some(OnlineResume {
+            provider_id: selection.provider_id.clone(),
+            title_id: title.id.clone(),
+            title: title.title.clone(),
+            chapter_id: selection.chapter_id.clone(),
+            opened_at: zanui::backend::cache::storage::now(),
+        })
     }
 
     pub(super) fn select(&mut self, index: u32, ctx: &egui::Context) {
@@ -441,10 +516,11 @@ impl Online {
     fn start(&mut self, request: Request, ctx: &egui::Context) {
         let (sender, receiver) = oneshot::channel();
         let work = request.clone();
+        let all_ages_only = self.all_ages_only;
 
         let repaint = ctx.clone();
         self.task = Some(self.runtime.spawn(async move {
-            let result = work.run().await;
+            let result = work.run(all_ages_only).await;
             let _ = sender.send(result);
             repaint.request_repaint();
         }));
@@ -462,7 +538,7 @@ impl Drop for Online {
 }
 
 impl Request {
-    async fn run(self) -> Work {
+    async fn run(self, all_ages_only: bool) -> Work {
         async fn open_verified_plugin(id: String) -> Result<MangaPlugin, WorkError> {
             tokio::task::spawn_blocking(move || {
                 PluginStore::open()
@@ -484,32 +560,46 @@ impl Request {
                 validate_rows(&providers, MAX_PROVIDERS, |entry| (&entry.id, &entry.id))?;
                 Ok(Output::Providers(providers))
             }
+            Self::Resume(resume) => {
+                let plugin = open_verified_plugin(resume.provider_id.clone()).await?;
+                // A bookmark must not bypass a changed setting or provider rating.
+                let title = fetch_titles(&plugin, &resume.title, all_ages_only)
+                    .await?
+                    .into_iter()
+                    .find(|title| title.id == resume.title_id)
+                    .ok_or(WorkError::SavedTitleNotAvailable)?;
+                let chapters = fetch_chapters(&plugin, &resume.title_id).await?;
+                let index = saved_chapter_index(&chapters, &resume.chapter_id)?;
+                let selection = fetch_selection(
+                    &plugin,
+                    resume.provider_id,
+                    resume.title_id.clone(),
+                    resume.chapter_id,
+                    index,
+                )
+                .await?;
+                Ok(Output::Resumed {
+                    title,
+                    chapters,
+                    selection,
+                })
+            }
             Self::VerifyProvider(provider_id) => {
                 open_verified_plugin(provider_id).await?;
                 Ok(Output::Verified)
             }
             Self::Search { provider_id, query } => {
                 let plugin = open_verified_plugin(provider_id).await?;
-                let titles = plugin
-                    .search_online(&query, plugin.manifest().catalog_host.as_deref())
-                    .await
-                    .map_err(WorkError::Backend)?;
-                validate_rows(&titles, MAX_TITLES, |title| (&title.id, &title.title))?;
-                Ok(Output::Titles(titles))
+                Ok(Output::Titles(
+                    fetch_titles(&plugin, &query, all_ages_only).await?,
+                ))
             }
             Self::Chapters {
                 provider_id,
                 title_id,
             } => {
                 let plugin = open_verified_plugin(provider_id).await?;
-                let chapters = plugin
-                    .chapters_online(&title_id, plugin.manifest().catalog_host.as_deref())
-                    .await
-                    .map_err(WorkError::Backend)?;
-                validate_rows(&chapters, MAX_CHAPTERS, |chapter| {
-                    (&chapter.id, &chapter.label)
-                })?;
-                Ok(Output::Chapters(chapters))
+                Ok(Output::Chapters(fetch_chapters(&plugin, &title_id).await?))
             }
             Self::Pages {
                 provider_id,
@@ -518,27 +608,78 @@ impl Request {
                 index,
             } => {
                 let plugin = open_verified_plugin(provider_id.clone()).await?;
-                let pages = plugin
-                    .pages_online(&chapter_id, plugin.manifest().catalog_host.as_deref())
-                    .await
-                    .map_err(WorkError::Backend)?;
-                if pages.is_empty() {
-                    return Err(WorkError::NoPages);
-                }
-                if pages.len() > MAX_PAGES {
-                    return Err(WorkError::InvalidResults);
-                }
-                let pages = RemoteChapter::new(pages).map_err(WorkError::Backend)?;
-                Ok(Output::Pages(Selection {
-                    index,
-                    pages: Arc::new(pages),
-                    provider_id,
-                    title_id,
-                    chapter_id,
-                }))
+                Ok(Output::Pages(
+                    fetch_selection(&plugin, provider_id, title_id, chapter_id, index).await?,
+                ))
             }
         }
     }
+}
+
+async fn fetch_titles(
+    plugin: &MangaPlugin,
+    query: &str,
+    all_ages_only: bool,
+) -> Result<Vec<ProviderTitle>, WorkError> {
+    let titles = plugin
+        .search_online_filtered(
+            query,
+            plugin.manifest().catalog_host.as_deref(),
+            all_ages_only,
+        )
+        .await
+        .map_err(WorkError::Backend)?;
+    validate_rows(&titles, MAX_TITLES, |title| (&title.id, &title.title))?;
+    Ok(titles)
+}
+
+async fn fetch_chapters(
+    plugin: &MangaPlugin,
+    title_id: &str,
+) -> Result<Vec<ProviderChapter>, WorkError> {
+    let chapters = plugin
+        .chapters_online(title_id, plugin.manifest().catalog_host.as_deref())
+        .await
+        .map_err(WorkError::Backend)?;
+    validate_rows(&chapters, MAX_CHAPTERS, |chapter| {
+        (&chapter.id, &chapter.label)
+    })?;
+    Ok(chapters)
+}
+
+fn saved_chapter_index(chapters: &[ProviderChapter], id: &str) -> Result<u32, WorkError> {
+    chapters
+        .iter()
+        .position(|chapter| chapter.id == id)
+        .map(|index| index as u32)
+        .ok_or(WorkError::MissingSavedChapter)
+}
+
+async fn fetch_selection(
+    plugin: &MangaPlugin,
+    provider_id: String,
+    title_id: String,
+    chapter_id: String,
+    index: u32,
+) -> Result<Selection, WorkError> {
+    let pages = plugin
+        .pages_online(&chapter_id, plugin.manifest().catalog_host.as_deref())
+        .await
+        .map_err(WorkError::Backend)?;
+    if pages.is_empty() {
+        return Err(WorkError::NoPages);
+    }
+    if pages.len() > MAX_PAGES {
+        return Err(WorkError::InvalidResults);
+    }
+    let pages = RemoteChapter::new(pages).map_err(WorkError::Backend)?;
+    Ok(Selection {
+        index,
+        pages: Arc::new(pages),
+        provider_id,
+        title_id,
+        chapter_id,
+    })
 }
 
 impl From<VerifiedLoadError> for WorkError {
@@ -557,6 +698,8 @@ impl WorkError {
             Self::Backend(detail) => tr!(online_reader_unavailable; detail = diagnostic(detail)),
             Self::InvalidResults => tr!(online_reader_invalid_results).into(),
             Self::NoPages => tr!(online_reader_no_pages).into(),
+            Self::MissingSavedChapter => tr!(online_reader_saved_chapter_missing).into(),
+            Self::SavedTitleNotAvailable => tr!(online_reader_saved_title_unavailable).into(),
             Self::WorkerStopped => tr!(online_reader_worker_stopped).into(),
         }
     }
@@ -607,16 +750,26 @@ mod tests {
         online.state = State::Working(request, rx);
     }
 
+    #[test]
+    fn provider_filter_defaults_to_all_ages() {
+        let ctx = egui::Context::default();
+        assert!(all_ages_only(&ctx));
+        ctx.data_mut(|data| data.insert_temp(all_ages_id(), false));
+        assert!(!all_ages_only(&ctx));
+        assert!(all_ages_only(&egui::Context::default()));
+    }
+
     #[tokio::test]
     async fn verification_failure_keeps_provider_request_for_retry() {
         let mut online = Online::idle(String::new(), Handle::current());
+        let ctx = egui::Context::default();
         let request = Request::VerifyProvider("demo".into());
         deliver(
             &mut online,
             request.clone(),
             Err(VerifiedLoadError::Unverified.into()),
         );
-        assert!(online.poll().is_none());
+        assert!(online.poll(&ctx).is_none());
         assert!(!online.busy());
         let State::Failed(Request::VerifyProvider(id), error @ WorkError::Unverified) =
             &online.state
@@ -627,7 +780,7 @@ mod tests {
         assert_eq!(error.message(), tr!(online_reader_verify_provider));
 
         deliver(&mut online, request, Ok(Output::Verified));
-        assert!(online.poll().is_none());
+        assert!(online.poll(&ctx).is_none());
         assert!(matches!(online.state, State::Idle));
         assert!(online.titles.is_none());
     }
@@ -635,6 +788,7 @@ mod tests {
     #[tokio::test]
     async fn resolved_pages_are_ready_immediately_and_yielded_once() {
         let mut online = Online::idle("Demo".into(), Handle::current());
+        let ctx = egui::Context::default();
         let pages = RemoteChapter::new(vec![
             ProviderPage {
                 url: "https://img.pages.com/page.png".into(),
@@ -661,12 +815,110 @@ mod tests {
             })),
         );
         assert!(online.busy());
-        let selection = online.poll().unwrap();
+        let selection = online.poll(&ctx).unwrap();
         assert_eq!(selection.chapter_id, "chapter");
         assert_eq!(selection.pages.len(), 2);
         assert_eq!(online.active, Some(1));
         assert!(!online.busy());
-        assert!(online.poll().is_none());
+        assert!(online.poll(&ctx).is_none());
+    }
+
+    fn saved_target() -> OnlineResume {
+        OnlineResume {
+            provider_id: "demo".into(),
+            title_id: "title".into(),
+            title: "Demo".into(),
+            chapter_id: "release-b".into(),
+            opened_at: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn saved_release_is_reopened_by_stable_id_without_searching() {
+        let ctx = egui::Context::default();
+        let mut online = Online::idle("Demo".into(), Handle::current());
+        let target = saved_target();
+        online.pending_resume = Some(target.clone());
+        let installed = InstalledPlugin {
+            id: "demo".into(),
+            manifest: Err("fixture".into()),
+            trusted: false,
+            fingerprint: None,
+        };
+        deliver(
+            &mut online,
+            Request::List,
+            Ok(Output::Providers(vec![installed])),
+        );
+        assert!(online.poll(&ctx).is_none());
+        assert!(
+            matches!(&online.state, State::Working(Request::Resume(item), _) if item == &target)
+        );
+        // Substitute a completed worker result; no plugin is required by the UI test.
+        online.task.take().unwrap().abort();
+        let chapters = ["release-a", "release-b"].map(|id| ProviderChapter {
+            id: id.into(),
+            label: "12.5".into(),
+        });
+        assert!(matches!(
+            saved_chapter_index(&chapters[..1], &target.chapter_id),
+            Err(WorkError::MissingSavedChapter)
+        ));
+        let index = saved_chapter_index(&chapters, &target.chapter_id)
+            .ok()
+            .unwrap();
+        let pages = RemoteChapter::new(
+            (1..=2)
+                .map(|page| ProviderPage {
+                    url: format!("https://img.pages.com/{page}.png"),
+                })
+                .collect(),
+        )
+        .unwrap();
+        let result = Output::Resumed {
+            title: ProviderTitle {
+                id: target.title_id.clone(),
+                title: target.title.clone(),
+                rating: None,
+            },
+            chapters: chapters.into(),
+            selection: Selection {
+                index,
+                pages: Arc::new(pages),
+                provider_id: target.provider_id.clone(),
+                title_id: target.title_id.clone(),
+                chapter_id: target.chapter_id.clone(),
+            },
+        };
+        deliver(&mut online, Request::Resume(target.clone()), Ok(result));
+        let temp = super::super::tests::TempSettings::new();
+        let mut reader = super::super::Reader::default();
+        reader.id = Some(1);
+        reader.load_settings_at(temp.path(), 1);
+        reader.remember_online_page(&target.provider_id, &target.title_id, &target.chapter_id, 1);
+        reader.online = Some(online);
+        reader.poll_online(&ctx);
+        assert_eq!(
+            reader.remote_chapter.as_ref().unwrap().chapter_id,
+            "release-b"
+        );
+        assert_eq!(reader.page, 1);
+        assert_eq!(reader.online_resume[&1].chapter_id, "release-b");
+        let online = reader.online.as_ref().unwrap();
+        assert_eq!(online.active, Some(1));
+        assert_eq!(online.chapters().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn removed_provider_falls_back_to_the_picker() {
+        let ctx = egui::Context::default();
+        let mut online = Online::idle("Demo".into(), Handle::current());
+        online.pending_resume = Some(saved_target());
+        deliver(&mut online, Request::List, Ok(Output::Providers(vec![])));
+        assert!(online.poll(&ctx).is_none());
+        assert!(!online.busy());
+        assert!(online.pending_resume.is_none());
+        assert!(online.provider.is_none());
     }
 
     #[test]

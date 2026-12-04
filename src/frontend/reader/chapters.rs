@@ -41,7 +41,8 @@ pub(super) struct ReaderWork {
 
 impl Reader {
     pub(super) fn reload(&mut self) {
-        self.install_collection(|| ChapterStore::open().and_then(|store| store.load()));
+        let manual = self.manual;
+        self.install_collection(|| super::chapter_store(manual).and_then(|store| store.load()));
     }
     pub(super) fn start_picker(&mut self, ctx: &egui::Context, kind: Pick) {
         if self.picker.is_some() || self.work.is_some() {
@@ -159,8 +160,9 @@ impl Reader {
         expected: Option<LocalManga>,
     ) {
         let Some(id) = self.id else { return };
+        let manual = self.manual;
         self.start_work(ctx, tr!(associating_chapter), move || {
-            let result = ChapterStore::open().and_then(|s| {
+            let result = super::chapter_store(manual).and_then(|s| {
                 s.update(|c| {
                     let current = c.entries.get(&id).and_then(|m| m.chapters.get(&chapter));
                     if current != expected.as_ref() {
@@ -184,8 +186,9 @@ impl Reader {
         let Some((id, expected)) = self.removal_snapshot(chapter) else {
             return;
         };
+        let manual = self.manual;
         self.start_work(ctx, tr!(removing_chapter_association), move || {
-            let result = ChapterStore::open().and_then(|store| {
+            let result = super::chapter_store(manual).and_then(|store| {
                 remove_association(&store, id, chapter, &expected)?;
                 Ok(store.load())
             });
@@ -217,8 +220,9 @@ impl Reader {
             self.error = Some(tr!(resolve_or_discard_unsaved_progress_for_this).into());
             return;
         }
+        let manual = self.manual;
         self.start_work(ctx, tr!(applying_discovery), move || {
-            let result = ChapterStore::open().and_then(|s| {
+            let result = super::chapter_store(manual).and_then(|s| {
                 let report = s
                     .update(|c| c.apply_discovery(id, &scan))
                     .map_err(|e| e.to_string())?;

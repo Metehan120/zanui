@@ -17,6 +17,7 @@ impl View {
             Self::Search => &[List::Search],
             Self::Detail => &[List::Recommendations, List::Prequels, List::Sequels],
             Self::Library
+            | Self::ManualLibrary
             | Self::Characters
             | Self::Studios
             | Self::Statistics

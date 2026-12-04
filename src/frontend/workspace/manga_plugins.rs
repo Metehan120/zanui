@@ -5,18 +5,34 @@ use crate::frontend::{
     widgets::{Icon, action, badge, confirmation, primary, secondary},
 };
 use eframe::egui::{self, RichText};
-use zanui::backend::manga_plugins::{InstalledPlugin, PluginStore};
+use zanui::backend::{
+    account::Token,
+    manga_plugins::{InstalledPlugin, MAX_API_KEY_BYTES, PluginStore},
+};
 
 enum Action {
     Refresh,
     Install,
     Trust(String, [u8; 32]),
     Remove(String),
+    ApiKey(TrustReview, ApiKeyChange),
 }
 
 enum Confirmation {
     Trust(TrustReview),
     Remove(String),
+    ApiKey(TrustReview, Token),
+}
+
+enum ApiKeyChange {
+    Save(Token),
+    Clear,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ApiKeyOperation {
+    Save,
+    Clear,
 }
 
 struct TrustReview {
@@ -24,6 +40,7 @@ struct TrustReview {
     name: String,
     catalog_host: Option<String>,
     fingerprint: [u8; 32],
+    api_key: bool,
 }
 
 impl TrustReview {
@@ -34,7 +51,12 @@ impl TrustReview {
             name: manifest.name.clone(),
             catalog_host: manifest.catalog_host.clone(),
             fingerprint: plugin.fingerprint?,
+            api_key: manifest.api_key,
         })
+    }
+
+    fn for_api_key(plugin: &InstalledPlugin) -> Option<Self> {
+        Self::from_row(plugin).filter(|review| plugin.trusted && review.api_key)
     }
 }
 
@@ -45,6 +67,7 @@ enum Pending {
     Installing,
     Trusting,
     Removing,
+    ApiKey,
 }
 
 pub(super) enum Failure {
@@ -52,6 +75,7 @@ pub(super) enum Failure {
     Install(String),
     Trust(String),
     Remove(String),
+    ApiKey(ApiKeyOperation, String),
 }
 
 impl Failure {
@@ -61,6 +85,12 @@ impl Failure {
             Self::Install(detail) => tr!(manga_plugins_install_failed; detail = detail),
             Self::Trust(detail) => tr!(manga_plugins_trust_failed; detail = detail),
             Self::Remove(detail) => tr!(manga_plugins_remove_failed; detail = detail),
+            Self::ApiKey(ApiKeyOperation::Save, detail) => {
+                tr!(manga_plugins_api_key_save_failed; detail = detail)
+            }
+            Self::ApiKey(ApiKeyOperation::Clear, detail) => {
+                tr!(manga_plugins_api_key_clear_failed; detail = detail)
+            }
         }
     }
 }
@@ -70,6 +100,7 @@ pub(super) enum Update {
     Cancelled,
     Installed(InstalledPlugin, Result<Vec<InstalledPlugin>, Failure>),
     Finished(Result<Vec<InstalledPlugin>, Failure>),
+    ApiKeyChanged(ApiKeyOperation),
 }
 
 #[derive(Default)]
@@ -78,6 +109,7 @@ pub(super) struct State {
     pending: Option<Pending>,
     error: Option<Failure>,
     confirmation: Option<Confirmation>,
+    key_success: Option<ApiKeyOperation>,
 }
 
 impl State {
@@ -85,6 +117,11 @@ impl State {
         match update {
             Update::Installing => self.pending = Some(Pending::Installing),
             Update::Cancelled => self.pending = None,
+            Update::ApiKeyChanged(operation) => {
+                self.pending = None;
+                self.error = None;
+                self.key_success = Some(operation);
+            }
             Update::Installed(plugin, rows) => {
                 self.accept(Update::Finished(rows));
                 self.confirmation = TrustReview::from_row(&plugin).map(Confirmation::Trust);
@@ -116,37 +153,45 @@ impl State {
 
 // Open and use the store on a blocking worker; no store instance crosses threads.
 async fn run_store_job(
+    failure: impl Fn(String) -> Failure + Copy + Send + 'static,
+    job: impl FnOnce(&PluginStore) -> Result<Update, Failure> + Send + 'static,
+) -> Update {
+    tokio::task::spawn_blocking(move || {
+        let store = PluginStore::open().map_err(failure)?;
+        job(&store)
+    })
+    .await
+    .unwrap_or_else(|error| Err(failure(error.to_string())))
+    .unwrap_or_else(|error| Update::Finished(Err(error)))
+}
+
+async fn run_list_job(
     change: Option<
         impl FnOnce(&PluginStore) -> Result<Option<InstalledPlugin>, Failure> + Send + 'static,
     >,
 ) -> Update {
-    tokio::task::spawn_blocking(move || {
-        let store = PluginStore::open().map_err(|detail| Failure::List {
+    run_store_job(
+        |detail| Failure::List {
             after_change: false,
             detail,
-        })?;
-        let after_change = change.is_some();
-        let installed = match change {
-            Some(change) => change(&store)?,
-            None => None,
-        };
-        let rows = store.list().map_err(|detail| Failure::List {
-            after_change,
-            detail,
-        });
-        Ok(match installed {
-            Some(plugin) => Update::Installed(plugin, rows),
-            None => Update::Finished(rows),
-        })
-    })
+        },
+        move |store| {
+            let after_change = change.is_some();
+            let installed = match change {
+                Some(change) => change(store)?,
+                None => None,
+            };
+            let rows = store.list().map_err(|detail| Failure::List {
+                after_change,
+                detail,
+            });
+            Ok(match installed {
+                Some(plugin) => Update::Installed(plugin, rows),
+                None => Update::Finished(rows),
+            })
+        },
+    )
     .await
-    .unwrap_or_else(|error| {
-        Err(Failure::List {
-            after_change: false,
-            detail: error.to_string(),
-        })
-    })
-    .unwrap_or_else(|error| Update::Finished(Err(error)))
 }
 
 impl Workspace {
@@ -159,7 +204,12 @@ impl Workspace {
             Action::Install => Pending::Picking,
             Action::Trust(..) => Pending::Trusting,
             Action::Remove(_) => Pending::Removing,
+            Action::ApiKey(..) => Pending::ApiKey,
         });
+        self.manga_plugins.key_success = None;
+        if matches!(self.manga_plugins.error, Some(Failure::ApiKey(..))) {
+            self.manga_plugins.error = None;
+        }
         let picker_title = tr!(manga_plugins_picker_title);
         let picker_filter = tr!(manga_plugins_picker_filter);
         let sender = self.sender.clone();
@@ -170,7 +220,7 @@ impl Workspace {
                 ctx.request_repaint();
             };
             let result = match action {
-                Action::Refresh => run_store_job(None::<fn(&PluginStore) -> _>).await,
+                Action::Refresh => run_list_job(None::<fn(&PluginStore) -> _>).await,
                 Action::Install => {
                     let Some(file) = rfd::AsyncFileDialog::new()
                         .set_title(picker_title)
@@ -183,13 +233,13 @@ impl Workspace {
                     };
                     let path = file.path().to_path_buf();
                     update(Update::Installing);
-                    run_store_job(Some(move |store: &PluginStore| {
+                    run_list_job(Some(move |store: &PluginStore| {
                         store.install(&path).map(Some).map_err(Failure::Install)
                     }))
                     .await
                 }
                 Action::Trust(id, fingerprint) => {
-                    run_store_job(Some(move |store: &PluginStore| {
+                    run_list_job(Some(move |store: &PluginStore| {
                         store
                             .trust(&id, fingerprint)
                             .map(|()| None)
@@ -198,9 +248,29 @@ impl Workspace {
                     .await
                 }
                 Action::Remove(id) => {
-                    run_store_job(Some(move |store: &PluginStore| {
+                    run_list_job(Some(move |store: &PluginStore| {
                         store.remove(&id).map(|()| None).map_err(Failure::Remove)
                     }))
+                    .await
+                }
+                Action::ApiKey(review, change) => {
+                    let operation = match &change {
+                        ApiKeyChange::Save(_) => ApiKeyOperation::Save,
+                        ApiKeyChange::Clear => ApiKeyOperation::Clear,
+                    };
+                    let failure = move |detail| Failure::ApiKey(operation, detail);
+                    run_store_job(failure, move |store| {
+                        match change {
+                            ApiKeyChange::Save(key) => {
+                                store.set_api_key(&review.id, review.fingerprint, key.as_str())
+                            }
+                            ApiKeyChange::Clear => {
+                                store.clear_api_key(&review.id, review.fingerprint)
+                            }
+                        }
+                        .map_err(failure)?;
+                        Ok(Update::ApiKeyChanged(operation))
+                    })
                     .await
                 }
             };
@@ -251,6 +321,12 @@ impl State {
                 },
             );
         });
+        section(ui, tr!(manga_plugins_catalog_filters), |ui| {
+            crate::frontend::reader::all_ages_toggle(ui);
+        });
+        section(ui, tr!(online_reader_downloads), |ui| {
+            crate::frontend::reader::download_ahead_toggle(ui);
+        });
         section(ui, tr!(manga_plugins_installed), |ui| {
             ui.horizontal_wrapped(|ui| {
                 let refresh = if matches!(self.error, Some(Failure::List { .. })) {
@@ -269,13 +345,23 @@ impl State {
                     Some(Pending::Loading) => loading_status(ui, tr!(manga_plugins_loading)),
                     Some(Pending::Removing) => loading_status(ui, tr!(manga_plugins_removing)),
                     Some(Pending::Trusting) => loading_status(ui, tr!(manga_plugins_trusting)),
+                    Some(Pending::ApiKey) => {
+                        loading_status(ui, tr!(manga_plugins_api_key_updating))
+                    }
                     _ => {}
                 }
             });
-            if let Some(error @ (Failure::List { .. } | Failure::Trust(_) | Failure::Remove(_))) =
-                &self.error
+            if let Some(error) = &self.error
+                && !matches!(error, Failure::Install(_))
             {
                 ui.label(RichText::new(error.label()).small().color(GOLD()));
+            }
+            if let Some(operation) = self.key_success {
+                let label = match operation {
+                    ApiKeyOperation::Save => tr!(manga_plugins_api_key_saved),
+                    ApiKeyOperation::Clear => tr!(manga_plugins_api_key_cleared),
+                };
+                ui.label(RichText::new(label).small().color(ACCENT()));
             }
             if let Some(rows) = &self.rows {
                 if rows.is_empty() {
@@ -301,6 +387,11 @@ impl State {
                         ui.label(tr!(manga_plugins_catalog_host; host = host));
                     }
                     ui.label(RichText::new(tr!(manga_plugins_trust_hint)).color(MUTED()));
+                    if review.api_key {
+                        ui.label(
+                            RichText::new(tr!(manga_plugins_api_key_disclosure)).color(MUTED()),
+                        );
+                    }
                     confirmation::actions(ui, 6.0, |ui| {
                         let skip = primary(ui, tr!(manga_plugins_not_now)).clicked();
                         let trust = secondary(ui, tr!(manga_plugins_trust)).clicked();
@@ -345,8 +436,125 @@ impl State {
                 selected = Some(Action::Remove(id.clone()));
                 self.confirmation = None;
             }
+        } else if let Some(Confirmation::ApiKey(review, draft)) = &mut self.confirmation {
+            let (close, action) = api_key_dialog(ui.ctx(), review, draft);
+            if close || action.is_some() {
+                if let Some(Confirmation::ApiKey(review, _)) = self.confirmation.take() {
+                    selected = action.map(|change| Action::ApiKey(review, change));
+                }
+            }
         }
         selected
+    }
+}
+
+fn api_key_dialog(
+    ctx: &egui::Context,
+    review: &TrustReview,
+    draft: &mut Token,
+) -> (bool, Option<ApiKeyChange>) {
+    let id = egui::Id::unique(("manga-provider-api-key", &review.id, review.fingerprint));
+    let modal = confirmation::show(ctx, id, |ui, width| {
+        ui.heading(tr!(manga_plugins_api_key));
+        ui.strong(&review.name);
+        if let Some(host) = &review.catalog_host {
+            ui.label(tr!(manga_plugins_catalog_host; host = host));
+        }
+        ui.label(RichText::new(tr!(manga_plugins_api_key_hint)).color(MUTED()));
+        let mut buffer = MaskedApiKey::new(draft);
+        let mut editor = egui::TextEdit::singleline(&mut buffer)
+            .id(id.with("input"))
+            .desired_width(width)
+            .password(true)
+            .char_limit(MAX_API_KEY_BYTES)
+            .hint_text(tr!(manga_plugins_api_key_input))
+            .show(ui);
+        editor.state.clear_undoer();
+        confirmation::actions(ui, 6.0, |ui| {
+            let cancel = primary(ui, tr!(cancel)).clicked();
+            let save = ui
+                .add_enabled_ui(!draft.trim().is_empty(), |ui| {
+                    secondary(ui, tr!(manga_plugins_api_key_save))
+                })
+                .inner
+                .clicked();
+            let clear = secondary(ui, tr!(manga_plugins_api_key_clear)).clicked();
+            (cancel, save, clear)
+        })
+    });
+    let (cancel, save, clear) = modal.inner;
+    if cancel || modal.should_close() {
+        (true, None)
+    } else if save {
+        (true, Some(ApiKeyChange::Save(std::mem::take(draft))))
+    } else if clear {
+        (true, Some(ApiKeyChange::Clear))
+    } else {
+        (false, None)
+    }
+}
+
+// egui keeps undo snapshots even in password mode. Expose only masked text to
+// the widget and apply character-indexed edits directly to the zeroizing draft.
+struct MaskedApiKey<'a> {
+    draft: &'a mut Token,
+    mask: String,
+}
+
+impl<'a> MaskedApiKey<'a> {
+    fn new(draft: &'a mut Token) -> Self {
+        let mask = "•".repeat(draft.chars().count());
+        Self { draft, mask }
+    }
+
+    fn edit(&mut self, range: std::ops::Range<usize>, insertion: &str) {
+        let secret = self.draft.as_str();
+        let byte_at = |index| {
+            secret
+                .char_indices()
+                .nth(index)
+                .map_or(secret.len(), |(byte, _)| byte)
+        };
+        let (start, end) = (byte_at(range.start), byte_at(range.end));
+        if start == end && insertion.is_empty() {
+            return;
+        }
+        // Reserve before copying so no reallocation can free a plaintext draft.
+        let mut next = Token::default();
+        let text = next.as_mut_string();
+        text.reserve_exact(secret.len() - (end - start) + insertion.len());
+        text.push_str(&secret[..start]);
+        text.push_str(insertion);
+        text.push_str(&secret[end..]);
+        self.mask = "•".repeat(text.chars().count());
+        *self.draft = next;
+    }
+}
+
+impl egui::TextBuffer for MaskedApiKey<'_> {
+    fn is_mutable(&self) -> bool {
+        true
+    }
+
+    fn as_str(&self) -> &str {
+        &self.mask
+    }
+
+    fn insert_text(&mut self, text: &str, index: egui::text::CharIndex) -> usize {
+        self.edit(index.0..index.0, text);
+        text.chars().count()
+    }
+
+    fn delete_char_range(&mut self, range: std::ops::Range<egui::text::CharIndex>) {
+        self.edit(range.start.0..range.end.0, "");
+    }
+
+    fn replace_with(&mut self, _: &str) {
+        // Undo/redo cannot restore a key from a masked snapshot.
+    }
+
+    fn type_id(&self) -> std::any::TypeId {
+        std::any::TypeId::of::<MaskedApiKey<'static>>()
     }
 }
 
@@ -411,6 +619,11 @@ fn provider_row(
                 {
                     confirmation = TrustReview::from_row(plugin).map(Confirmation::Trust);
                 }
+                if let Some(review) = TrustReview::for_api_key(plugin)
+                    && action(ui, Icon::Lock, tr!(manga_plugins_api_key), false).clicked()
+                {
+                    confirmation = Some(Confirmation::ApiKey(review, Token::default()));
+                }
                 if action(ui, Icon::Minus, tr!(manga_plugins_remove), false).clicked() {
                     confirmation = Some(Confirmation::Remove(plugin.id.clone()));
                 }
@@ -437,6 +650,8 @@ mod tests {
                 version: "1.2.3".into(),
                 api_version: 2,
                 catalog_host: Some("api.provider.net".into()),
+                api_key: true,
+                title_ratings: false,
             }),
         };
         let mut state = State {
@@ -451,6 +666,81 @@ mod tests {
         };
         assert_eq!(review.fingerprint, [7; 32]);
         assert_eq!(review.catalog_host.as_deref(), Some("api.provider.net"));
+        assert!(review.api_key);
+    }
+
+    #[test]
+    fn api_key_access_requires_trust_declaration_and_fingerprint() {
+        let mut plugin = InstalledPlugin {
+            id: "example".into(),
+            trusted: true,
+            fingerprint: Some([3; 32]),
+            manifest: Ok(PluginManifest {
+                id: "example".into(),
+                name: "Example Provider".into(),
+                version: "1.0.0".into(),
+                api_version: 2,
+                catalog_host: None,
+                api_key: true,
+                title_ratings: false,
+            }),
+        };
+        let review = TrustReview::for_api_key(&plugin).unwrap();
+        assert_eq!(review.id, "example");
+        assert_eq!(review.fingerprint, [3; 32]);
+        plugin.trusted = false;
+        assert!(TrustReview::for_api_key(&plugin).is_none());
+        plugin.trusted = true;
+        plugin.fingerprint = None;
+        assert!(TrustReview::for_api_key(&plugin).is_none());
+        plugin.fingerprint = Some([4; 32]);
+        plugin.manifest.as_mut().unwrap().api_key = false;
+        assert!(TrustReview::for_api_key(&plugin).is_none());
+        assert_eq!(review.fingerprint, [3; 32]);
+    }
+
+    #[test]
+    fn key_editor_exposes_only_masked_text_and_applies_unicode_edits() {
+        use egui::{TextBuffer, text::CharIndex};
+
+        let mut draft = Token::default();
+        {
+            let mut buffer = MaskedApiKey::new(&mut draft);
+            assert!(buffer.as_str().is_empty());
+            assert_eq!(buffer.insert_text("aé", CharIndex(0)), 2);
+            assert_eq!(buffer.insert_text("中", CharIndex(1)), 1);
+            assert_eq!(buffer.as_str(), "•••");
+            buffer.delete_char_range(CharIndex(0)..CharIndex(1));
+            buffer.replace_with("•");
+            assert_eq!(buffer.as_str(), "••");
+        }
+        assert!(draft.as_str() == "中é");
+    }
+
+    #[test]
+    fn key_feedback_does_not_replace_provider_rows() {
+        let mut state = State {
+            rows: Some(Vec::new()),
+            pending: Some(Pending::ApiKey),
+            ..State::default()
+        };
+        state.accept(Update::Finished(Err(Failure::ApiKey(
+            ApiKeyOperation::Save,
+            "keyring unavailable".into(),
+        ))));
+        assert!(state.pending.is_none());
+        assert!(matches!(
+            state.error,
+            Some(Failure::ApiKey(ApiKeyOperation::Save, _))
+        ));
+        assert!(state.key_success.is_none());
+        assert!(state.rows.is_some());
+        state.pending = Some(Pending::ApiKey);
+        state.accept(Update::ApiKeyChanged(ApiKeyOperation::Clear));
+        assert!(state.pending.is_none());
+        assert!(state.error.is_none());
+        assert!(matches!(state.key_success, Some(ApiKeyOperation::Clear)));
+        assert!(state.rows.is_some());
     }
 
     #[test]
@@ -467,6 +757,22 @@ mod tests {
                         version: "1.2.3".into(),
                         api_version: 2,
                         catalog_host: Some("api.provider.net".into()),
+                        api_key: true,
+                        title_ratings: false,
+                    }),
+                },
+                InstalledPlugin {
+                    id: "trusted".into(),
+                    trusted: true,
+                    fingerprint: Some([8; 32]),
+                    manifest: Ok(PluginManifest {
+                        id: "trusted".into(),
+                        name: "Trusted Provider".into(),
+                        version: "1.0.0".into(),
+                        api_version: 2,
+                        catalog_host: None,
+                        api_key: true,
+                        title_ratings: false,
                     }),
                 },
                 InstalledPlugin {
@@ -515,6 +821,8 @@ mod tests {
             ] {
                 assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)), "missing {label} at {width}");
             }
+            let key_label = tr!(manga_plugins_api_key);
+            assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == key_label)).count(), 1);
         }
     }
 }

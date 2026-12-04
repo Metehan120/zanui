@@ -334,12 +334,13 @@ fn notes_only_editor_save_preserves_sync_updates_received_while_open() {
     assert_eq!(saved.last_watched_at, Some(42));
     assert_eq!(saved.notes, "Local notes");
     assert_eq!(saved.revision, original_revision + 1);
-    assert!(saved.dirty && !saved.pending_sync());
+    assert_eq!(saved.sync_fields, SyncFields::NOTES);
+    assert!(!saved.pending_sync());
 }
 
 #[test]
 fn unchanged_or_reverted_drafts_preserve_same_revision_sync_updates_exactly() {
-    for dirty in [false, true] {
+    for fields in [SyncFields::NONE, SyncFields::STATUS] {
         let mut current = manga_entry(1, "Manga");
         let mut draft = Draft::new(&current);
         // Returning to the original value is not a local edit to apply.
@@ -356,7 +357,7 @@ fn unchanged_or_reverted_drafts_preserve_same_revision_sync_updates_exactly() {
         current.sync_disabled = true;
         current.last_watched_at = Some(42);
         current.updated_at = 200;
-        current.dirty = dirty;
+        current.sync_fields = fields;
         assert_eq!(current.revision, draft.original.revision);
         let before = serde_json::to_value(&current).unwrap();
 
@@ -367,12 +368,13 @@ fn unchanged_or_reverted_drafts_preserve_same_revision_sync_updates_exactly() {
 
 #[test]
 fn edited_manga_progress_merges_per_field_and_normalizes_against_current_totals() {
-    for (chapters, volumes, expected_chapters, expected_volumes, stamps, changed) in [
-        (Some(999), None, 80, 8, true, true),
-        (None, Some(999), 50, 9, true, true),
-        (Some(999), Some(999), 80, 9, true, true),
-        (Some(25), Some(4), 25, 4, false, true),
-        (Some(50), Some(8), 50, 8, false, false),
+    let both = SyncFields::PROGRESS | SyncFields::VOLUME_PROGRESS;
+    for (chapters, volumes, expected_chapters, expected_volumes, stamps, fields) in [
+        (Some(999), None, 80, 8, true, SyncFields::PROGRESS),
+        (None, Some(999), 50, 9, true, SyncFields::VOLUME_PROGRESS),
+        (Some(999), Some(999), 80, 9, true, both),
+        (Some(25), Some(4), 25, 4, false, both),
+        (Some(50), Some(8), 50, 8, false, SyncFields::NONE),
     ] {
         let mut current = manga_entry(1, "Manga");
         let mut draft = Draft::new(&current);
@@ -388,20 +390,23 @@ fn edited_manga_progress_merges_per_field_and_normalizes_against_current_totals(
         current.progress = 50;
         current.volume_progress = 8;
         current.last_watched_at = Some(42);
+        current.score = 8.5;
         current.notes = "Remote notes".into();
         let revision = current.revision;
         assert_eq!(revision, draft.original.revision);
         let before = zanui::backend::cache::storage::now();
 
+        let changed = !fields.is_empty();
         assert_eq!(draft.apply(&mut current), changed);
         assert_eq!(
             (current.progress, current.volume_progress),
             (expected_chapters, expected_volumes)
         );
         assert_eq!((current.chapters, current.volumes), (Some(80), Some(9)));
+        assert_eq!(current.score, 8.5);
         assert_eq!(current.notes, "Remote notes");
         assert_eq!(current.revision, revision + u64::from(changed));
-        assert_eq!(current.dirty, changed);
+        assert_eq!(current.sync_fields, fields);
         if stamps {
             assert!(
                 (before..=zanui::backend::cache::storage::now())
@@ -436,7 +441,7 @@ fn manga_drafts_normalize_chapters_and_volumes_and_stamp_only_increases() {
         );
         assert_eq!(changed, (chapters, volumes) != (3, 1));
         assert_eq!(saved.revision, 7 + u64::from(changed));
-        assert_eq!(saved.dirty, changed);
+        assert_eq!(saved.is_dirty(), changed);
         assert!(!saved.pending_sync());
         if stamps {
             assert!(
@@ -688,7 +693,7 @@ fn final_episode_completes_the_entry_without_overflow_or_unknown_total_completio
     assert_eq!(draft.progress, 12);
     assert!(draft.apply(&mut saved));
     assert_eq!(saved.status, ListStatus::Completed);
-    assert!(saved.dirty);
+    assert_eq!(saved.sync_fields, SyncFields::STATUS | SyncFields::PROGRESS);
     for total in [None, Some(0)] {
         let mut draft = Draft::new(&saved);
         draft.status = ListStatus::Watching;
@@ -756,7 +761,7 @@ fn quick_controls_render_without_changes_and_save_episode_increment() {
     let saved = library.entry(1).unwrap();
     assert_eq!(saved.progress, progress + 1);
     assert_eq!(saved.revision, revision + 1);
-    assert!(saved.dirty);
+    assert_eq!(saved.sync_fields, SyncFields::PROGRESS);
 }
 
 #[test]
@@ -820,7 +825,7 @@ fn quick_controls_decrement_preserves_status_and_watch_time_and_zero_is_noop() {
         assert_eq!(saved.status, ListStatus::Completed);
         assert_eq!(saved.last_watched_at, Some(42));
         assert_eq!(saved.revision, revision + u64::from(progress > 0));
-        assert!(saved.dirty);
+        assert_eq!(saved.sync_fields, SyncFields::PROGRESS);
     }
 }
 
@@ -920,7 +925,11 @@ fn editor_applies_a_normalized_draft_once_and_noop_save_is_clean() {
     assert!(collection.finish_editor(&mut library, true));
     let saved = library.entry(1).unwrap();
     assert_eq!((saved.progress, saved.score, saved.revision), (12, 10.0, 8));
-    assert!(saved.dirty && saved.favorite);
+    assert_eq!(
+        saved.sync_fields,
+        SyncFields::PROGRESS | SyncFields::SCORE | SyncFields::NOTES
+    );
+    assert!(saved.favorite);
     assert_eq!(saved.notes, "Keep this");
     collection.edit(1);
     render_editor(&mut collection, &mut library);
@@ -1040,21 +1049,22 @@ fn compact_editor_exclusion_checkbox_is_explicitly_applied() {
 
 #[test]
 fn exclusion_draft_is_local_invalidates_old_uploads_and_preserves_pending_edits() {
-    for dirty in [false, true] {
+    for fields in [SyncFields::NONE, SyncFields::STATUS] {
         let mut entry = entry(1, "Alpha");
-        entry.dirty = dirty;
+        entry.sync_fields = fields;
         let mut draft = Draft::new(&entry);
         draft.sync_disabled = true;
         assert!(draft.apply(&mut entry));
         assert!(entry.sync_disabled);
-        assert_eq!(entry.dirty, dirty);
+        assert_eq!(entry.sync_fields, fields);
         assert_eq!(entry.revision, 8);
         assert_eq!(entry.updated_at, 100);
         assert!(!Draft::new(&entry).apply(&mut entry));
         let mut draft = Draft::new(&entry);
         draft.notes = "Pending local edit".into();
         assert!(draft.apply(&mut entry));
-        assert!(entry.dirty && !entry.pending_sync());
+        assert_eq!(entry.sync_fields, fields | SyncFields::NOTES);
+        assert!(!entry.pending_sync());
         let mut draft = Draft::new(&entry);
         draft.sync_disabled = false;
         assert!(draft.apply(&mut entry));
@@ -1064,14 +1074,14 @@ fn exclusion_draft_is_local_invalidates_old_uploads_and_preserves_pending_edits(
 
 #[test]
 fn favorite_only_save_is_local_and_preserves_pending_sync_tokens() {
-    for dirty in [false, true] {
+    for fields in [SyncFields::NONE, SyncFields::STATUS] {
         let mut entry = entry(1, "Alpha");
-        entry.dirty = dirty;
+        entry.sync_fields = fields;
         let mut draft = Draft::new(&entry);
         draft.favorite = true;
         assert!(draft.apply(&mut entry));
         assert!(entry.favorite);
-        assert_eq!(entry.dirty, dirty);
+        assert_eq!(entry.sync_fields, fields);
         assert_eq!(entry.revision, 7);
         assert_eq!(entry.updated_at, 100);
     }

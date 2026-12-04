@@ -153,10 +153,20 @@ impl Reader {
             self.remote_decode = Some(runtime.spawn(async move {
                 let result = match pages.fetch(page).await {
                     Ok(bytes) => {
-                        decode_pool::run(move || {
-                            decode_page_bytes(&bytes, String::new(), max_side, max_texture_pixels)
+                        let decode_bytes = bytes.clone();
+                        let result = decode_pool::run(move || {
+                            decode_page_bytes(
+                                &decode_bytes,
+                                String::new(),
+                                max_side,
+                                max_texture_pixels,
+                            )
                         })
-                        .await
+                        .await;
+                        if result.is_err() {
+                            pages.discard_buffered(page, &bytes);
+                        }
+                        result
                     }
                     Err(error) => Err(error),
                 };

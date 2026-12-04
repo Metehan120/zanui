@@ -20,7 +20,7 @@ use std::{
 use tokio::task::JoinHandle;
 use zanui::backend::{
     cache::AnimePage,
-    library::{Entry, ListStatus},
+    library::{Entry, ListStatus, SyncFields},
     settings::ContinueWatchingSort,
     watching::WatchingMetadata,
 };
@@ -773,23 +773,28 @@ impl Workspace {
                 action_left += action_widths[index] + action_gap;
             }
         });
-        if decrement
+        if (decrement || watched)
             && let Some(local) = self.library.entry_mut(entry.media_id)
-            && local.progress > 0
         {
-            local.progress = local.progress.saturating_sub(1);
-            local.normalize();
-            local.mark_dirty();
-            self.changed();
-        }
-        if watched {
-            if let Some(local) = self.library.entry_mut(entry.media_id) {
-                local.progress = local.progress.saturating_add(1);
-                local.normalize();
-                local.last_watched_at = Some(zanui::backend::cache::storage::now());
-                local.mark_dirty();
+            let limit = local
+                .progress_total()
+                .filter(|total| *total > 0)
+                .unwrap_or(u32::MAX);
+            let next = if decrement {
+                local.progress.saturating_sub(1).min(limit)
+            } else if local.progress < limit {
+                local.progress + 1
+            } else {
+                local.progress
+            };
+            if next != local.progress {
+                if next > local.progress {
+                    local.last_watched_at = Some(zanui::backend::cache::storage::now());
+                }
+                local.progress = next;
+                local.mark_dirty(SyncFields::PROGRESS);
+                self.changed();
             }
-            self.changed();
         }
         open.then(|| entry_page(entry))
     }
@@ -817,6 +822,7 @@ mod tests {
             });
             entry.status = ListStatus::Watching;
             entry.progress = 3;
+            entry.sync_fields = SyncFields::NONE;
         }
         let mut images = Images::new(runtime);
         images.set_paused(true);
@@ -931,7 +937,7 @@ mod tests {
         entry.progress = 3;
         entry.volume_progress = 2;
         entry.last_watched_at = Some(42);
-        entry.dirty = false;
+        entry.sync_fields = SyncFields::NONE;
     }
 
     fn labels(output: &egui::FullOutput) -> Vec<String> {
@@ -1081,7 +1087,12 @@ mod tests {
                 entry.revision,
                 old.revision + u64::from(expected != progress)
             );
-            assert_eq!(entry.dirty, expected != progress);
+            let fields = if expected != progress {
+                SyncFields::PROGRESS
+            } else {
+                SyncFields::NONE
+            };
+            assert_eq!(entry.sync_fields, fields);
             if expected > progress {
                 assert!(entry.last_watched_at.unwrap() > 42);
             } else {
@@ -1769,14 +1780,15 @@ mod tests {
                 .count(),
             2
         );
-        assert!(
+        assert_eq!(
             workspace
                 .library
                 .entries
                 .iter()
                 .find(|entry| entry.progress == 4)
                 .unwrap()
-                .dirty
+                .sync_fields,
+            SyncFields::PROGRESS
         );
     }
     #[test]
@@ -1786,7 +1798,7 @@ mod tests {
             for entry in &mut workspace.library.entries {
                 entry.progress = progress;
                 entry.last_watched_at = Some(42);
-                entry.dirty = false;
+                entry.sync_fields = SyncFields::NONE;
             }
             let before = workspace.library.clone();
             let ctx = egui::Context::default();
@@ -1829,7 +1841,7 @@ mod tests {
                     changed += 1;
                     assert_eq!(entry.progress, progress - 1);
                     assert_eq!(entry.revision, old.revision + 1);
-                    assert!(entry.dirty);
+                    assert_eq!(entry.sync_fields, SyncFields::PROGRESS);
                 } else {
                     assert_eq!(
                         serde_json::to_value(entry).unwrap(),

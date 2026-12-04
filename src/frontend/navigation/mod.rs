@@ -9,13 +9,14 @@ use super::{Detail, List, Listing, View, Zanui, characters, data::Request, studi
 const HISTORY_LIMIT: usize = 64;
 
 /// Sidebar order; details are not separate pages in the cycle.
-pub(super) const PAGE_ORDER: [View; 9] = [
+pub(super) const PAGE_ORDER: [View; 10] = [
     View::Home,
     View::Discover,
     View::Search,
     View::Characters,
     View::Studios,
     View::Library,
+    View::ManualLibrary,
     View::Statistics,
     View::Account,
     View::Settings,
@@ -35,6 +36,7 @@ pub(super) struct Location {
     view: View,
     key: String,
     detail: Option<DetailState>,
+    manual_entry: Option<u32>,
     characters: Option<characters::NavigationState>,
     studios: Option<studios::NavigationState>,
     listing: Option<(List, ListingState)>,
@@ -68,6 +70,7 @@ pub(super) fn label(view: View) -> &'static str {
         View::Detail => tr!(title_details),
 
         View::Library => tr!(my_library),
+        View::ManualLibrary => tr!(manual_library),
         View::Characters => tr!(characters),
         View::Studios => tr!(studios),
         View::Statistics => tr!(statistics),
@@ -226,6 +229,7 @@ impl Zanui {
     pub(super) fn page_transition_key(&self) -> (View, Option<usize>) {
         let detail_id = match self.view {
             View::Detail => self.detail.as_ref().map(|detail| detail.page.id),
+            View::ManualLibrary => self.manual_library.detail_id().map(|id| id as usize),
             View::Characters => self.characters.detail_id().map(|id| id as usize),
             View::Studios => self.studios.detail_id().map(|id| id as usize),
             _ => None,
@@ -239,8 +243,13 @@ impl Zanui {
                 "anime:{}",
                 self.detail.as_ref().map_or(0, |detail| detail.page.id)
             ),
+            View::ManualLibrary => self
+                .manual_library
+                .detail_id()
+                .map_or_else(|| "ManualLibrary".into(), |id| format!("manual-title:{id}")),
             View::Characters => format!("characters:{}", self.characters.scroll_key()),
             View::Studios => format!("studios:{}", self.studios.scroll_key()),
+
             View::Library if self.workspace.collection.is_up_next() => "library:up-next".into(),
             View::Library if self.workspace.collection.is_my_lists() => "library:my-lists".into(),
             View::Search => format!("search:{:?}", self.listings[&List::Search].request),
@@ -277,6 +286,11 @@ impl Zanui {
         Location {
             view: self.view,
             key,
+            manual_entry: if self.view == View::ManualLibrary {
+                self.manual_library.detail_id()
+            } else {
+                None
+            },
             detail: (self.view == View::Detail)
                 .then(|| {
                     self.detail.as_ref().map(|detail| DetailState {
@@ -345,6 +359,7 @@ impl Zanui {
 
     fn restore_location(&mut self, ctx: &egui::Context, location: Location) {
         self.view = location.view;
+        self.manual_library.set_detail(location.manual_entry);
         if let Some(saved) = location.detail {
             if let Some(detail) = &mut self.detail
                 && let Some(task) = detail.task.take()
@@ -444,6 +459,13 @@ impl Zanui {
 }
 
 impl Zanui {
+    pub(super) fn open_manual_entry(&mut self, id: Option<u32>) {
+        if self.view == View::ManualLibrary && self.manual_library.detail_id() != id {
+            self.remember_location(self.location());
+            self.manual_library.set_detail(id);
+        }
+    }
+
     pub(super) fn navigate(&mut self, ctx: &egui::Context, view: View) {
         // Switching pages already records the origin in `visit`. Only a
         // same-page browse can add a second kind of history entry here.
@@ -453,7 +475,15 @@ impl Zanui {
                     .map(|route| (self.location(), route))
             })
             .flatten();
+        let same_page = self.view == view;
         self.visit(view);
+        if view == View::ManualLibrary {
+            if same_page {
+                self.open_manual_entry(None);
+            } else {
+                self.manual_library.set_detail(None);
+            }
+        }
         match view {
             View::Discover if self.listings[&List::Discover].request.is_none() => {
                 self.discover(ctx)
@@ -480,7 +510,7 @@ impl Zanui {
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.reader.is_open() || self.quick_switcher.is_some() {
+        if self.reader.is_open() || self.manual_reader.is_open() || self.quick_switcher.is_some() {
             return;
         }
         if self.preview.is_open() {

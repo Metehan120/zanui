@@ -3,27 +3,73 @@
 //! The descriptors remain untrusted input and are subject to URL validation
 //! and the same HTTPS and DNS restrictions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::header::{ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap};
-use reqwest::{Client, StatusCode, Url};
+use reqwest::header::{
+    ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
+};
+use reqwest::{Client, Request, StatusCode, Url};
 
 use super::manga_plugins::ProviderPage;
 
 const MAX_PAGES: usize = 1_000;
 const MAX_URL_BYTES: usize = 16 * 1024;
 const MAX_PAGE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_BUFFERED_PAGES: usize = 4;
 const MAX_CATALOG_BYTES: usize = 512 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const API_KEY_HEADER: HeaderName = HeaderName::from_static("x-api-key");
 
 pub struct RemoteChapter {
     pages: Vec<Url>,
     hosts: BTreeSet<String>,
     client: Client,
+    page_locks: Vec<tokio::sync::Mutex<()>>,
+    buffer: Mutex<PageBuffer>,
+}
+
+#[derive(Default)]
+struct PageBuffer {
+    pages: VecDeque<(usize, Arc<Vec<u8>>)>,
+    bytes: usize,
+}
+
+impl PageBuffer {
+    fn get(&mut self, page: usize) -> Option<Arc<Vec<u8>>> {
+        let position = self.pages.iter().position(|(index, _)| *index == page)?;
+        let entry = self.pages.remove(position)?;
+        let bytes = Arc::clone(&entry.1);
+        self.pages.push_back(entry);
+        Some(bytes)
+    }
+
+    fn discard(&mut self, page: usize, bytes: &Arc<Vec<u8>>) {
+        if let Some(position) = self
+            .pages
+            .iter()
+            .position(|(index, cached)| *index == page && Arc::ptr_eq(cached, bytes))
+            && let Some((_, rejected)) = self.pages.remove(position)
+        {
+            self.bytes -= rejected.len();
+        }
+    }
+
+    fn insert(&mut self, page: usize, bytes: Arc<Vec<u8>>) {
+        let size = bytes.len();
+        if size > MAX_PAGE_BYTES {
+            return;
+        }
+        while self.pages.len() >= MAX_BUFFERED_PAGES || self.bytes + size > MAX_PAGE_BYTES {
+            let (_, oldest) = self.pages.pop_front().expect("buffer is not empty");
+            self.bytes -= oldest.len();
+        }
+        self.bytes += size;
+        self.pages.push_back((page, bytes));
+    }
 }
 
 impl std::fmt::Debug for RemoteChapter {
@@ -58,6 +104,10 @@ impl RemoteChapter {
 
         let client = remote_client().map_err(|_| "Could not initialize the remote page client")?;
         Ok(Self {
+            page_locks: (0..pages.len())
+                .map(|_| tokio::sync::Mutex::new(()))
+                .collect(),
+            buffer: Mutex::default(),
             pages,
             hosts,
             client,
@@ -75,27 +125,110 @@ impl RemoteChapter {
 
     /// Fetches one zero-based page. Call only after approval of `hosts()`.
     /// The shared reader decoder must still validate the image bytes.
-    pub async fn fetch(&self, page: usize) -> Result<Vec<u8>, String> {
+    pub async fn fetch(&self, page: usize) -> Result<Arc<Vec<u8>>, String> {
+        self.fetch_with(page, || async {
+            fetch(&self.client, self.page_request(page)?, ResponseKind::Page).await
+        })
+        .await
+    }
+
+    /// Removes bytes the reader could not decode so a retry can fetch them again.
+    pub fn discard_buffered(&self, page: usize, bytes: &Arc<Vec<u8>>) {
+        self.buffer
+            .lock()
+            .expect("page buffer poisoned")
+            .discard(page, bytes);
+    }
+
+    async fn fetch_with<F: Future<Output = Result<Vec<u8>, String>>>(
+        &self,
+        page: usize,
+        download: impl FnOnce() -> F,
+    ) -> Result<Arc<Vec<u8>>, String> {
+        let lock = self
+            .page_locks
+            .get(page)
+            .ok_or("Remote page index out of range")?;
+        // A foreground read joins a download of the same page without blocking other pages.
+        let _in_flight = lock.lock().await;
+        if let Some(bytes) = self.buffer.lock().expect("page buffer poisoned").get(page) {
+            return Ok(bytes);
+        }
+        let bytes = Arc::new(download().await?);
+        self.buffer
+            .lock()
+            .expect("page buffer poisoned")
+            .insert(page, Arc::clone(&bytes));
+        Ok(bytes)
+    }
+
+    fn page_request(&self, page: usize) -> Result<Request, &'static str> {
         let url = self
             .pages
             .get(page)
             .ok_or("Remote page index out of range")?;
-        fetch(&self.client, url.clone(), ResponseKind::Page).await
+        self.client
+            .get(url.clone())
+            .header(ACCEPT_ENCODING, "identity")
+            .build()
+            .map_err(|_| "Could not build the remote page request")
     }
 }
 
-/// Fetches catalog bytes from a previously approved canonical hostname.
-/// The caller still needs to parse and validate the JSON.
-pub(super) async fn fetch_catalog_json(
-    approved_host: &str,
-    raw_url: &str,
-) -> Result<Vec<u8>, String> {
-    let url = catalog_url(approved_host, raw_url)?;
-    let client = remote_client().map_err(|_| "Could not initialize the remote catalog client")?;
-    fetch(&client, url, ResponseKind::Catalog).await
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CatalogFormat {
+    #[default]
+    Json,
+    Html,
 }
 
-fn catalog_url(approved_host: &str, raw_url: &str) -> Result<Url, &'static str> {
+impl CatalogFormat {
+    fn mime(self) -> &'static str {
+        match self {
+            Self::Json => "application/json",
+            Self::Html => "text/html",
+        }
+    }
+}
+
+/// Fetches bounded catalog bytes from a previously approved canonical hostname.
+pub(super) async fn fetch_catalog(
+    approved_host: &str,
+    raw_url: &str,
+    api_key: Option<HeaderValue>,
+    format: CatalogFormat,
+) -> Result<Vec<u8>, String> {
+    let (client, request) = catalog_request(approved_host, raw_url, api_key, format)?;
+    fetch(&client, request, ResponseKind::Catalog(format)).await
+}
+
+fn catalog_request(
+    approved_host: &str,
+    raw_url: &str,
+    api_key: Option<HeaderValue>,
+    format: CatalogFormat,
+) -> Result<(Client, Request), &'static str> {
+    let url = catalog_url(approved_host, raw_url)?;
+    if format == CatalogFormat::Html && api_key.is_some() {
+        return Err("HTML catalog requests cannot use an API key");
+    }
+    let client = remote_client().map_err(|_| "Could not initialize the remote catalog client")?;
+    let mut request = client
+        .get(url)
+        .header(ACCEPT_ENCODING, "identity")
+        .header(ACCEPT, format.mime())
+        .build()
+        .map_err(|_| "Could not build the remote catalog request")?;
+    if let Some(mut key) = api_key {
+        key.set_sensitive(true);
+        request.headers_mut().insert(API_KEY_HEADER, key);
+    }
+    Ok((client, request))
+}
+
+/// Validates a catalog destination before the caller loads any credentials.
+pub(super) fn catalog_url(approved_host: &str, raw_url: &str) -> Result<Url, &'static str> {
     if !public_hostname(approved_host) {
         return Err("Approved catalog host must be a canonical public DNS hostname");
     }
@@ -126,14 +259,14 @@ fn remote_client() -> reqwest::Result<Client> {
 #[derive(Clone, Copy)]
 enum ResponseKind {
     Page,
-    Catalog,
+    Catalog(CatalogFormat),
 }
 
 impl ResponseKind {
     fn check_size(self, len: u64) -> Result<(), &'static str> {
         let (limit, error) = match self {
             Self::Page => (MAX_PAGE_BYTES, "Remote page exceeds the 64 MiB size limit"),
-            Self::Catalog => (
+            Self::Catalog(_) => (
                 MAX_CATALOG_BYTES,
                 "Remote catalog exceeds the 512 KiB size limit",
             ),
@@ -146,17 +279,13 @@ impl ResponseKind {
     }
 }
 
-async fn fetch(client: &Client, url: Url, kind: ResponseKind) -> Result<Vec<u8>, String> {
+async fn fetch(client: &Client, request: Request, kind: ResponseKind) -> Result<Vec<u8>, String> {
     let name = match kind {
         ResponseKind::Page => "page",
-        ResponseKind::Catalog => "catalog",
+        ResponseKind::Catalog(_) => "catalog",
     };
-    let mut request = client.get(url).header(ACCEPT_ENCODING, "identity");
-    if matches!(kind, ResponseKind::Catalog) {
-        request = request.header(ACCEPT, "application/json");
-    }
-    // Do not forward reqwest errors: they can include the signed URL.
-    let mut response = request.send().await.map_err(|err| {
+    // Do not forward reqwest errors or log requests containing signed URLs or keys.
+    let mut response = client.execute(request).await.map_err(|err| {
         if err.is_timeout() {
             format!("Remote {name} request timed out")
         } else {
@@ -344,8 +473,11 @@ fn allowed_content_type(headers: &HeaderMap, kind: ResponseKind) -> bool {
             "image/avif",
             "application/octet-stream",
         ],
-        ResponseKind::Catalog if !value.contains(',') => &["application/json"],
-        ResponseKind::Catalog => return false,
+        ResponseKind::Catalog(format) => {
+            return values.next().is_none()
+                && !value.contains(',')
+                && mime.eq_ignore_ascii_case(format.mime());
+        }
     };
     values.next().is_none()
         && allowed
@@ -387,6 +519,54 @@ mod tests {
             chapter.fetch(3).await.unwrap_err(),
             "Remote page index out of range"
         );
+    }
+
+    #[tokio::test]
+    async fn overlapping_prefetch_and_reader_share_one_download() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let chapter =
+            RemoteChapter::new(vec![page("https://cdn.manga-provider.com/1.png")]).unwrap();
+        let calls = AtomicUsize::new(0);
+        let download = || async {
+            calls.fetch_add(1, Ordering::Relaxed);
+            tokio::task::yield_now().await;
+            Ok(vec![1, 2, 3])
+        };
+        let (prefetched, visible) = tokio::join!(
+            chapter.fetch_with(0, download),
+            chapter.fetch_with(0, download)
+        );
+        let prefetched = prefetched.unwrap();
+        assert!(Arc::ptr_eq(&prefetched, &visible.unwrap()));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        chapter.discard_buffered(0, &prefetched);
+        let replacement = chapter.fetch_with(0, download).await.unwrap();
+        chapter.discard_buffered(0, &prefetched);
+        assert!(Arc::ptr_eq(
+            &replacement,
+            &chapter.fetch_with(0, download).await.unwrap()
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn page_buffer_evicts_oldest_entries_by_count_and_bytes() {
+        let mut buffer = PageBuffer::default();
+        for index in 0..MAX_BUFFERED_PAGES {
+            buffer.insert(index, Arc::new(vec![1]));
+        }
+        assert!(buffer.get(0).is_some());
+        buffer.insert(MAX_BUFFERED_PAGES, Arc::new(vec![2]));
+        assert!(buffer.get(1).is_none());
+        assert!(buffer.get(0).is_some());
+        let full = Arc::new(vec![0; MAX_PAGE_BYTES]);
+        let index = MAX_BUFFERED_PAGES + 1;
+        buffer.insert(index, full);
+        assert_eq!(buffer.bytes, MAX_PAGE_BYTES);
+        assert!(buffer.get(0).is_none());
+        assert!(buffer.get(index).is_some());
+        buffer.insert(index + 1, Arc::new(vec![3]));
+        assert_eq!(buffer.bytes, 1);
     }
 
     #[test]
@@ -549,8 +729,36 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn rejects_unapproved_or_unsafe_catalog_urls_before_request() {
+    #[test]
+    fn catalog_request_attaches_only_a_sensitive_key_to_the_approved_host() {
+        let approved = "catalog.manga-provider.com";
+        let raw_url = "https://CATALOG.manga-provider.com:443/data";
+        let key = HeaderValue::from_static("dummy-catalog-key");
+        let (_, request) =
+            catalog_request(approved, raw_url, Some(key.clone()), CatalogFormat::Json).unwrap();
+        assert_eq!(request.url().scheme(), "https");
+        assert_eq!(request.url().domain(), Some(approved));
+        assert_eq!(request.url().port_or_known_default(), Some(443));
+        assert!(!request.url().as_str().contains("dummy-catalog-key"));
+        let value = &request.headers()["x-api-key"];
+        assert!(value.is_sensitive());
+        assert_eq!(value, &key);
+        assert!(!format!("{request:?}").contains("dummy-catalog-key"));
+
+        let (_, request) = catalog_request(approved, raw_url, None, CatalogFormat::Json).unwrap();
+        assert!(!request.headers().contains_key("x-api-key"));
+    }
+
+    #[test]
+    fn page_requests_to_the_catalog_host_have_no_key() {
+        let chapter =
+            RemoteChapter::new(vec![page("https://catalog.manga-provider.com/page.png")]).unwrap();
+        let request = chapter.page_request(0).unwrap();
+        assert!(!request.headers().contains_key("x-api-key"));
+    }
+
+    #[test]
+    fn rejects_unapproved_or_unsafe_catalog_urls_before_request() {
         let approved = "catalog.manga-provider.com";
         let url = catalog_url(
             approved,
@@ -559,11 +767,13 @@ mod tests {
         .unwrap();
         assert_eq!(url.domain(), Some(approved));
         assert_eq!(url.query(), Some("signature=secret"));
-        let err = fetch_catalog_json(
+        let key = HeaderValue::from_static("dummy-catalog-key");
+        let err = catalog_request(
             approved,
             "https://sub.catalog.manga-provider.com/data?signature=secret",
+            Some(key.clone()),
+            CatalogFormat::Json,
         )
-        .await
         .unwrap_err();
         assert_eq!(err, "Catalog URL host does not match the approved host");
         for raw_url in [
@@ -573,23 +783,26 @@ mod tests {
             "https://catalog.manga-provider.com:444/data?signature=secret",
             "https://127.0.0.1/data?signature=secret",
         ] {
-            let err = fetch_catalog_json(approved, raw_url).await.unwrap_err();
+            let err = catalog_request(approved, raw_url, Some(key.clone()), CatalogFormat::Json)
+                .unwrap_err();
             assert!(!err.contains("secret") && !err.contains("password"));
+            assert!(!err.contains("dummy-catalog-key"));
         }
         assert!(catalog_url("Catalog.manga-provider.com", url.as_str()).is_err());
     }
 
     #[test]
     fn catalog_requires_one_json_content_type() {
+        let json = ResponseKind::Catalog(CatalogFormat::Json);
         let mut headers = HeaderMap::new();
-        assert!(!allowed_content_type(&headers, ResponseKind::Catalog));
+        assert!(!allowed_content_type(&headers, json));
         headers.insert(
             CONTENT_TYPE,
             "APPLICATION/JSON; charset=utf-8".parse().unwrap(),
         );
-        assert!(allowed_content_type(&headers, ResponseKind::Catalog));
+        assert!(allowed_content_type(&headers, json));
         headers.append(CONTENT_TYPE, "application/json".parse().unwrap());
-        assert!(!allowed_content_type(&headers, ResponseKind::Catalog));
+        assert!(!allowed_content_type(&headers, json));
         for mime in [
             "text/html",
             "application/octet-stream",
@@ -597,15 +810,56 @@ mod tests {
             "application/json; charset=utf-8, text/html",
         ] {
             headers.insert(CONTENT_TYPE, mime.parse().unwrap());
-            assert!(!allowed_content_type(&headers, ResponseKind::Catalog));
+            assert!(!allowed_content_type(&headers, json));
         }
+    }
+
+    #[test]
+    fn html_catalog_is_explicit_credential_free_and_same_host() {
+        let host = "catalog.manga-provider.com";
+        let url = "https://catalog.manga-provider.com/data";
+        let (_, request) = catalog_request(host, url, None, CatalogFormat::Html).unwrap();
+        assert_eq!(request.headers()[ACCEPT], "text/html");
+        assert!(
+            catalog_request(
+                host,
+                url,
+                Some(HeaderValue::from_static("secret")),
+                CatalogFormat::Html
+            )
+            .is_err()
+        );
+        assert!(
+            catalog_request(
+                host,
+                "https://other.manga-provider.com/data",
+                None,
+                CatalogFormat::Html
+            )
+            .is_err()
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+        assert!(allowed_content_type(
+            &headers,
+            ResponseKind::Catalog(CatalogFormat::Html)
+        ));
+        assert!(!allowed_content_type(
+            &headers,
+            ResponseKind::Catalog(CatalogFormat::Json)
+        ));
+        assert!(!allowed_content_type(&headers, ResponseKind::Page));
     }
 
     #[test]
     fn catalog_size_limit_is_inclusive() {
         let limit = 512 * 1024;
-        assert!(ResponseKind::Catalog.check_size(limit).is_ok());
-        assert!(ResponseKind::Catalog.check_size(limit + 1).is_err());
+        let catalog = ResponseKind::Catalog(CatalogFormat::Json);
+        assert!(catalog.check_size(limit).is_ok());
+        assert!(catalog.check_size(limit + 1).is_err());
         assert!(ResponseKind::Page.check_size(limit + 1).is_ok());
     }
 }

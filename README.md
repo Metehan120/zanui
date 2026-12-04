@@ -27,7 +27,7 @@ cargo run --release --locked
 
 - **CPU:** `x86_64` builds require an **x86-64-v3** CPU, including AVX2, BMI2, and FMA. Other architectures don’t use that baseline.
 - **Network:** AniList browsing and online manga need a connection. Local tracking and reading don’t require sign-in.
-
+- **One instance per profile:** If ZanUI is already running for the same local data directory, another launch shows a warning instead of opening the main interface.
 
 [Build and allocator options](BUILDING.md)
 

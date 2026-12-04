@@ -17,7 +17,50 @@ use super::{Fit, Reader, SAVE_DELAY};
 const MAX_SETTINGS_BYTES: u64 = 256 * 1024;
 const MAX_REMEMBERED_MANGA: usize = 10_000;
 const MAX_ONLINE_POSITIONS: usize = 1024;
+const MAX_ONLINE_RESUMES: usize = 128;
+// Keep the existing settings path; the checksummed payload identifies its layout.
+const RESUME_HEADER: &[u8; 16] = b"ZANUI-READER-V2\0";
 pub(super) static SETTINGS_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug, Archive, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct OnlineResume {
+    pub(super) provider_id: String,
+    pub(super) title_id: String,
+    pub(super) title: String,
+    pub(super) chapter_id: String,
+    pub(super) opened_at: u64,
+}
+
+impl OnlineResume {
+    fn valid(&self) -> bool {
+        let mut bytes = self.provider_id.bytes();
+        self.provider_id.len() <= 64
+            && bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+            && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && [
+                (&self.title_id, 256),
+                (&self.chapter_id, 256),
+                (&self.title, 512),
+            ]
+            .into_iter()
+            .all(|(value, limit)| {
+                value.len() <= limit
+                    && !value.trim().is_empty()
+                    && !value.chars().any(char::is_control)
+            })
+    }
+}
+
+#[derive(Archive, Serialize, Deserialize)]
+struct ReaderSettingsV1 {
+    version: u32,
+    fit: Fit,
+    zoom: f32,
+    rtl: bool,
+    last_chapters: BTreeMap<i32, u32>,
+    webtoon_manga: BTreeSet<i32>,
+    online_positions: BTreeMap<String, usize>,
+}
 
 #[derive(Clone, Debug, Archive, Serialize, Deserialize)]
 pub(super) struct ReaderSettings {
@@ -28,23 +71,25 @@ pub(super) struct ReaderSettings {
     pub(super) last_chapters: BTreeMap<i32, u32>,
     webtoon_manga: BTreeSet<i32>,
     online_positions: BTreeMap<String, usize>,
+    online_resume: BTreeMap<i32, OnlineResume>,
 }
 impl Default for ReaderSettings {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             fit: Fit::default(),
             zoom: 1.0,
             rtl: true,
             last_chapters: BTreeMap::new(),
             webtoon_manga: BTreeSet::new(),
             online_positions: BTreeMap::new(),
+            online_resume: BTreeMap::new(),
         }
     }
 }
 impl ReaderSettings {
     fn validate(&self) -> Result<(), String> {
-        if self.version != 1 {
+        if self.version != 2 {
             return Err(tr!(unsupported_reader_settings_version).into());
         }
         if !self.zoom.is_finite() || !(0.1..=4.0).contains(&self.zoom) {
@@ -69,6 +114,7 @@ pub(super) struct SettingsPatch {
     pub(super) last_chapters: BTreeMap<i32, u32>,
     pub(super) webtoon_modes: BTreeMap<i32, bool>,
     pub(super) online_positions: BTreeMap<String, usize>,
+    pub(super) online_resume: BTreeMap<i32, OnlineResume>,
 }
 impl SettingsPatch {
     pub(super) fn is_empty(&self) -> bool {
@@ -78,6 +124,7 @@ impl SettingsPatch {
             && self.last_chapters.is_empty()
             && self.webtoon_modes.is_empty()
             && self.online_positions.is_empty()
+            && self.online_resume.is_empty()
     }
     fn apply(&self, settings: &mut ReaderSettings) {
         if let Some(fit) = self.fit {
@@ -102,6 +149,12 @@ impl SettingsPatch {
             }
         }
         self.apply_online_positions(&mut settings.online_positions);
+        self.apply_online_resume(&mut settings.online_resume);
+    }
+
+    fn apply_online_resume(&self, resume: &mut BTreeMap<i32, OnlineResume>) {
+        resume.extend(self.online_resume.clone());
+        trim_online_resume(resume, MAX_ONLINE_RESUMES);
     }
 
     fn apply_online_positions(&self, positions: &mut BTreeMap<String, usize>) {
@@ -149,13 +202,27 @@ fn trim_online_positions(
     }
 }
 
+fn trim_online_resume(resume: &mut BTreeMap<i32, OnlineResume>, limit: usize) {
+    let excess = resume.len().saturating_sub(limit);
+    if excess > 0 {
+        let mut oldest: Vec<_> = resume
+            .iter()
+            .map(|(&id, item)| (item.opened_at, id))
+            .collect();
+        oldest.sort_unstable();
+        for (_, id) in oldest.into_iter().take(excess) {
+            resume.remove(&id);
+        }
+    }
+}
+
 pub(super) fn settings_path(store: &ChapterStore) -> PathBuf {
     store.path().with_file_name("reader_settings_v1.rkyv")
 }
 
 impl Reader {
     pub(super) fn load_settings(&mut self, id: i32) -> Option<u32> {
-        let path = match ChapterStore::open() {
+        let path = match super::chapter_store(self.manual) {
             Ok(store) => settings_path(&store),
             Err(e) => {
                 self.settings_error = Some(format!("Reader settings unavailable: {e}"));
@@ -177,6 +244,7 @@ impl Reader {
                 self.rtl = settings.rtl;
                 self.webtoon = settings.webtoon_manga.contains(&id);
                 self.online_positions = settings.online_positions;
+                self.online_resume = settings.online_resume;
                 settings.last_chapters.get(&id).copied()
             }
             Err(e) => {
@@ -190,6 +258,8 @@ impl Reader {
     fn settings_load_fallback(&mut self, id: i32) -> Option<u32> {
         self.settings_dirty
             .apply_online_positions(&mut self.online_positions);
+        self.settings_dirty
+            .apply_online_resume(&mut self.online_resume);
         self.webtoon = self
             .settings_dirty
             .webtoon_modes
@@ -198,6 +268,17 @@ impl Reader {
             .unwrap_or(false);
         self.settings_dirty.last_chapters.get(&id).copied()
     }
+    pub(super) fn remember_online_resume(&mut self, id: i32, resume: OnlineResume) {
+        if id <= 0 || !resume.valid() {
+            return;
+        }
+        self.online_resume.insert(id, resume.clone());
+        self.settings_dirty.online_resume.insert(id, resume);
+        trim_online_resume(&mut self.online_resume, MAX_ONLINE_RESUMES);
+        trim_online_resume(&mut self.settings_dirty.online_resume, MAX_ONLINE_RESUMES);
+        self.schedule_settings();
+    }
+
     pub(super) fn saved_online_page(
         &self,
         provider_id: &str,
@@ -317,8 +398,25 @@ pub(super) fn read_settings(path: &Path) -> Result<ReaderSettings, String> {
         return Err(tr!(reader_settings_are_too_large).into());
     }
     let payload = zanui::persistence::archive_payload(&bytes)?;
-    let mut settings = rkyv::from_bytes::<ReaderSettings, Error>(payload)
-        .map_err(|e| format!("Invalid reader settings: {e}"))?;
+    let mut settings = if let Some(payload) = payload.strip_prefix(RESUME_HEADER) {
+        rkyv::from_bytes::<ReaderSettings, Error>(payload)
+            .map_err(|e| format!("Invalid reader settings: {e}"))?
+    } else {
+        let legacy = rkyv::from_bytes::<ReaderSettingsV1, Error>(payload)
+            .map_err(|e| format!("Invalid reader settings: {e}"))?;
+        if legacy.version != 1 {
+            return Err(tr!(unsupported_reader_settings_version).into());
+        }
+        ReaderSettings {
+            fit: legacy.fit,
+            zoom: legacy.zoom,
+            rtl: legacy.rtl,
+            last_chapters: legacy.last_chapters,
+            webtoon_manga: legacy.webtoon_manga,
+            online_positions: legacy.online_positions,
+            ..Default::default()
+        }
+    };
     settings.validate()?;
     settings.online_positions.retain(|key, _| {
         key.len() == 64
@@ -329,6 +427,10 @@ pub(super) fn read_settings(path: &Path) -> Result<ReaderSettings, String> {
     while settings.online_positions.len() > MAX_ONLINE_POSITIONS {
         settings.online_positions.pop_first();
     }
+    settings
+        .online_resume
+        .retain(|id, target| *id > 0 && target.valid());
+    trim_online_resume(&mut settings.online_resume, MAX_ONLINE_RESUMES);
     Ok(settings)
 }
 
@@ -338,8 +440,15 @@ fn serialize_settings(
 ) -> Result<AlignedVec, String> {
     loop {
         let bytes = rkyv::to_bytes::<Error>(settings).map_err(|e| e.to_string())?;
-        if (bytes.len() + zanui::persistence::ARCHIVE_OVERHEAD) as u64 <= MAX_SETTINGS_BYTES {
+        if (bytes.len() + RESUME_HEADER.len() + zanui::persistence::ARCHIVE_OVERHEAD) as u64
+            <= MAX_SETTINGS_BYTES
+        {
             return Ok(bytes);
+        }
+        if !settings.online_resume.is_empty() {
+            let limit = settings.online_resume.len() / 2;
+            trim_online_resume(&mut settings.online_resume, limit);
+            continue;
         }
         if settings.online_positions.is_empty() {
             return Err(tr!(reader_settings_are_too_large).into());
@@ -396,6 +505,9 @@ pub(super) fn update_settings(path: &Path, patch: &SettingsPatch) -> Result<(), 
     patch.apply(&mut settings);
     settings.validate()?;
     let bytes = serialize_settings(&mut settings, patch)?;
+    let mut payload = Vec::with_capacity(RESUME_HEADER.len() + bytes.len());
+    payload.extend_from_slice(RESUME_HEADER);
+    payload.extend_from_slice(&bytes);
     let mut temp = None;
     for _ in 0..128 {
         let mut name = std::ffi::OsString::from(".");
@@ -424,7 +536,7 @@ pub(super) fn update_settings(path: &Path, patch: &SettingsPatch) -> Result<(), 
     }
     let (temp_path, mut file) = temp.ok_or(tr!(could_not_create_temporary_settings))?;
     let result = (|| -> Result<(), String> {
-        zanui::persistence::write_archive(&mut file, &bytes)
+        zanui::persistence::write_archive(&mut file, &payload)
             .and_then(|_| file.sync_all())
             .map_err(|e| e.to_string())?;
         drop(file);
@@ -455,7 +567,7 @@ mod tests {
         let defaults = ReaderSettings::default();
         let valid = rkyv::to_bytes::<Error>(&defaults).unwrap();
         let bad_version = rkyv::to_bytes::<Error>(&ReaderSettings {
-            version: 2,
+            version: 3,
             ..defaults.clone()
         })
         .unwrap();
@@ -464,12 +576,15 @@ mod tests {
             ..defaults
         })
         .unwrap();
-        let mut checked = Vec::new();
-        zanui::persistence::write_archive(&mut checked, &valid).unwrap();
-        let mut bad_version_archive = Vec::new();
-        zanui::persistence::write_archive(&mut bad_version_archive, &bad_version).unwrap();
-        let mut bad_zoom_archive = Vec::new();
-        zanui::persistence::write_archive(&mut bad_zoom_archive, &bad_zoom).unwrap();
+        let archive = |bytes: &[u8]| {
+            let mut framed = Vec::new();
+            let payload = [RESUME_HEADER.as_slice(), bytes].concat();
+            zanui::persistence::write_archive(&mut framed, &payload).unwrap();
+            framed
+        };
+        let checked = archive(&valid);
+        let bad_version_archive = archive(&bad_version);
+        let bad_zoom_archive = archive(&bad_zoom);
         let mut corrupted = checked.clone();
         corrupted[zanui::persistence::ARCHIVE_MAGIC.len()] ^= 1;
         let oversized = vec![0; MAX_SETTINGS_BYTES as usize + 1];
@@ -495,6 +610,56 @@ mod tests {
             );
             assert_eq!(fs::read(&path).unwrap(), contents);
         }
+    }
+
+    #[test]
+    fn loads_legacy_bookmarks_and_persists_the_last_online_release_per_manga() {
+        let temp = TempSettings::new();
+        let path = temp.path();
+        let legacy = ReaderSettingsV1 {
+            version: 1,
+            fit: Fit::Width,
+            zoom: 1.5,
+            rtl: false,
+            last_chapters: BTreeMap::from([(1, 7)]),
+            webtoon_manga: BTreeSet::from([1]),
+            online_positions: BTreeMap::from([(online_position_key("demo", "title", "later"), 18)]),
+        };
+        let bytes = rkyv::to_bytes::<Error>(&legacy).unwrap();
+        zanui::persistence::write_archive(File::create(&path).unwrap(), &bytes).unwrap();
+        let mut reader = Reader::default();
+        assert_eq!(reader.load_settings_at(path.clone(), 1), Some(7));
+        assert_eq!(reader.fit, Fit::Width);
+        assert!(reader.webtoon);
+        assert_eq!(reader.saved_online_page("demo", "title", "later"), Some(18));
+        assert!(reader.online_resume.is_empty());
+        let point = |chapter_id: &str| OnlineResume {
+            provider_id: "demo".into(),
+            title_id: "title".into(),
+            title: "Title".into(),
+            chapter_id: chapter_id.into(),
+            opened_at: 1,
+        };
+        reader.remember_online_resume(1, point("earlier"));
+        reader.remember_online_resume(2, point("unrelated"));
+        reader.remember_online_resume(1, point("later"));
+        reader.remember_online_resume(
+            3,
+            OnlineResume {
+                provider_id: "../invalid".into(),
+                ..point("later")
+            },
+        );
+        reader.flush_settings();
+        let mut reopened = Reader::default();
+        assert_eq!(reopened.load_settings_at(path, 1), Some(7));
+        assert_eq!(reopened.online_resume.len(), 2);
+        assert_eq!(reopened.online_resume[&1], point("later"));
+        assert_eq!(reopened.online_resume[&2], point("unrelated"));
+        assert_eq!(
+            reopened.saved_online_page("demo", "title", "later"),
+            Some(18)
+        );
     }
 
     #[test]

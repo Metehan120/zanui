@@ -261,6 +261,9 @@ pub(super) fn show(response: &egui::Response, page: &AnimePage) {
 }
 
 pub(super) fn show_entry(response: &egui::Response, entry: &zanui::backend::library::Entry) {
+    if entry.is_manual() {
+        return;
+    }
     show_with(
         response,
         entry.media_id as usize,

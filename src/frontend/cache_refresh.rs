@@ -181,7 +181,12 @@ impl Zanui {
             View::Studios if force => self.studios.refresh_cache(ctx),
             View::Studios => self.studios.refresh(ctx),
             View::Settings if !force => self.workspace.inspect_cache(ctx),
-            View::Detail | View::Settings | View::Library | View::Statistics | View::Account => {}
+            View::Detail
+            | View::Settings
+            | View::Library
+            | View::ManualLibrary
+            | View::Statistics
+            | View::Account => {}
         }
     }
 }

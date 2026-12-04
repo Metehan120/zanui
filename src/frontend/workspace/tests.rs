@@ -262,19 +262,31 @@ fn reader_activity_starts_reading_and_only_advances_chapter_progress() {
     entry.status = ListStatus::Planned;
     entry.progress = 2;
     entry.set_sync_disabled(true);
+    entry.sync_fields = SyncFields::NONE;
 
     assert!(app.record_local_reading(42, None));
     let entry = app.library.entry(42).unwrap();
     assert_eq!(entry.status, ListStatus::Watching);
     assert_eq!(entry.progress, 2);
+    assert_eq!(entry.sync_fields, SyncFields::STATUS);
     assert!(!app.record_local_reading(42, Some(1)));
+    app.library.entry_mut(42).unwrap().sync_fields = SyncFields::NONE;
     assert!(app.record_local_reading(42, Some(4)));
     let entry = app.library.entry(42).unwrap();
     assert_eq!(entry.progress, 4);
+    assert_eq!(entry.sync_fields, SyncFields::PROGRESS);
     assert!(entry.last_watched_at.is_some());
     assert!(entry.sync_disabled);
     assert!(!app.record_local_reading(42, Some(4)));
     assert!(!app.record_local_reading(9, Some(1)));
+
+    let entry = app.library.entry_mut(42).unwrap();
+    entry.status = ListStatus::Paused;
+    entry.sync_fields = SyncFields::NONE;
+    assert!(app.record_local_reading(42, Some(20)));
+    let entry = app.library.entry(42).unwrap();
+    assert_eq!((entry.status, entry.progress), (ListStatus::Watching, 12));
+    assert_eq!(entry.sync_fields, SyncFields::STATUS | SyncFields::PROGRESS);
 }
 
 fn scheduled_workspace() -> Workspace {
@@ -508,7 +520,7 @@ fn excluded_edits_are_not_pending_or_automatically_scheduled_and_resume() {
             result: Ok(vec![remote]),
         });
         assert_eq!(app.library.entry(1).unwrap().progress, 0);
-        assert!(app.library.entry(1).unwrap().dirty);
+        assert!(app.library.entry(1).unwrap().is_dirty());
     }
     app.disconnect();
     assert!(app.library.entry(1).unwrap().sync_disabled);
@@ -547,7 +559,7 @@ fn queued_upload_permission_rechecks_exclusion_revision_removal_and_epoch() {
         id: 1,
         revision: sent,
     });
-    assert!(app.library.entry(1).unwrap().dirty);
+    assert!(app.library.entry(1).unwrap().is_dirty());
     app.library.entry_mut(1).unwrap().set_sync_disabled(false);
     assert!(!permission(&mut app, epoch, sent));
     let current = app.library.entry(1).unwrap().revision;
@@ -568,7 +580,7 @@ fn exclusion_and_pending_local_edits_survive_signout_and_restart() {
     drop(app);
     let restored = boot_with_account(&directory.0);
     let entry = restored.library.entry(1).unwrap();
-    assert!(entry.sync_disabled && entry.dirty);
+    assert!(entry.sync_disabled && entry.is_dirty());
     assert_eq!(entry.notes, "Keep this local");
     assert_eq!(restored.pending(), 0);
     assert!(restored.client.is_none());
@@ -828,8 +840,10 @@ fn combined_sync_merges_anime_and_manga_without_overwriting_pending_or_excluded_
         local.volume_progress = 3;
         local.last_watched_at = Some(42);
         if id == 3 {
-            local.dirty = false;
+            local.sync_fields = SyncFields::NONE;
             local.set_sync_disabled(true);
+        } else {
+            local.sync_fields |= SyncFields::PROGRESS | SyncFields::VOLUME_PROGRESS;
         }
     }
     let before = app.library.clone();
@@ -870,8 +884,10 @@ fn pull_with_removed_captures_snapshot_and_preserves_pending_edits() {
     for id in 1..=4 {
         app.library.add(&entry(id));
     }
-    app.library.entry_mut(4).unwrap().progress = 5;
-    let pending = app.library.entry(4).unwrap().clone();
+    let local = app.library.entry_mut(4).unwrap();
+    local.progress = 5;
+    local.mark_dirty(SyncFields::PROGRESS);
+    let pending = local.clone();
     app.remove_local(1);
     app.remove_local(2);
     let snapshot = app.library.removed.clone();
@@ -1530,7 +1546,7 @@ fn logout_invalidates_old_login_and_upload_messages() {
         id: 1,
         revision,
     });
-    assert!(app.library.entry(1).unwrap().dirty);
+    assert!(app.library.entry(1).unwrap().is_dirty());
     app.accept(Message::Synced {
         epoch: 0,
         result: Ok(Vec::new()),
@@ -1543,13 +1559,19 @@ fn upload_acknowledgement_does_not_clear_newer_local_edit() {
     let mut app = workspace();
     app.ready = true;
     let old = app.library.add(&entry(1)).revision;
-    app.library.entry_mut(1).unwrap().mark_dirty();
+    app.library
+        .entry_mut(1)
+        .unwrap()
+        .mark_dirty(SyncFields::PROGRESS);
     app.accept(Message::Uploaded {
         epoch: 0,
         id: 1,
         revision: old,
     });
-    assert!(app.library.entry(1).unwrap().dirty);
+    assert_eq!(
+        app.library.entry(1).unwrap().sync_fields,
+        SyncFields::STATUS | SyncFields::PROGRESS
+    );
 }
 
 #[test]
@@ -1566,7 +1588,7 @@ fn imports_are_non_destructive_and_reject_cross_account_data() {
     backup.add(&entry(1)).progress = 9;
     assert_eq!(app.merge_import(backup).unwrap(), 1);
     assert_eq!(app.library.entry(1).unwrap().progress, 4);
-    assert!(app.library.entry(2).unwrap().dirty);
+    assert!(app.library.entry(2).unwrap().is_dirty());
 }
 
 struct TestDirectory(PathBuf);
@@ -2308,9 +2330,9 @@ fn backup_roundtrip_is_pending_private_and_never_overwrites() {
     let directory = TestDirectory::new();
     let path = directory.0.join("backup.json");
     let mut library = Library::default();
-    library.add(&entry(1)).dirty = false;
+    library.add(&entry(1)).sync_fields = SyncFields::NONE;
     write_backup(&path, &library).unwrap();
-    assert!(read_backup(&path).unwrap().entry(1).unwrap().dirty);
+    assert!(read_backup(&path).unwrap().entry(1).unwrap().is_dirty());
     assert!(write_backup(&path, &Library::default()).is_err());
     assert_eq!(read_backup(&path).unwrap().entries.len(), 1);
     #[cfg(unix)]
@@ -2556,6 +2578,8 @@ fn settings_categories_fit_small_screens_without_starting_io() {
                     version: "1.2.3".into(),
                     api_version: 1,
                     catalog_host: None,
+                    api_key: false,
+                    title_ratings: false,
                 }),
             },
             InstalledPlugin {

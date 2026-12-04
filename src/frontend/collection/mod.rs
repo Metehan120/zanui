@@ -3,6 +3,8 @@
 mod custom_lists;
 mod editor;
 mod filtering;
+mod manual;
+mod manual_detail;
 mod metadata;
 mod statistics;
 mod view;
@@ -20,6 +22,7 @@ use zanui::backend::{
 use editor::Editor;
 use filtering::Sort;
 
+pub(super) use manual::{ManualAction, ManualLibrary};
 pub(super) use metadata::title as library_title;
 pub use statistics::statistics;
 
@@ -40,6 +43,7 @@ pub(super) enum Section {
 
 #[derive(Default)]
 pub struct CollectionUi {
+    manual: bool,
     media_kind: Option<MediaKind>,
     status: Option<ListStatus>,
     section: Section,
@@ -90,6 +94,17 @@ pub struct CollectionAction {
     pub changed: bool,
     pub(crate) local_changed: bool,
     pub open: Option<AnimePage>,
+    open_local: Option<u32>,
+}
+
+impl CollectionAction {
+    fn open_entry(&mut self, entry: &zanui::backend::library::Entry) {
+        if entry.is_manual() {
+            self.open_local = Some(entry.media_id);
+        } else {
+            self.open = Some(super::data::entry_page(entry));
+        }
+    }
 }
 
 #[derive(Default)]

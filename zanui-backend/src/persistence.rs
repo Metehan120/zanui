@@ -108,6 +108,22 @@ pub fn write_json_export(path: &Path, json: &str, max_bytes: u64) -> std::io::Re
     Ok(())
 }
 
+/// Replace a managed local file with a complete, private copy.
+pub fn replace_local_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|error| error.error)?;
+    #[cfg(unix)]
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
 pub fn open_regular_import(path: &Path) -> std::io::Result<File> {
     use std::io::{Error, ErrorKind};
     let expected = fs::symlink_metadata(path)?;

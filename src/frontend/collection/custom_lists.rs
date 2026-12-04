@@ -1,4 +1,3 @@
-use crate::frontend::data::entry_page;
 use crate::frontend::i18n::tr;
 use crate::frontend::widgets::button as feedback_button;
 use crate::frontend::widgets::menu_button;
@@ -542,7 +541,7 @@ fn render_row(
     ui.push_id((adding, entry.media_id), |ui| {
         let (open, change) = custom_list_row(ui, images, entry, adding);
         if open {
-            result.open = Some(entry_page(entry));
+            result.open_entry(entry);
         }
         ui.add_space(4.0);
         change

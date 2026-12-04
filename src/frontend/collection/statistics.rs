@@ -420,6 +420,7 @@ mod tests {
     };
     use super::*;
     use crate::frontend::data::entry_page;
+    use zanui::backend::library::SyncFields;
 
     #[test]
     fn statistics_preserve_score_ties_genres_and_status_counts() {
@@ -507,7 +508,7 @@ mod tests {
     #[test]
     fn excluded_dirty_titles_are_not_counted_as_pending_uploads() {
         let mut library = library();
-        library.entries[0].mark_dirty();
+        library.entries[0].mark_dirty(SyncFields::PROGRESS);
         library.entries[0].set_sync_disabled(true);
         assert_eq!(
             Statistics::from_library(&library, TitleLanguage::Preferred).pending,
@@ -531,7 +532,7 @@ mod tests {
         manga.duration_minutes = u32::MAX;
         manga.status = ListStatus::Completed;
         manga.score = 8.0;
-        manga.dirty = true;
+        manga.sync_fields = SyncFields::SCORE;
         manga.sync_disabled = true;
         let mut unknown = manga_entry(3, "Ongoing manga");
         unknown.chapters = None;
@@ -587,7 +588,8 @@ mod tests {
         library.entries[0].status = ListStatus::Completed;
         library.entries[0].score = 10.0;
         library.entries[0].favorite = true;
-        library.entries[0].dirty = true;
+        library.entries[0].sync_fields =
+            SyncFields::STATUS | SyncFields::PROGRESS | SyncFields::SCORE;
         library.entries[0].genres =
             vec!["Drama".into(), " Drama ".into(), "".into(), "Action".into()];
         library.entries[1].episodes = None;

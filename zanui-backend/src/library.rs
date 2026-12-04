@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
+    ops::{BitOr, BitOrAssign},
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -99,6 +100,82 @@ impl ListStatus {
     }
 }
 
+/// Local edits eligible to be sent to AniList. The archived value occupies the
+/// same byte as the v2 `dirty` bool; bit zero is reserved for that format.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+pub struct SyncFields(u8);
+
+const _: () = {
+    assert!(size_of::<ArchivedSyncFields>() == size_of::<bool>());
+    assert!(align_of::<ArchivedSyncFields>() == align_of::<bool>());
+};
+
+impl SyncFields {
+    pub const NONE: Self = Self(0);
+    const LEGACY_DIRTY: Self = Self(1);
+    pub const STATUS: Self = Self(1 << 1);
+    pub const PROGRESS: Self = Self(1 << 2);
+    pub const VOLUME_PROGRESS: Self = Self(1 << 3);
+    pub const SCORE: Self = Self(1 << 4);
+    pub const NOTES: Self = Self(1 << 5);
+
+    const fn all_for(manga: bool) -> Self {
+        let fields = Self::STATUS.0 | Self::PROGRESS.0 | Self::SCORE.0 | Self::NOTES.0;
+        Self(if manga {
+            fields | Self::VOLUME_PROGRESS.0
+        } else {
+            fields
+        })
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn contains(self, fields: Self) -> bool {
+        self.0 & fields.0 == fields.0
+    }
+}
+
+impl BitOr for SyncFields {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+impl BitOrAssign for SyncFields {
+    fn bitor_assign(&mut self, other: Self) {
+        *self = *self | other;
+    }
+}
+
+// Portable backups are whole snapshots and keep the original JSON format.
+mod backup_dirty {
+    use super::SyncFields;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        fields: &SyncFields,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(!fields.is_empty())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<SyncFields, D::Error> {
+        Ok(if bool::deserialize(deserializer)? {
+            SyncFields::all_for(true)
+        } else {
+            SyncFields::NONE
+        })
+    }
+}
+
 #[derive(
     Clone, Debug, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
 )]
@@ -142,7 +219,8 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_watched_at: Option<u64>,
     pub revision: u64,
-    pub dirty: bool,
+    #[serde(rename = "dirty", with = "backup_dirty")]
+    pub sync_fields: SyncFields,
 }
 
 impl Entry {
@@ -197,10 +275,15 @@ impl Entry {
             updated_at: 0,
             last_watched_at: None,
             revision: 0,
-            dirty: false,
+            sync_fields: SyncFields::NONE,
         };
-        entry.mark_dirty();
+        // Adding a title requests a list status, not a reset of remote list data.
+        entry.mark_dirty(SyncFields::STATUS);
         entry
+    }
+
+    pub fn is_manual(&self) -> bool {
+        self.media_id > i32::MAX as u32
     }
 
     pub fn is_manga(&self) -> bool {
@@ -216,21 +299,30 @@ impl Entry {
     }
 
     /// Call after a local edit, retaining the revision submitted to an in-flight sync.
-    pub fn mark_dirty(&mut self) {
+    pub fn mark_dirty(&mut self, fields: SyncFields) {
+        if fields.is_empty() {
+            return;
+        }
         // Even at exhaustion the token must change, so an old acknowledgement
         // cannot clear an edit made while its request was in flight.
         self.revision = self.revision.checked_add(1).unwrap_or(1);
         self.updated_at = now();
-        self.dirty = true;
+        if !self.is_manual() {
+            self.sync_fields |= fields;
+        }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        !self.sync_fields.is_empty()
     }
 
     pub fn pending_sync(&self) -> bool {
-        self.dirty && !self.sync_disabled
+        !self.is_manual() && self.is_dirty() && !self.sync_disabled
     }
 
     /// Changing local policy invalidates queued snapshots without creating a remote edit.
     pub fn set_sync_disabled(&mut self, disabled: bool) {
-        if self.sync_disabled != disabled {
+        if !self.is_manual() && self.sync_disabled != disabled {
             self.sync_disabled = disabled;
             self.revision = self.revision.checked_add(1).unwrap_or(1);
         }
@@ -444,6 +536,52 @@ impl Library {
         &mut self.entries[index]
     }
 
+    /// Creates a title in a separate, unbound manual library.
+    pub fn add_manual(
+        &mut self,
+        title: &str,
+        kind: MediaKind,
+        total: Option<i32>,
+        volumes: Option<i32>,
+    ) -> Result<u32, String> {
+        let title = title.trim();
+        let manga = kind == MediaKind::Manga;
+        if title.is_empty() {
+            return Err("A title is required".into());
+        }
+        if total.is_some_and(|n| n <= 0)
+            || volumes.is_some_and(|n| n <= 0)
+            || (!manga && volumes.is_some())
+        {
+            return Err("Invalid manual library totals".into());
+        }
+        if self.owner_id.is_some() || self.entries.iter().any(|entry| !entry.is_manual()) {
+            return Err("Manual titles require a separate library".into());
+        }
+        let id = self
+            .entries
+            .iter()
+            .map(|entry| entry.media_id)
+            .chain(self.removed.last_key_value().map(|(&id, _)| id))
+            .max()
+            .unwrap_or_default()
+            .max(i32::MAX as u32)
+            .checked_add(1)
+            .ok_or("Manual library IDs exhausted")?;
+        let mut entry = Entry::from_page(&AnimePage {
+            id: id as usize,
+            title: title.to_owned(),
+            media_type: Some(kind),
+            episodes: if manga { None } else { total },
+            chapters: if manga { total } else { None },
+            volumes,
+            ..Default::default()
+        });
+        entry.sync_disabled = true;
+        self.entries.push(entry);
+        Ok(id)
+    }
+
     pub fn is_removed(&self, media_id: u32) -> bool {
         self.removed.contains_key(&media_id)
     }
@@ -506,7 +644,7 @@ impl Library {
         restore: &BTreeMap<u32, RemovalStamp>,
     ) {
         for mut incoming in remote {
-            if incoming.media_id == 0 {
+            if incoming.media_id == 0 || incoming.is_manual() {
                 continue;
             }
             if let Some(stamp) = self.removed.get(&incoming.media_id) {
@@ -516,10 +654,13 @@ impl Library {
                 self.removed.remove(&incoming.media_id);
             }
             incoming.normalize();
-            incoming.dirty = false;
+            incoming.sync_fields = SyncFields::NONE;
             if let Some(local) = self.entry_mut(incoming.media_id) {
                 // Global IDs cannot change kind: doing so reinterprets chapter/episode progress.
-                if local.dirty || local.sync_disabled || local.media_kind != incoming.media_kind {
+                if local.is_dirty()
+                    || local.sync_disabled
+                    || local.media_kind != incoming.media_kind
+                {
                     continue;
                 }
                 incoming.favorite = local.favorite;
@@ -547,7 +688,7 @@ impl Library {
             && entry.revision == revision
             && !entry.sync_disabled
         {
-            entry.dirty = false;
+            entry.sync_fields = SyncFields::NONE;
         }
     }
 
@@ -568,14 +709,31 @@ impl Library {
             serde_json::from_str(json).map_err(|error| format!("Invalid library JSON: {error}"))?;
         library.validate()?;
         for entry in &mut library.entries {
-            entry.mark_dirty();
+            entry.sync_fields = SyncFields::NONE;
+            entry.mark_dirty(SyncFields::all_for(entry.is_manga()));
         }
         library.last_synced = None;
         Ok(library)
     }
 
     fn validate(&self) -> Result<(), String> {
+        self.validate_for_store(false)
+    }
+
+    fn validate_for_store(&self, manual: bool) -> Result<(), String> {
+        if manual
+            && (self.owner_id.is_some()
+                || self.entries.iter().any(|entry| {
+                    !entry.sync_disabled
+                        || entry.is_dirty()
+                        || !entry.image.is_empty()
+                        || entry.title.trim().is_empty()
+                }))
+        {
+            return Err("Invalid manual library entry or owner".into());
+        }
         validate_library(
+            manual,
             self.owner_id,
             self.removal_revision,
             self.entries.iter().map(|entry| EntryFields {
@@ -597,8 +755,20 @@ impl Library {
 }
 
 impl ArchivedLibrary {
-    fn validate(&self) -> Result<(), String> {
+    fn validate(&self, manual: bool) -> Result<(), String> {
+        if manual
+            && (self.owner_id.is_some()
+                || self.entries.iter().any(|entry| {
+                    !entry.sync_disabled
+                        || entry.sync_fields.0 != 0
+                        || !entry.image.is_empty()
+                        || entry.title.as_str().trim().is_empty()
+                }))
+        {
+            return Err("Invalid manual library entry or owner".into());
+        }
         validate_library(
+            manual,
             self.owner_id.as_ref().map(|id| id.to_native()),
             self.removal_revision.to_native(),
             self.entries.iter().map(|entry| EntryFields {
@@ -637,6 +807,7 @@ struct EntryFields {
 }
 
 fn validate_library<'a, Members: ExactSizeIterator<Item = u32>>(
+    manual: bool,
     owner_id: Option<u32>,
     removal_revision: u64,
     entries: impl ExactSizeIterator<Item = EntryFields>,
@@ -648,8 +819,13 @@ fn validate_library<'a, Members: ExactSizeIterator<Item = u32>>(
     }
     let mut ids = HashSet::with_capacity(entries.len());
     for entry in entries {
-        if entry.media_id == 0 || entry.media_id > i32::MAX as u32 {
-            return Err("Library media IDs must be positive GraphQL Ints".into());
+        if !valid_library_id(entry.media_id, manual) {
+            return Err(if manual {
+                "Invalid manual library media ID"
+            } else {
+                "Library media IDs must be positive GraphQL Ints"
+            }
+            .into());
         }
         if !ids.insert(entry.media_id) {
             return Err(format!("Duplicate library media ID {}", entry.media_id));
@@ -704,7 +880,7 @@ fn validate_library<'a, Members: ExactSizeIterator<Item = u32>>(
         }
     }
     for (id, revision) in removed {
-        if id == 0 || id > i32::MAX as u32 || revision == 0 || revision > removal_revision {
+        if !valid_library_id(id, manual) || revision == 0 || revision > removal_revision {
             return Err("Invalid library removal stamp".into());
         }
         if ids.contains(&id) {
@@ -740,9 +916,14 @@ fn validate_library<'a, Members: ExactSizeIterator<Item = u32>>(
     Ok(())
 }
 
+fn valid_library_id(id: u32, manual: bool) -> bool {
+    id != 0 && (id > i32::MAX as u32) == manual
+}
+
 #[derive(Clone, Debug)]
 pub struct LibraryStore {
     path: PathBuf,
+    manual: bool,
 }
 
 fn now() -> u64 {
