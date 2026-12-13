@@ -16,7 +16,7 @@ reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-
 rkyv = "0.8.18"
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
-tokio = "1.54.1"
+tokio = "1"
 xxhash-rust = { version = "=0.8.19", features = ["const_xxh64"] }
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 log = "0.4"
@@ -33,6 +33,12 @@ exclude = ["/example_plugings/", "/src_old/", "/src_gpui/"]
 [[bin]]
 name = "zanui"
 path = "src/main.rs"
+required-features = ["egui"]
+
+[[bin]]
+name = "zanui-yoru"
+path = "src/yoru_main.rs"
+required-features = ["yoru"]
 
 [dependencies]
 # Keep the existing `zanui::backend` imports in the desktop binary.
@@ -44,7 +50,7 @@ env_logger = "0.11"
 anilist_moe.workspace = true
 chrono.workspace = true
 directories.workspace = true
-eframe = { version = "0.38", default-features = false, features = [
+eframe = { version = "0.38", optional = true, default-features = false, features = [
     "clipboard",
     "default_fonts",
     "system_fonts",
@@ -53,7 +59,7 @@ eframe = { version = "0.38", default-features = false, features = [
     "wayland",
     "x11",
 ] }
-egui_commonmark = { version = "=0.27.0", default-features = false, features = [
+egui_commonmark = { version = "=0.27.0", optional = true, default-features = false, features = [
     "pulldown_cmark",
 ] }
 futures-util.workspace = true
@@ -80,6 +86,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 xxhash-rust.workspace = true
+yoru = { git = "https://github.com/metehan120/yoru", rev = "2b4921eb09c64811aed3859d3ee1a0e829a5df95", default-features = false, optional = true, features = ["profile"] }
 
 [build-dependencies]
 serde_json.workspace = true
@@ -96,7 +103,9 @@ ashpd = { version = "=0.11.1", default-features = false, features = ["tokio"] }
 egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
 
 [features]
-default = []
+default = ["egui"]
+egui = ["dep:eframe", "dep:egui_commonmark"]
+yoru = ["dep:yoru"]
 
 system-allocator = []
 

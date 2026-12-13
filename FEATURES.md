@@ -78,6 +78,23 @@ For bindings shown with `Ctrl`, use `⌘` on macOS.
 - The optional **frame timings** overlay helps diagnose UI performance. Each launch that reaches the UI also appends a timing record to `profiling/startup_time.log` in ZanUI’s platform-specific local application data directory, alongside the settings file. It measures entry into `main` through the first UI pass, not GPU presentation or background loading.
 - Internal state uses versioned `.rkyv` archives with SHA-256 integrity checks. Library backups and theme exports include a SHA-256 checksum of the JSON payload, including when copied to the clipboard. Imports require a valid checksum.
 
+## Optional Yoru frontend
+
+The separate `zanui-yoru` binary is a work-in-progress port. It shares ZanUI’s local profile: the catalog cache, libraries, settings, reader links and positions, and saved AniList sign-in. The two frontends cannot open the same profile at the same time.
+
+- Available: Home feeds, Discover and Search filters, title details and related titles, the Airing Calendar, Characters and Studios, the catalog and manual libraries, local statistics, settings and cache controls, and manual AniList Sync/Pull.
+- Home has the rotating spotlight and the Trending, Popular, and Upcoming poster shelves. Use the Anime/Manga switch in the top bar, the spotlight arrows or dots, and each shelf’s arrows or View all link. Shelf offsets are remembered separately during the session. Reduced Motion disables automatic spotlight rotation.
+- The top bar has navigation history, breadcrumbs, and title search. Press Ctrl+K (Cmd+K on macOS) to focus search. The bar is hidden in the manga reader.
+- Discover uses chart tabs and a separate filter panel; Search groups its controls above the same poster cards. Discover, Search, and title recommendations load more results automatically as you scroll. New results append without changing your scroll position.
+- The full-width reader hides the main navigation while reading. It opens image folders and CBZ/ZIP archives in paged or continuous mode. It also opens chapters from already-verified providers, limited to all-ages matches. Install or verify providers in egui.
+- Catalog artwork loads from the existing disk cache as it scrolls into view and downloads on a cache miss. The 96 MiB residency limit applies to image payloads, not total process or GPU memory. Evicting artwork does not delete its disk cache entry.
+- Short page and artwork fades and poster hover highlights follow the shared **Motion** preference. With **Reduced**, the UI updates instantly. Reader page turns do not animate.
+- Yoru uses the same light, dark, and saved custom palette colors as egui. System mode follows the Linux desktop portal or the native window theme where available, with dark as the fallback. Settings can edit all nine palette colors, preview swatches, and load, export, or copy the same checksummed theme JSON. Save settings to apply a draft.
+- Settings can export and copy catalog library backups, or merge them without overwriting local entries or restoring custom lists. The JSON format is compatible with egui.
+- Use egui for features not yet ported, including personalized Home shelves, search suggestions and presets, the full Quick Switcher, custom lists, automatic sync, UI translations, and bulk chapter linking.
+
+[Build and run the optional frontend](BUILDING.md#optional-yoru-frontend).
+
 ## Translation packs
 
 The [English](languages/en.language), [Turkish](languages/tr.language), and [Japanese](languages/ja.language) packs are UTF-8 JSON bundled at build time. To edit a translation, preserve its key and format placeholders and rebuild. New keys must be present in all three packs.

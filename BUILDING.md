@@ -2,7 +2,7 @@
 
 [Back to the README](README.md)
 
-ZanUI uses Rust, `eframe`/`egui`, and `wgpu`. Use a recent stable Rust toolchain and a graphics driver compatible with `wgpu` for the desktop app. The root `zanui` package contains the GUI in `src/frontend`; the `zanui-backend` library lives in `crates/zanui-backend` and can build without `eframe` or `wgpu`.
+ZanUI uses Rust and `wgpu`. Use a recent stable Rust toolchain and a compatible graphics driver. The default `eframe`/`egui` frontend lives in `src/frontend`. The `zanui-backend` library lives in `zanui-backend/` and can build without `eframe` or `wgpu`.
 
 ```sh
 cargo build --release --locked               # Desktop app
@@ -11,6 +11,18 @@ cargo test -p zanui-backend --locked          # Backend only
 ```
 
 Cargo builds for `x86_64` use the `x86-64-v3` baseline by default. The resulting binary requires a CPU with the v3 instruction set, including AVX2, BMI2, and FMA. Other target architectures are unchanged by this setting. The project’s native builds have been validated on x86_64 Linux with GNU libc; do not assume equivalent validation on other platforms.
+
+## Optional Yoru frontend
+
+```sh
+cargo run --locked --no-default-features --features yoru --bin zanui-yoru
+cargo test --locked --no-default-features --features yoru --bin zanui-yoru
+cargo build --release --locked --features yoru --bins   # Build both frontends
+```
+
+The `yoru` feature builds a separate native, retained frontend in `src/yoru_frontend/`. It uses the Yoru revision pinned in `Cargo.toml`. Use a Vulkan driver; egui remains the default binary and is the more complete frontend. Both binaries use the same profile, so close one before starting the other. A Yoru-only build does not compile `eframe`.
+
+See [current Yoru coverage](FEATURES.md#optional-yoru-frontend) before switching, or read [why ZanUI uses Yoru and how the frontends were benchmarked](docs/yoru-performance.md).
 
 ## Allocator selection
 

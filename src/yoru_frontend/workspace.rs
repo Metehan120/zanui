@@ -1,0 +1,136 @@
+//! Native workspace screens using the same stores as the egui frontend.
+
+use super::{Context, Route, action, column, heading, label, row};
+use crate::yoru_frontend::{chrome::page_inset, theme};
+use std::{collections::VecDeque, sync::Mutex};
+use tokio::sync::oneshot;
+use yoru::{
+    NodeId, Ui,
+    layout::Padding,
+    utils::{Size, Vec2},
+    widgets::{ScrollArea, ScrollAreaHandle, TextInputHandle},
+};
+use zanui::backend::cache::AnimePage;
+
+mod account;
+mod backups;
+mod library;
+mod palette;
+mod settings;
+mod statistics;
+
+pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
+    let mount_page: fn(&mut Ui, &Context, ScrollAreaHandle) = match route {
+        Route::Library => |ui, cx, area| library::mount(ui, cx, area, library::Shelf::Catalog),
+        Route::ManualLibrary => |ui, cx, area| library::mount(ui, cx, area, library::Shelf::Manual),
+        Route::Statistics => statistics::mount,
+        Route::Settings => settings::mount,
+        Route::Account => account::mount,
+        _ => return,
+    };
+    ui.child_of(parent, |ui| {
+        let inset = page_inset(ui.window_size().x());
+        let area = ScrollArea::new(Size::Fill, Size::Fill)
+            .padding(Padding {
+                top: 26.0,
+                bottom: 24.0,
+                left: inset,
+                right: inset,
+            })
+            .gap(12.0)
+            .scroll_bar(true)
+            .build(ui, |_| {});
+        mount_page(ui, &cx.clipped_to(area.root), area);
+    });
+}
+
+/// Mounts the library action inside a detail page. The controls and their result
+/// are scoped to the parent, but saves already submitted continue on navigation.
+pub(super) fn mount_detail_add(ui: &mut Ui, cx: &Context, parent: NodeId, page: &AnimePage) {
+    library::mount_detail_add(ui, cx, parent, page);
+}
+
+fn screen(ui: &mut Ui, area: ScrollAreaHandle, title: &str, content: impl FnOnce(&mut Ui)) {
+    area.clear(ui);
+    area.scroll_to(ui, Vec2::ZERO);
+    area.add(ui, |ui| {
+        heading(ui, title);
+        content(ui);
+    });
+}
+
+const FIELD_WIDTH: f32 = 260.0;
+
+fn input(ui: &mut Ui, caption: &str, value: &str, multiline: bool) -> TextInputHandle {
+    label(ui, caption);
+    let field = theme::input(FIELD_WIDTH).multiline(multiline).build(ui);
+    if !value.is_empty() {
+        field.set_text(ui, value);
+    }
+    field
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+struct Queue(Mutex<Option<VecDeque<Job>>>);
+
+static LIBRARY_IO: Queue = Queue(Mutex::new(None));
+static ACCOUNT_IO: Queue = Queue(Mutex::new(None));
+
+impl Queue {
+    fn submit<T: Send + 'static>(
+        &'static self,
+        cx: &Context,
+        work: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> oneshot::Receiver<Result<T, String>> {
+        let (send, receive) = oneshot::channel();
+        let job: Job = Box::new(move || {
+            let _ = send.send(work());
+        });
+        let mut queue = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(queue) = queue.as_mut() {
+            queue.push_back(job);
+        } else {
+            *queue = Some(VecDeque::from([job]));
+            // The runtime owns the drain, not the route. Navigation can discard a
+            // paint callback, but never a submitted write or its position in the queue.
+            cx.runtime.spawn_blocking(move || self.drain());
+        }
+        receive
+    }
+
+    fn drain(&self) {
+        loop {
+            let job = {
+                let mut queue = self.0.lock().unwrap_or_else(|e| e.into_inner());
+                match queue.as_mut().and_then(VecDeque::pop_front) {
+                    Some(job) => job,
+                    None => {
+                        *queue = None;
+                        return;
+                    }
+                }
+            };
+            // A failed job should not strand the ones queued behind it.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+        }
+    }
+}
+
+async fn completed<T>(result: oneshot::Receiver<Result<T, String>>) -> Result<T, String> {
+    result
+        .await
+        .map_err(|_| "Storage operation stopped".to_owned())?
+}
+
+fn storage_task<T: Send + 'static>(
+    queue: &'static Queue,
+    ui: &mut Ui,
+    cx: &Context,
+    scope: NodeId,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+    apply: impl FnOnce(&mut Ui, Result<T, String>) + 'static,
+) {
+    let result = queue.submit(cx, work);
+    cx.task(ui, scope, completed(result), apply);
+}

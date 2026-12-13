@@ -1,0 +1,336 @@
+use crate::yoru_frontend::theme;
+use std::rc::Rc;
+
+use yoru::{
+    NodeId, Ui,
+    layout::StackLayout,
+    utils::{Area, Size},
+    widgets::{TextInputHandle, TextInputStyle},
+};
+use zanui::backend::library::{Entry, Library, ListStatus};
+
+use super::{
+    Shelf, check_current, edit_entry, entry_title, optional_total, progress_unit, progress_value,
+    total_text,
+};
+use crate::yoru_frontend::{
+    Context, accent,
+    catalog::wrapped,
+    modal::{self, Dialog},
+    muted, row,
+    workspace::{LIBRARY_IO, storage_task},
+};
+
+type Saved = Rc<dyn Fn(&mut Ui, Library, &'static str)>;
+
+#[derive(Clone)]
+pub(super) struct Editor {
+    pub(super) cx: Context,
+    pub(super) shelf: Shelf,
+    pub(super) saved: Saved,
+}
+
+impl Editor {
+    pub(super) fn open(&self, ui: &mut Ui, anchor: Option<Area>, entry: &Entry) {
+        let manual = entry.is_manual();
+        let manga = entry.is_manga();
+        let height = match (manual, manga) {
+            (false, false) => 560.0,
+            (false, true) => 620.0,
+            (true, false) => 665.0,
+            (true, true) => 740.0,
+        };
+        let dialog = self
+            .cx
+            .modals
+            .show(ui, anchor, "Edit library entry", height);
+        let width = dialog.field_width;
+        let language = self.cx.settings.borrow().title_language;
+        dialog.body.add(ui, |ui| {
+            theme::text("YOUR LIST, YOUR WAY")
+                .font_size(11.0)
+                .color(accent())
+                .bold()
+                .selectable(false)
+                .build(ui);
+            crate::yoru_frontend::catalog::styled_text_block(
+                ui,
+                entry_title(entry, language),
+                21.0,
+                |text| text.bold(),
+            );
+            let name = manual.then(|| field(ui, width, "Title", &entry.title, false));
+            let total = manual.then(|| {
+                field(
+                    ui,
+                    width,
+                    "Total episodes or chapters (optional)",
+                    &total_text(entry.progress_total()),
+                    false,
+                )
+            });
+            let volumes = (manual && manga).then(|| {
+                field(
+                    ui,
+                    width,
+                    "Total volumes (optional)",
+                    &total_text(entry.volumes),
+                    false,
+                )
+            });
+            caption(ui, "Status");
+            let status = theme::dropdown(
+                ListStatus::ALL.map(|s| s.label_for(entry.media_kind)),
+                width,
+            )
+            .selected(
+                ListStatus::ALL
+                    .iter()
+                    .position(|&status| status == entry.status)
+                    .unwrap_or(0),
+            )
+            .build(ui);
+            dialog.track_dropdown(&status);
+            let progress = field(
+                ui,
+                width,
+                &format!("Progress in {}", progress_unit(entry)),
+                &entry.progress.to_string(),
+                false,
+            );
+            let volume = manga.then(|| {
+                field(
+                    ui,
+                    width,
+                    "Volumes read",
+                    &entry.volume_progress.to_string(),
+                    false,
+                )
+            });
+            let score = field(
+                ui,
+                width,
+                "Your rating (0–10, 0 means unrated)",
+                &entry.score.to_string(),
+                false,
+            );
+            let notes = field(ui, width, "Notes", &entry.notes, true);
+            // Only replace original text if its displayed value was actually edited.
+            let initial_notes = notes.text();
+            let initial_name = name.as_ref().map(|field| field.text());
+            let favorite = theme::checkbox("Favorite (local)", width)
+                .checked(entry.favorite)
+                .build(ui);
+            let excluded = (!manual).then(|| {
+                theme::checkbox("Exclude from AniList sync", width)
+                    .checked(entry.sync_disabled)
+                    .build(ui)
+            });
+
+            ui.child_of(dialog.footer, |ui| {
+                let notice = status_slot(ui);
+                row(ui, |ui| {
+                    let editor = self.clone();
+                    let original = entry.clone();
+                    let apply = dialog.clone();
+                    modal::primary("Apply changes", 128.0)
+                        .on_click(move |ui| {
+                            if apply.busy.get() {
+                                return;
+                            }
+                            let pending = (|| {
+                                let mut edited = original.clone();
+                                if let Some(name) = name.as_ref().map(|field| field.text())
+                                    && Some(&name) != initial_name.as_ref()
+                                {
+                                    edited.title = name.trim().to_owned();
+                                    if edited.title.is_empty() {
+                                        return Err("A title is required".to_owned());
+                                    }
+                                }
+                                if let Some(total) = total.as_ref().map(|field| field.text())
+                                    && total != total_text(original.progress_total())
+                                {
+                                    let value = optional_total(&total, "Episode or chapter total")?
+                                        .map(|n| n as u32);
+                                    if manga {
+                                        edited.chapters = value;
+                                    } else {
+                                        edited.episodes = value;
+                                    }
+                                }
+                                if let Some(volumes) = volumes.as_ref().map(|field| field.text())
+                                    && volumes != total_text(original.volumes)
+                                {
+                                    edited.volumes =
+                                        optional_total(&volumes, "Volume total")?.map(|n| n as u32);
+                                }
+                                edited.status = ListStatus::ALL[status.selected().unwrap_or(0)];
+                                edited.progress = progress_value(
+                                    &progress.text(),
+                                    edited.progress_total(),
+                                    "Progress",
+                                )?;
+                                if let Some(volume) = &volume {
+                                    edited.volume_progress = progress_value(
+                                        &volume.text(),
+                                        edited.volumes,
+                                        "Volume progress",
+                                    )?;
+                                }
+                                edited.score = score
+                                    .text()
+                                    .trim()
+                                    .parse::<f32>()
+                                    .ok()
+                                    .filter(|s| (0.0..=10.0).contains(s))
+                                    .ok_or("Score must be a number from 0 to 10")?;
+                                let notes = notes.text();
+                                if notes != initial_notes {
+                                    edited.notes = notes;
+                                }
+                                edited.favorite = favorite.is_checked();
+                                edited.sync_disabled = excluded
+                                    .as_ref()
+                                    .map_or(original.sync_disabled, |control| control.is_checked());
+                                Ok(edited)
+                            })();
+                            match pending {
+                                Ok(edited) => {
+                                    let original = original.clone();
+                                    editor.save(
+                                        ui,
+                                        &apply,
+                                        notice,
+                                        "Changes saved.",
+                                        move |library| edit_entry(library, &original, edited),
+                                    );
+                                }
+                                Err(error) => message(ui, notice, &error),
+                            }
+                        })
+                        .build(ui);
+                    let editor = self.clone();
+                    let original = entry.clone();
+                    let busy = dialog.busy.clone();
+                    modal::danger("Remove from library…", 172.0)
+                        .on_click(move |ui| {
+                            if !busy.get() {
+                                editor.confirm_removal(ui, anchor, &original);
+                            }
+                        })
+                        .build(ui);
+                });
+                caption(ui, "Changes are saved when you apply.");
+            });
+        });
+    }
+
+    fn confirm_removal(&self, ui: &mut Ui, anchor: Option<Area>, entry: &Entry) {
+        let dialog = self
+            .cx
+            .modals
+            .show(ui, anchor, "Remove from library?", 255.0);
+        let language = self.cx.settings.borrow().title_language;
+        dialog.body.add(ui, |ui| {
+            wrapped(ui, entry_title(entry, language));
+            wrapped(ui, "This removes the local entry and its progress. It does not delete anything from AniList or remove source files.");
+        });
+        ui.child_of(dialog.footer, |ui| {
+            let notice = status_slot(ui);
+            row(ui, |ui| {
+                let editor = self.clone();
+                let original = entry.clone();
+                let confirm = dialog.clone();
+                modal::danger("Remove title", 124.0)
+                    .on_click(move |ui| {
+                        let original = original.clone();
+                        editor.save(
+                            ui,
+                            &confirm,
+                            notice,
+                            "Title removed locally.",
+                            move |library| {
+                                check_current(library, &original)?;
+                                Ok(library.remove(original.media_id))
+                            },
+                        );
+                    })
+                    .build(ui);
+                let host = self.cx.modals.clone();
+                crate::yoru_frontend::action(ui, "Cancel", 84.0, move |ui| host.cancel(ui));
+            });
+        });
+    }
+
+    fn save(
+        &self,
+        ui: &mut Ui,
+        dialog: &Dialog,
+        notice: NodeId,
+        success: &'static str,
+        edit: impl FnOnce(&mut Library) -> Result<bool, String> + Send + 'static,
+    ) {
+        if dialog.busy.replace(true) {
+            return;
+        }
+        message(ui, notice, "Saving…");
+        let busy = dialog.busy.clone();
+        let editor = self.clone();
+        let shelf = self.shelf;
+        storage_task(
+            &LIBRARY_IO,
+            ui,
+            &self.cx,
+            notice,
+            move || shelf.change(edit),
+            move |ui, result| {
+                busy.set(false);
+                match result {
+                    Ok(library) => {
+                        editor.cx.modals.close(ui);
+                        (editor.saved)(ui, library, success);
+                    }
+                    Err(error) => message(ui, notice, &error),
+                }
+            },
+        );
+    }
+}
+
+fn status_slot(ui: &mut Ui) -> NodeId {
+    ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {})
+}
+
+fn message(ui: &mut Ui, notice: NodeId, text: &str) {
+    ui.clear_children(notice);
+    ui.child_of(notice, |ui| wrapped(ui, text));
+}
+
+fn caption(ui: &mut Ui, text: &str) {
+    theme::text(text)
+        .font_size(12.0)
+        .color(muted())
+        .selectable(false)
+        .build(ui);
+}
+
+fn field(ui: &mut Ui, width: f32, name: &str, value: &str, multiline: bool) -> TextInputHandle {
+    let mut field = None;
+    ui.stack(
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+        |ui| {
+            caption(ui, name);
+            let input = theme::input(width)
+                .multiline(multiline)
+                .style(TextInputStyle {
+                    height: if multiline { 86.0 } else { 35.0 },
+                    ..theme::input_style()
+                })
+                .build(ui);
+            input.set_text(ui, value);
+            field = Some(input);
+        },
+    );
+    field.expect("editor field is mounted")
+}
