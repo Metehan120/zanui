@@ -1,13 +1,77 @@
 //! Shared shell dimensions and small, font-independent navigation icons.
-use std::cell::Cell;
-
-use yoru::{
-    NodeId, Ui,
-    raw_elements::frame::Frame,
-    utils::{Color, Cursor, Size, Vec2},
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
 };
 
-use super::{CLEAR, Context, Route, theme};
+use yoru::{
+    NodeId, TaskId, Ui,
+    layout::{Align, StackLayout},
+    raw_elements::frame::Frame,
+    utils::{Color, Cursor, Size, Vec2, Wrap},
+    widgets::Text,
+};
+
+use zanui::backend::settings::{MotionPreference, Settings};
+
+use super::{CLEAR, Context, Route, i18n::tr, modal, motion, notifications::Notifications, theme};
+
+pub(super) fn route_label(route: Route) -> &'static str {
+    tr(match route {
+        Route::Home => "home",
+        Route::Discover => "discover",
+        Route::Search => "search",
+        Route::Calendar => "week_heading",
+        Route::Library => "my_library",
+        Route::ManualLibrary => "manual_library",
+        Route::Characters => "characters",
+        Route::Studios => "studios",
+        Route::Statistics => "statistics",
+        Route::Account => "account_sync",
+        Route::Settings => "settings",
+        Route::Detail(_) => "title_details",
+        Route::Reader(_) | Route::ManualReader(_) => return "Manga reader",
+    })
+}
+
+pub(super) fn logo(ui: &mut Ui) {
+    ui.stack(
+        StackLayout::horizontal(Size::Fill, Size::Px(48.0))
+            .gap(8.0)
+            .align(Align::Center),
+        |ui| {
+            let fill = theme::logo();
+            let badge = ui.frame(Frame::new(Size::Px(32.0), Size::Px(32.0), fill).radius(9));
+            ui.child_of(badge, |ui| {
+                theme::text("Z")
+                    .font_size(22.0)
+                    .height(Size::Fill)
+                    .centered(true)
+                    .color(theme::on_color(fill))
+                    .selectable(false)
+                    .build(ui);
+            });
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
+                |ui| {
+                    theme::text("ZANUI")
+                        .font_size(20.0)
+                        .bold()
+                        .selectable(false)
+                        .build(ui);
+                    theme::text(tr("a_little_more_anime"))
+                        .font_size(10.0)
+                        .color(theme::muted())
+                        .width(Size::Fill)
+                        .wrap(Wrap::None)
+                        .ellipsis()
+                        .selectable(false)
+                        .build(ui);
+                },
+            );
+        },
+    );
+}
 
 pub(super) fn page_inset(window_width: f32) -> f32 {
     if window_width < 1100.0 { 20.0 } else { 32.0 }
@@ -19,29 +83,29 @@ pub(super) struct Tab {
     label: NodeId,
     icon: NodeId,
     mark: NodeId,
-    active: Cell<bool>,
+    active: Rc<Cell<bool>>,
+    hovered: Rc<Cell<bool>>,
+    animation: Rc<Cell<Option<TaskId>>>,
+    settings: Rc<RefCell<Settings>>,
 }
 
 impl Tab {
-    pub(super) fn build(ui: &mut Ui, cx: &Context, route: Route, title: &str, width: f32) -> Self {
+    pub(super) fn build(ui: &mut Ui, cx: &Context, route: Route, width: f32) -> Self {
+        let settings = cx.settings.clone();
         let cx = cx.clone();
-        let mut frame = Frame::new(Size::Px(width), Size::Px(39.0), CLEAR).radius(8);
-        frame.cursor = Some(Cursor::Click);
+        let title = route_label(route);
+        let mut frame = rail_row(width);
         frame.set_on_click(move |ui, _| cx.navigate(ui, route));
-        tab_colors(&mut frame, false);
         let root = ui.frame(frame);
         let mut children = None;
         ui.child_of(root, |ui| {
-            let label = theme::text(title)
-                .color(theme::muted())
-                .font_size(13.0)
-                .width(Size::Px(width - 50.0))
-                .height(Size::Px(18.0))
-                .at(Vec2::new(42.0, 11.0))
-                .selectable(false)
+            let account = route == Route::Account;
+            let label_x = if account { 31.0 } else { 43.0 };
+            let label = rail_label(title, width - label_x - 6.0)
+                .font_size(if account { 11.0 } else { 13.0 })
+                .at(Vec2::new(label_x, 10.5))
                 .build(ui);
-            let icon = ui
-                .frame(Frame::new(Size::Px(17.0), Size::Px(17.0), CLEAR).at(Vec2::new(15.0, 11.0)));
+            let icon = rail_icon(ui, if account { 8.0 } else { 14.5 });
             draw_icon(ui, icon, route, theme::muted());
             let mark = ui.frame(
                 Frame::new(Size::Px(3.0), Size::Px(18.0), CLEAR)
@@ -51,13 +115,47 @@ impl Tab {
             children = Some((label, icon, mark));
         });
         let (label, icon, mark) = children.expect("rail button exists");
+        let active = Rc::new(Cell::new(false));
+        let hovered = Rc::new(Cell::new(false));
+        let animation = Rc::new(Cell::new(None));
+        if let Some(mut frame) = ui.frame_mut(root) {
+            let (active, hovered) = (active.clone(), hovered.clone());
+            let (animation, settings) = (animation.clone(), settings.clone());
+            let update = move |ui: &mut Ui, hover, from| {
+                hovered.set(hover);
+                tab_content(ui, route, label, icon, active.get(), hover);
+                let to = tab_fill(active.get(), hover);
+                let reduced = settings.borrow().motion == MotionPreference::Reduced;
+                if motion::rail_tint(ui, root, &animation, from, to, reduced) {
+                    from
+                } else {
+                    to
+                }
+            };
+            let enter = update.clone();
+            frame
+                .set_on_hover(move |ui, (mut style, _)| style.color = enter(ui, true, style.color));
+            frame.set_on_leave(move |ui, (mut style, _)| {
+                style.color = update(ui, false, style.color)
+            });
+        }
+        if route == Route::Account
+            || ui
+                .text_width(title, 13.0, yoru::utils::Font::Default)
+                .is_some_and(|text| text > width - 49.0)
+        {
+            theme::tooltip(title).attach(ui, root);
+        }
         Self {
             route,
             root,
             label,
             icon,
             mark,
-            active: Cell::new(false),
+            active,
+            hovered,
+            animation,
+            settings,
         }
     }
 
@@ -66,40 +164,103 @@ impl Tab {
         if self.active.replace(active) == active {
             return;
         }
-        if let Some(mut tab) = ui.frame_mut(self.root) {
-            tab_colors(&mut tab, active);
+        let hovered = self.hovered.get();
+        let to = tab_fill(active, hovered);
+        let from = ui.frame_mut(self.root).map_or(to, |tab| tab.style.color);
+        let reduced = self.settings.borrow().motion == MotionPreference::Reduced;
+        if !motion::rail_tint(ui, self.root, &self.animation, from, to, reduced)
+            && let Some(mut tab) = ui.frame_mut(self.root)
+        {
+            tab.style.color = to;
         }
-        if let Some(mut label) = ui.text_mut(self.label) {
-            label.style.color = if active {
-                theme::foreground()
-            } else {
-                theme::muted()
-            };
-        }
-        let color = if active {
-            theme::accent()
-        } else {
-            theme::muted()
-        };
         if let Some(mut mark) = ui.frame_mut(self.mark) {
-            mark.borrow_mut_style().color = if active { color } else { CLEAR };
+            mark.style.color = if active { theme::accent() } else { CLEAR };
         }
-        draw_icon(ui, self.icon, self.route, color);
+        tab_content(ui, self.route, self.label, self.icon, active, hovered);
     }
 }
 
-fn tab_colors(frame: &mut Frame, active: bool) {
-    let selected = theme::surface().lerp(theme::accent(), 0.10);
-    let background = if active { selected } else { CLEAR };
-    let hover = if active { selected } else { theme::surface() };
-    frame.style.color = background;
-    frame.set_on_hover(move |_, (mut style, _)| style.color = hover);
-    frame.set_on_leave(move |_, (mut style, _)| style.color = background);
+pub(super) fn notification_button(ui: &mut Ui, history: &Notifications, host: &modal::Host) {
+    let mut frame = rail_row(38.0);
+    frame.set_on_hover(|_, (mut style, _)| style.color = theme::alpha(theme::accent(), 22));
+    frame.set_on_leave(|_, (mut style, _)| style.color = CLEAR);
+    let open = history.clone();
+    let host = host.clone();
+    frame.set_on_click(move |ui, (_, geometry)| open.show_history(ui, &host, geometry.area()));
+    let root = ui.frame(frame);
+    ui.child_of(root, |ui| {
+        let icon = rail_icon(ui, 10.5);
+        draw_glyph(ui, icon, theme::foreground(), bell_distance);
+        let badge = ui.frame(
+            Frame::new(Size::Px(6.0), Size::Px(6.0), theme::accent())
+                .at(Vec2::new(29.0, 5.0))
+                .radius(3),
+        );
+        history.attach_label(ui, badge, |ui, label, unread| {
+            if let Some(mut frame) = ui.frame_mut(label) {
+                frame.visible = unread > 0;
+            }
+        });
+    });
+    theme::tooltip(tr("notifications")).attach(ui, root);
+}
+
+fn rail_row(width: f32) -> Frame {
+    let mut frame = Frame::new(Size::Px(width), Size::Px(39.0), CLEAR)
+        .radius(theme::CONTROL_RADIUS)
+        .clip(true);
+    frame.cursor = Some(Cursor::Click);
+    frame
+}
+
+fn rail_label(title: &str, width: f32) -> Text {
+    theme::text(title)
+        .color(theme::muted())
+        .font_size(13.0)
+        .width(Size::Px(width.max(1.0)))
+        .height(Size::Px(18.0))
+        .at(Vec2::new(43.0, 10.5))
+        .wrap(Wrap::None)
+        .ellipsis()
+        .selectable(false)
+}
+
+fn rail_icon(ui: &mut Ui, x: f32) -> NodeId {
+    ui.frame(Frame::new(Size::Px(17.0), Size::Px(17.0), CLEAR).at(Vec2::new(x, 11.0)))
+}
+
+fn tab_fill(active: bool, hovered: bool) -> Color {
+    match (active, hovered) {
+        (true, _) => theme::surface().lerp(theme::accent(), 0.10),
+        (false, true) => theme::surface(),
+        (false, false) => CLEAR,
+    }
+}
+
+fn tab_content(ui: &mut Ui, route: Route, label: NodeId, icon: NodeId, active: bool, hover: bool) {
+    let color = if active || hover {
+        theme::foreground()
+    } else {
+        theme::muted()
+    };
+    if let Some(mut label) = ui.text_mut(label) {
+        label.style.color = color;
+    }
+    draw_icon(
+        ui,
+        icon,
+        route,
+        if active { theme::accent() } else { color },
+    );
 }
 
 // The egui sidebar uses normalized 1.5px strokes. Rasterize these tiny icons
 // once per theme/selection change instead of depending on Unicode glyphs.
-fn draw_icon(ui: &mut Ui, node: NodeId, route: Route, color: Color) {
+pub(super) fn draw_icon(ui: &mut Ui, node: NodeId, route: Route, color: Color) {
+    draw_glyph(ui, node, color, |p| distance(route, p));
+}
+
+fn draw_glyph(ui: &mut Ui, node: NodeId, color: Color, distance: impl Fn(Vec2) -> f32) {
     const SIDE: usize = 34;
     let [r, g, b, a] = color.get_color();
     let rgb = [r, g, b].map(|v| (v * 255.0).round() as u8);
@@ -110,7 +271,7 @@ fn draw_icon(ui: &mut Ui, node: NodeId, route: Route, color: Color) {
                 (x as f32 + 0.5) / SIDE as f32,
                 (y as f32 + 0.5) / SIDE as f32,
             );
-            let d = distance(route, p);
+            let d = distance(p);
             let coverage = (0.5 + (0.75 / 17.0 - d) * SIDE as f32).clamp(0.0, 1.0);
             rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], (a * coverage * 255.0).round() as u8]);
         }
@@ -118,21 +279,42 @@ fn draw_icon(ui: &mut Ui, node: NodeId, route: Route, color: Color) {
     ui.load_texture(node, rgba, SIDE as u32, SIDE as u32);
 }
 
+fn stroke(p: Vec2, points: &[(f32, f32)]) -> f32 {
+    points
+        .windows(2)
+        .map(|pair| {
+            let from = Vec2::new(pair[0].0, pair[0].1);
+            let v = Vec2::new(pair[1].0, pair[1].1) - from;
+            let d = p - from;
+            let fraction =
+                ((d.x() * v.x() + d.y() * v.y()) / (v.x() * v.x() + v.y() * v.y())).clamp(0.0, 1.0);
+            let delta = d - v * fraction;
+            delta.x().hypot(delta.y())
+        })
+        .fold(f32::INFINITY, f32::min)
+}
+
+fn bell_distance(p: Vec2) -> f32 {
+    stroke(
+        p,
+        &[
+            (0.17, 0.72),
+            (0.27, 0.59),
+            (0.29, 0.34),
+            (0.35, 0.23),
+            (0.50, 0.17),
+            (0.65, 0.23),
+            (0.71, 0.34),
+            (0.73, 0.59),
+            (0.83, 0.72),
+            (0.17, 0.72),
+        ],
+    )
+    .min(stroke(p, &[(0.42, 0.85), (0.50, 0.89), (0.58, 0.85)]))
+}
+
 fn distance(route: Route, p: Vec2) -> f32 {
-    let line = |points: &[(f32, f32)]| -> f32 {
-        points
-            .windows(2)
-            .map(|pair| {
-                let from = Vec2::new(pair[0].0, pair[0].1);
-                let v = Vec2::new(pair[1].0, pair[1].1) - from;
-                let d = p - from;
-                let fraction = ((d.x() * v.x() + d.y() * v.y()) / (v.x() * v.x() + v.y() * v.y()))
-                    .clamp(0.0, 1.0);
-                let delta = d - v * fraction;
-                delta.x().hypot(delta.y())
-            })
-            .fold(f32::INFINITY, f32::min)
-    };
+    let line = |points: &[(f32, f32)]| stroke(p, points);
     let circle = |x: f32, y: f32, radius: f32| ((p.x() - x).hypot(p.y() - y) - radius).abs();
     match route {
         Route::Home => line(&[(0.1, 0.43), (0.5, 0.1), (0.9, 0.43)]).min(line(&[
@@ -202,5 +384,21 @@ fn distance(route: Route, p: Vec2) -> f32 {
         ])
         .min(line(&[(0.49, 0.15), (0.49, 0.86)]))
         .min(line(&[(0.65, 0.2), (0.85, 0.85)])),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::yoru_frontend::i18n;
+    use zanui::backend::settings::UiLanguage;
+
+    #[test]
+    fn shell_routes_use_pack_captions() {
+        assert_eq!(route_label(Route::Library), "My library");
+        i18n::apply(UiLanguage::Turkish);
+        assert_eq!(route_label(Route::Calendar), "Yayın Takvimi");
+        i18n::apply(UiLanguage::Japanese);
+        assert_eq!(route_label(Route::Account), "アカウントと同期");
     }
 }

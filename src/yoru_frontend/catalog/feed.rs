@@ -13,14 +13,24 @@ use super::{
 };
 use crate::yoru_frontend::CLEAR;
 
+pub(super) mod rail;
+
+use rail::{POSTER_GAP, POSTER_WIDTH, Rail};
+
 const PREFETCH_DISTANCE: f32 = 320.0;
+
+#[derive(Clone)]
+enum Surface {
+    Grid(NodeId),
+    Rail(Rail),
+}
 
 /// One retained grid per query. Only the in-flight page can be replaced by a fresher result.
 #[derive(Clone)]
 struct Feed {
     cx: Context,
     target: PageTarget,
-    grid: NodeId,
+    surface: Surface,
     summary: NodeId,
     status: NodeId,
     seen: Rc<RefCell<HashSet<usize>>>,
@@ -37,16 +47,24 @@ pub(super) fn mount(
 ) {
     replace(ui, root, |ui| {
         let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
-        let feed = Feed {
-            cx: cx.clone(),
-            target,
-            summary: slot(ui),
-            grid: ui.grid(
+        let summary = slot(ui);
+        let (cx, surface) = if matches!(target, PageTarget::Recommendations { .. }) {
+            let rail = Rail::mount(ui, cx, 0.0, POSTER_GAP, false);
+            (rail.context(cx), Surface::Rail(rail))
+        } else {
+            let grid = ui.grid(
                 GridLayout::new(Size::Fill, Size::Auto)
                     .min_cell(cards::MIN_WIDTH)
                     .gap(cards::GAP),
                 |_| {},
-            ),
+            );
+            (cx.clone(), Surface::Grid(grid))
+        };
+        let feed = Feed {
+            cx,
+            target,
+            summary,
+            surface,
             status: slot(ui),
             seen: Rc::default(),
             next: Rc::default(),
@@ -56,11 +74,20 @@ pub(super) fn mount(
             let Some(page) = view.next.get() else {
                 return;
             };
-            let near_end = ui.frame_mut(scroll).is_some_and(|frame| {
-                let g = frame.geometry;
-                near_end(g.content.y(), g.scroll.y(), g.size.y())
-            });
-            if near_end {
+            let vertical_end = |ui: &mut Ui| {
+                ui.frame_mut(scroll).is_some_and(|frame| {
+                    let g = frame.geometry;
+                    near_end(g.content.y(), g.scroll.y(), g.size.y())
+                })
+            };
+            let ready = match &view.surface {
+                Surface::Rail(rail) if !view.seen.borrow().is_empty() => {
+                    !view.cx.modals.is_open() && rail.metrics(ui).is_some_and(|g| g.near_end())
+                }
+                Surface::Rail(_) => !view.cx.modals.is_open() && vertical_end(ui),
+                Surface::Grid(_) => vertical_end(ui),
+            };
+            if ready {
                 view.next.set(None);
                 view.load(ui, page, false);
             }
@@ -130,20 +157,41 @@ impl Feed {
 
     fn append(&self, ui: &mut Ui, data: &SearchPage) -> Vec<(usize, NodeId)> {
         let allow_adult = self.cx.settings.borrow().enable_hentai;
-        let width = cards::initial_grid_width(ui.window_size().x());
+        let (parent, size, width) = match &self.surface {
+            Surface::Grid(grid) => (
+                *grid,
+                Size::Fill,
+                cards::initial_grid_width(ui.window_size().x()),
+            ),
+            Surface::Rail(rail) => (rail.viewport.content, Size::Px(POSTER_WIDTH), POSTER_WIDTH),
+        };
         let mut added = Vec::new();
         let mut seen = self.seen.borrow_mut();
-        ui.child_of(self.grid, |ui| {
+        ui.child_of(parent, |ui| {
             for page in &data.items {
                 if (allow_adult || page.is_adult != Some(true)) && seen.insert(page.id) {
-                    added.push((page.id, cards::mount(ui, &self.cx, page, Size::Fill, width)));
+                    added.push((page.id, cards::mount(ui, &self.cx, page, size, width)));
                 }
             }
         });
+        if let Surface::Rail(rail) = &self.surface {
+            rail.set_height(
+                ui,
+                if seen.is_empty() {
+                    0.0
+                } else {
+                    cards::height(width)
+                },
+            );
+            rail.settle(ui);
+        }
         added
     }
 
     fn summary(&self, ui: &mut Ui, has_next: bool) {
+        if matches!(self.surface, Surface::Rail(_)) {
+            return;
+        }
         let count = self.seen.borrow().len();
         replace(ui, self.summary, |ui| {
             if count > 0 {
@@ -164,7 +212,16 @@ impl Feed {
                 ui.repaint(id);
             });
         } else if self.seen.borrow().is_empty() {
-            ui.child_of(self.status, |ui| label(ui, "No titles found."));
+            ui.child_of(self.status, |ui| {
+                label(
+                    ui,
+                    if matches!(self.surface, Surface::Rail(_)) {
+                        "No recommendations available for this title yet."
+                    } else {
+                        "No titles found."
+                    },
+                );
+            });
         }
     }
 

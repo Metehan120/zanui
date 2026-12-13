@@ -3,7 +3,7 @@
 use super::{Context, Route, action, column, heading, label, row};
 use crate::yoru_frontend::{chrome::page_inset, theme};
 use std::{collections::VecDeque, sync::Mutex};
-use tokio::sync::oneshot;
+use tokio::{runtime::Handle, sync::oneshot};
 use yoru::{
     NodeId, Ui,
     layout::Padding,
@@ -18,6 +18,7 @@ mod library;
 mod palette;
 mod settings;
 mod statistics;
+pub(super) mod sync;
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
     let mount_page: fn(&mut Ui, &Context, ScrollAreaHandle) = match route {
@@ -40,6 +41,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
             .gap(12.0)
             .scroll_bar(true)
             .build(ui, |_| {});
+        crate::yoru_frontend::drag_scroll::vertical(area.root);
         mount_page(ui, &cx.clipped_to(area.root), area);
     });
 }
@@ -77,10 +79,18 @@ struct Queue(Mutex<Option<VecDeque<Job>>>);
 static LIBRARY_IO: Queue = Queue(Mutex::new(None));
 static ACCOUNT_IO: Queue = Queue(Mutex::new(None));
 
+/// Submit a library transaction without tying the write to a mounted workspace screen.
+pub(super) fn submit_library<T: Send + 'static>(
+    runtime: &Handle,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> oneshot::Receiver<Result<T, String>> {
+    LIBRARY_IO.submit(runtime, work)
+}
+
 impl Queue {
     fn submit<T: Send + 'static>(
         &'static self,
-        cx: &Context,
+        runtime: &Handle,
         work: impl FnOnce() -> Result<T, String> + Send + 'static,
     ) -> oneshot::Receiver<Result<T, String>> {
         let (send, receive) = oneshot::channel();
@@ -94,7 +104,7 @@ impl Queue {
             *queue = Some(VecDeque::from([job]));
             // The runtime owns the drain, not the route. Navigation can discard a
             // paint callback, but never a submitted write or its position in the queue.
-            cx.runtime.spawn_blocking(move || self.drain());
+            runtime.spawn_blocking(move || self.drain());
         }
         receive
     }
@@ -117,7 +127,9 @@ impl Queue {
     }
 }
 
-async fn completed<T>(result: oneshot::Receiver<Result<T, String>>) -> Result<T, String> {
+pub(super) async fn completed<T>(
+    result: oneshot::Receiver<Result<T, String>>,
+) -> Result<T, String> {
     result
         .await
         .map_err(|_| "Storage operation stopped".to_owned())?
@@ -131,6 +143,6 @@ fn storage_task<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
     apply: impl FnOnce(&mut Ui, Result<T, String>) + 'static,
 ) {
-    let result = queue.submit(cx, work);
+    let result = queue.submit(cx.runtime.handle(), work);
     cx.task(ui, scope, completed(result), apply);
 }

@@ -8,8 +8,8 @@ use yoru::{
     NodeId, Ui,
     layout::{Align, Axis, GridLayout, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Size, Span, Vec2},
-    widgets::{Button, ScrollArea, ScrollAreaHandle, Text},
+    utils::{Cursor, Size, Span, Vec2},
+    widgets::{ScrollArea, ScrollAreaHandle, Text},
 };
 use zanui::backend::{
     cache::{ImageType, MediaKind},
@@ -18,7 +18,9 @@ use zanui::backend::{
     studios::{self, StudioAnimeSort, StudioCatalog, StudioPage},
 };
 
-use super::{Context, Route, action, action_button, heading, label, row};
+use crate::yoru_frontend::controls::Button;
+
+use super::{CLEAR, Context, Route, action, action_button, heading, i18n::tr, label, motion, row};
 
 const APPEARANCES_PER_PAGE: usize = 20;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
@@ -32,8 +34,8 @@ enum Kind {
 impl Kind {
     fn title(self) -> &'static str {
         match self {
-            Self::Characters => "Characters",
-            Self::Studios => "Studios",
+            Self::Characters => tr("characters"),
+            Self::Studios => tr("studios"),
         }
     }
 
@@ -148,6 +150,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
                     .scroll_bar(true)
                     .padding(8.0)
                     .build(ui, |_| {});
+                crate::yoru_frontend::drag_scroll::vertical(scroll.root);
                 let listing = Listing {
                     source: Source::Search(String::new()),
                     page: 1,
@@ -161,8 +164,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
 
                 ui.child_of(toolbar, |ui| {
                     let placeholder = match kind {
-                        Kind::Characters => "Search character names",
-                        Kind::Studios => "Search studio names",
+                        Kind::Characters => tr("search_all_characters"),
+                        Kind::Studios => tr("search_studios"),
                     };
                     let submit = browser.clone();
                     let search = theme::input(208.0)
@@ -170,14 +173,16 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
                         .on_submit(move |ui, query| submit.search(ui, query))
                         .build(ui);
                     let (page, input) = (browser.clone(), search.clone());
-                    action(ui, "Search", 78.0, move |ui| page.search(ui, &input.text()));
+                    action(ui, tr("search"), 78.0, move |ui| {
+                        page.search(ui, &input.text())
+                    });
                     let (page, input) = (browser.clone(), search.clone());
                     action(ui, "Browse", 80.0, move |ui| {
                         input.set_text(ui, "");
                         page.search(ui, "");
                     });
                     let page = browser.clone();
-                    action(ui, "Favorites", 96.0, move |ui| {
+                    action(ui, tr("favorites"), 96.0, move |ui| {
                         search.set_text(ui, "");
                         page.load(
                             ui,
@@ -252,7 +257,7 @@ impl Browser {
                     pending.fetch(kind, favorites, include_adult),
                 )
                 .await
-                .map_err(|_| "The AniList request timed out.".to_owned())?
+                .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
             },
             move |ui, result| {
                 // A new search, page, or detail replaces this request's node.
@@ -274,9 +279,11 @@ impl Browser {
                                 _ => None,
                             };
                             let detail = !matches!(&request, Request::List(_));
-                            action(ui, "Retry", 82.0, move |ui| retry.load(ui, request.clone()));
+                            action(ui, tr("retry"), 82.0, move |ui| {
+                                retry.load(ui, request.clone())
+                            });
                             if let Some(list) = list_page {
-                                browser.list_page(ui, "Previous page", &list, list.page - 1);
+                                browser.list_page(ui, tr("previous_page"), &list, list.page - 1);
                             } else if detail {
                                 browser.back(ui);
                             }
@@ -289,7 +296,7 @@ impl Browser {
 
     fn back(&self, ui: &mut Ui) {
         let browser = self.clone();
-        action(ui, "Back to results", 140.0, move |ui| {
+        action(ui, tr("back"), 140.0, move |ui| {
             let list = browser.listing.borrow().clone();
             browser.load(ui, Request::List(list));
         });
@@ -347,8 +354,8 @@ impl Browser {
                 &character.native_name,
                 Some(&character.image),
                 Some(character.favourites),
-                action_button("Open character", 118.0)
-                    .on_click(move |ui| browser.load(ui, Request::Character(character.id))),
+                tr("open"),
+                move |ui| browser.load(ui, Request::Character(character.id)),
             );
         });
         if has_items && can_page {
@@ -369,7 +376,8 @@ impl Browser {
                 studio_kind(studio.is_animation_studio),
                 None,
                 Some(studio.favourites),
-                action_button("Open studio", 118.0).on_click(move |ui| {
+                tr("open_this_studio"),
+                move |ui| {
                     browser.load(
                         ui,
                         Request::Studio {
@@ -377,7 +385,7 @@ impl Browser {
                             page: 1,
                         },
                     );
-                }),
+                },
             );
         });
         if has_items && can_page {
@@ -416,9 +424,9 @@ impl Browser {
                     .gap(12.0),
                 |ui| {
                     for (key, value) in [
-                        ("Gender", &character.gender),
-                        ("Age", &character.age),
-                        ("Blood type", &character.blood_type),
+                        (tr("preview_gender"), &character.gender),
+                        (tr("preview_age"), &character.age),
+                        (tr("preview_blood_type"), &character.blood_type),
                     ] {
                         let value = if value.trim().is_empty() {
                             "—"
@@ -435,19 +443,19 @@ impl Browser {
                 },
             );
         });
-        heading(ui, "About");
+        heading(ui, tr("about"));
         let description = description(&character.description);
         self.paragraph(
             ui,
             if description.is_empty() {
-                "No description available."
+                tr("no_description_available_yet")
             } else {
                 &description
             },
         );
-        heading(ui, "Related titles");
+        heading(ui, tr("related_titles"));
         if character.media.is_empty() {
-            label(ui, "No related titles found.");
+            label(ui, tr("no_related_titles_yet"));
             return;
         }
         let start = (page as usize - 1) * APPEARANCES_PER_PAGE;
@@ -471,8 +479,8 @@ impl Browser {
                 entry.title_native.as_deref(),
             );
             let kind = match entry.media_type {
-                Some(MediaKind::Anime) => "Anime",
-                Some(MediaKind::Manga) => "Manga",
+                Some(MediaKind::Anime) => tr("anime"),
+                Some(MediaKind::Manga) => tr("manga"),
                 None => "",
             };
             self.title_item(ui, entry.id, title, kind, &entry.image);
@@ -492,7 +500,7 @@ impl Browser {
         });
         heading(ui, "Anime · Main studio credits");
         if catalog.page.items.is_empty() {
-            label(ui, "No matching anime on this page.");
+            label(ui, tr("no_matching_titles_on_this_page_there"));
         }
         let next = catalog.page.has_next_page;
         let has_items = !catalog.page.items.is_empty();
@@ -518,7 +526,7 @@ impl Browser {
                 _ => "",
             };
             if let Ok(id) = u32::try_from(entry.id) {
-                self.title_item(ui, id, title, "Anime", image);
+                self.title_item(ui, id, title, tr("anime"), image);
             }
         });
         if has_items && (page > 1 || next) {
@@ -528,11 +536,20 @@ impl Browser {
 
     fn title_item(&self, ui: &mut Ui, id: u32, title: &str, kind: &str, image: &str) {
         let cx = self.cx.clone();
-        let open = action_button("Open title", 118.0)
-            .on_click(move |ui| cx.navigate(ui, Route::Detail(id)));
-        self.item(ui, title, kind, Some(image), None, open);
+        self.item(
+            ui,
+            title,
+            kind,
+            Some(image),
+            None,
+            tr("open_title"),
+            move |ui| {
+                cx.navigate(ui, Route::Detail(id));
+            },
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn item(
         &self,
         ui: &mut Ui,
@@ -540,28 +557,76 @@ impl Browser {
         subtitle: &str,
         image: Option<&str>,
         count: Option<u32>,
-        open: Button,
+        open_label: &str,
+        open: impl Fn(&mut Ui) + 'static,
     ) {
-        panel(ui, Axis::Vertical, |ui| {
-            if let Some(image) = image {
-                let poster = self.cx.artwork(ui, image.trim(), 160.0, 216.0);
-                if let Some(mut frame) = ui.frame_mut(poster) {
-                    frame.geometry.width = Size::Fill;
-                }
-            }
-            theme::text(title).bold().height(Size::Px(38.0)).build(ui);
-            if image.is_none() {
-                theme::text(subtitle)
-                    .font_size(12.0)
-                    .color(theme::accent())
-                    .build(ui);
-            } else {
-                label(ui, if subtitle == title { "" } else { subtitle });
-            }
-            if let Some(count) = count {
-                favorite_count(ui, count);
-            }
-            open.build(ui);
+        let glass = self.cx.settings.borrow().glass_home_page;
+        let mut shell = surface();
+        if glass {
+            shell.style.color = theme::alpha(theme::rail(), 85);
+            shell.style.border_color = theme::alpha(theme::foreground(), 24);
+        }
+        let open = Rc::new(open);
+        let click = Rc::clone(&open);
+        shell.cursor = Some(Cursor::Click);
+        let card = ui.frame(shell.clip(true));
+        if let Some(mut shell) = ui.frame_mut(card) {
+            shell.set_on_click(move |ui, _| {
+                let click = click.clone();
+                super::drag_scroll::click(ui, card, move |ui| click(ui));
+            });
+        }
+        ui.child_of(card, |ui| {
+            // Keep the outline below the button's own hover target.
+            let outline = ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR).radius(12));
+            motion::poster_hover(ui, outline, &self.cx.settings);
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto)
+                    .padding(if image.is_some() { 12.0 } else { 16.0 })
+                    .gap(6.0),
+                |ui| {
+                    if let Some(image) = image {
+                        let poster = self.cx.artwork(ui, image.trim(), 160.0, 216.0);
+                        if let Some(mut frame) = ui.frame_mut(poster) {
+                            frame.geometry.width = Size::Fill;
+                            frame.style.radius = 10_u32.into();
+                        }
+                    }
+                    theme::text(title)
+                        .bold()
+                        .height(Size::Px(22.0))
+                        .max_lines(1)
+                        .ellipsis()
+                        .selectable(false)
+                        .build(ui);
+                    let subtitle = if image.is_some() && subtitle == title {
+                        ""
+                    } else {
+                        subtitle
+                    };
+                    theme::text(subtitle)
+                        .font_size(12.0)
+                        .color(if image.is_none() {
+                            theme::accent()
+                        } else {
+                            theme::muted()
+                        })
+                        .max_lines(1)
+                        .ellipsis()
+                        .selectable(false)
+                        .build(ui);
+                    if let Some(count) = count {
+                        theme::text(&format!("♥ {count} AniList favorites"))
+                            .font_size(11.0)
+                            .color(theme::gold())
+                            .selectable(false)
+                            .build(ui);
+                    }
+                    action_button(open_label, 118.0)
+                        .on_click(move |ui| open(ui))
+                        .build(ui);
+                },
+            );
         });
     }
 
@@ -679,10 +744,10 @@ fn favorite_count(ui: &mut Ui, count: u32) {
 fn pager(ui: &mut Ui, page: u32, next: bool, mut button: impl FnMut(&mut Ui, &str, u32)) {
     row(ui, |ui| {
         if page > 1 {
-            button(ui, "Previous page", page - 1);
+            button(ui, tr("previous_page"), page - 1);
         }
         if next && page < i32::MAX as u32 {
-            button(ui, "Next page", page + 1);
+            button(ui, tr("next_page"), page + 1);
         }
         label(ui, &format!("Page {page}"));
     });
@@ -690,9 +755,9 @@ fn pager(ui: &mut Ui, page: u32, next: bool, mut button: impl FnMut(&mut Ui, &st
 
 fn studio_kind(animation: bool) -> &'static str {
     if animation {
-        "Animation studio"
+        tr("animation_studio")
     } else {
-        "Studio / production company"
+        tr("producer")
     }
 }
 
@@ -706,9 +771,9 @@ fn set_favorite(ids: &mut BTreeSet<u32>, id: u32, saved: bool) {
 
 fn favorite_action(saved: bool) -> &'static str {
     if saved {
-        "Remove favorite"
+        tr("remove_local_favorite")
     } else {
-        "Add to favorites"
+        tr("save_local_favorite")
     }
 }
 

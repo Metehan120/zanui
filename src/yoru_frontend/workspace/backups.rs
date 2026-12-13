@@ -105,6 +105,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                             } else { None };
                             let added = merge(&mut library, backup, viewer)?;
                             store.save(&library)?;
+                            super::sync::catalog_changed();
                             Ok(format!("Import complete. Added {added} titles."))
                         }
                         Operation::Copy => unreachable!(),

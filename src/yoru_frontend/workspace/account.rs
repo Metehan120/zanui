@@ -3,7 +3,7 @@ use super::{
     library::Shelf,
     row, screen,
     settings::{preference_panel, summary},
-    storage_task,
+    storage_task, sync,
 };
 use crate::yoru_frontend::{action_button, catalog::styled_text_block, theme};
 use std::future::Future;
@@ -18,7 +18,29 @@ mod operation;
 
 // Held by the operation, not its screen: navigating away only drops the paint
 // callback. A remounted Account waits for the operation before reading sign-in.
-static ACTIVE: Mutex<()> = Mutex::const_new(());
+pub(super) static ACTIVE: Mutex<()> = Mutex::const_new(());
+
+pub(super) async fn saved_owner() -> Result<Option<u32>, String> {
+    Ok(operation::load().await?.map(|viewer| viewer.id))
+}
+
+pub(super) async fn sync_lists(owner: u32, push: bool) -> Result<usize, String> {
+    operation::sync(owner, push).await
+}
+
+async fn connect(token: Token) -> Result<(), String> {
+    operation::sign_in(token).await?;
+    let owner = saved_owner()
+        .await?
+        .ok_or("Could not reload the saved sign-in.")?;
+    sync::connected(Some(owner), true);
+    Ok(())
+}
+
+async fn forget() -> Result<(), String> {
+    sync::connected(None, false);
+    operation::forget().await
+}
 
 #[derive(Clone)]
 struct Screen {
@@ -61,7 +83,10 @@ impl Screen {
         done: impl FnOnce(&Self, &mut Ui, Result<T, String>) + 'static,
     ) {
         let Ok(active) = ACTIVE.try_lock() else {
-            self.load(ui, String::new());
+            self.load(
+                ui,
+                "Another AniList operation was already running. Please try again.".into(),
+            );
             return;
         };
         self.status(ui, working);
@@ -150,6 +175,9 @@ impl Screen {
                 "Sync uploads pending edits, then pulls your anime and manga lists. Pull only downloads lists and keeps pending edits.",
             );
             self.owner(ui);
+            if let Some(notice) = sync::last_automatic_result(id) {
+                summary(ui, &notice);
+            }
             row(ui, |ui| {
                 let screen = self.clone();
                 action(ui, "Sync", 92.0, move |ui| screen.sync(ui, id, true));
@@ -207,14 +235,12 @@ impl Screen {
                 Ok(token) => screen.run(
                     ui,
                     "Verifying your AniList sign-in…",
-                    operation::sign_in(token),
+                    connect(token),
                     |screen, ui, result| {
                         screen.load(
                             ui,
                             match result {
-                                Ok(()) => {
-                                    "AniList connected. Use Sync or Pull when you’re ready.".into()
-                                }
+                                Ok(()) => "AniList connected. Your first sync is scheduled.".into(),
                                 Err(error) => error,
                             },
                         );
@@ -312,12 +338,14 @@ impl Screen {
         } else {
             "Pulling lists from AniList…"
         };
-        self.run(ui, notice, operation::sync(owner, push), move |screen, ui, result| {
-            screen.load(ui, match result {
+        self.run(ui, notice, sync::manual(owner, push), move |screen, ui, result| {
+            let message = match result {
                 Ok(count) if push => format!("Sync complete · {count} AniList entries received. Newer local edits may still be pending."),
                 Ok(count) => format!("Pull complete · {count} AniList entries received. Pending local edits were kept."),
                 Err(error) => error,
-            });
+            };
+            screen.cx.notifications.push(ui, "AniList", &message);
+            screen.load(ui, message);
         });
     }
 
@@ -327,11 +355,15 @@ impl Screen {
             row(ui, |ui| {
                 let screen = self.clone();
                 action(ui, "Forget sign-in", 140.0, move |ui| {
-                    screen.run(ui, "Removing saved sign-in…", operation::forget(), |screen, ui, result| {
-                        screen.load(ui, match result {
-                            Ok(()) => "Saved AniList sign-in removed.".into(),
+                    screen.run(ui, "Removing saved sign-in…", forget(), |screen, ui, result| {
+                        let message = match result {
+                            Ok(()) => {
+                                screen.cx.notifications.clear(ui);
+                                "Saved AniList sign-in removed.".into()
+                            }
                             Err(error) => error,
-                        });
+                        };
+                        screen.load(ui, message);
                     });
                 });
                 let screen = self.clone();

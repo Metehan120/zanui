@@ -7,7 +7,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -21,7 +21,7 @@ use tokio::{
 use zanui::backend::{
     anilist::ANILIST_CLIENT,
     cache::MediaKind,
-    chapters::{ChapterManga, ChapterStore},
+    chapters::{ChapterDiscovery, ChapterManga, ChapterStore},
     library::LibraryStore,
     local_manga::LocalManga,
 };
@@ -222,6 +222,7 @@ impl Default for Preferences {
 #[derive(Clone, Copy)]
 pub(super) enum Preference {
     Fit(Fit),
+    Zoom(f32),
     Webtoon(bool),
 }
 
@@ -239,10 +240,39 @@ pub(super) enum Save {
     Preference(Preference),
 }
 
+// Updated by the store worker before the next ordered operation starts.
+#[derive(Clone, Default)]
+pub(super) struct ProgressFailures(Arc<Mutex<BTreeSet<u32>>>);
+
+impl ProgressFailures {
+    pub(super) fn contains(&self, chapter: u32) -> bool {
+        self.0.lock().unwrap().contains(&chapter)
+    }
+
+    pub(super) fn affected_by(&self, scan: &ChapterDiscovery) -> Option<u32> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|chapter| scan.candidates.contains_key(chapter))
+    }
+
+    fn record(&self, chapter: u32, failed: bool) {
+        let mut chapters = self.0.lock().unwrap();
+        if failed {
+            chapters.insert(chapter);
+        } else {
+            chapters.remove(&chapter);
+        }
+    }
+}
+
 enum Job {
     Save {
         media: Media,
         save: Save,
+        failures: ProgressFailures,
         done: oneshot::Sender<Result<(), String>>,
     },
     Access(Box<dyn FnOnce() + Send>),
@@ -257,9 +287,18 @@ pub(super) fn queue(
     runtime: &Runtime,
     media: Media,
     save: Save,
+    failures: ProgressFailures,
 ) -> oneshot::Receiver<Result<(), String>> {
     let (done, result) = oneshot::channel();
-    enqueue(runtime.handle(), Job::Save { media, save, done });
+    enqueue(
+        runtime.handle(),
+        Job::Save {
+            media,
+            save,
+            failures,
+            done,
+        },
+    );
     result
 }
 
@@ -310,8 +349,13 @@ fn enqueue(runtime: &Handle, job: Job) {
                 };
                 match job {
                     Job::Access(work) => work(),
-                    Job::Save { media, save, done } => {
-                        let result = write(media, save);
+                    Job::Save {
+                        media,
+                        save,
+                        failures,
+                        done,
+                    } => {
+                        let result = write(media, save, &failures);
                         if let Err(error) = &result {
                             log::warn!("Reader progress/settings: {error}");
                         }
@@ -334,29 +378,35 @@ fn same_target(a: &Save, b: &Save) -> bool {
     }
 }
 
-fn write(media: Media, save: Save) -> Result<(), String> {
-    let store = media.store()?;
+fn write(media: Media, save: Save, failures: &ProgressFailures) -> Result<(), String> {
+    let store = media.store();
     if let Save::Local {
         chapter,
         ref source,
         page,
     } = save
     {
-        store
-            .update(|collection| {
-                let current = collection
-                    .entries
-                    .get(&media.key)
-                    .and_then(|m| m.chapters.get(&chapter))
-                    .ok_or("Chapter is no longer linked")?;
-                if !same_source(current, source) {
-                    return Err("Linked chapter changed; reload it before saving progress".into());
-                }
-                collection.set_page(media.key, chapter, page)
-            })
-            .map_err(|e| e.to_string())?;
+        let progress = store.as_ref().map_err(Clone::clone).and_then(|store| {
+            store
+                .update(|collection| {
+                    let current = collection
+                        .entries
+                        .get(&media.key)
+                        .and_then(|m| m.chapters.get(&chapter))
+                        .ok_or("Chapter is no longer linked")?;
+                    if !same_source(current, source) {
+                        return Err(
+                            "Linked chapter changed; reload it before saving progress".into()
+                        );
+                    }
+                    collection.set_page(media.key, chapter, page)
+                })
+                .map_err(|e| e.to_string())
+        });
+        failures.record(chapter, progress.is_err());
+        progress?;
     }
-    update(&settings_path(&store), media, save)
+    update(&settings_path(&store?), media, save)
 }
 
 pub(super) fn same_source(a: &LocalManga, b: &LocalManga) -> bool {
@@ -506,6 +556,7 @@ fn update(path: &Path, media: Media, save: Save) -> Result<(), String> {
             keep_position = Some(key);
         }
         Save::Preference(Preference::Fit(fit)) => prefs.fit = fit,
+        Save::Preference(Preference::Zoom(zoom)) => prefs.zoom = zoom,
         Save::Preference(Preference::Webtoon(true)) => {
             prefs.webtoon_manga.insert(media.key);
         }

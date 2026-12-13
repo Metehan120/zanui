@@ -1,110 +1,174 @@
-use crate::yoru_frontend::theme;
+mod popup;
+mod suggest;
+
+use std::cell::RefCell;
+
 use yoru::{
     NodeId, Ui,
     layout::{Align, Padding, StackLayout},
-    utils::{Cursor, Font, Size},
-    widgets::{Button, ButtonHandle, ButtonStyle, TextInputHandle, TextInputStyle},
+    utils::{Cursor, Direction, Font, Size, Wrap},
+    widgets::{ButtonStyle, Text, TextInputHandle, TextInputStyle, TooltipHandle},
 };
+use zanui::backend::cache::MediaKind;
 
-use super::{Context, Navigation, PAGES, Route, accent, background, catalog, muted};
+use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
-pub(super) const HEIGHT: f32 = 64.0;
+use super::{Context, Navigation, Route, catalog, chrome, i18n::tr, rail_width, theme};
+use theme::{accent, muted};
+
+pub(super) const HEIGHT: f32 = 72.0;
+const CONTROL_HEIGHT: f32 = theme::ACTION_HEIGHT;
+const GAP: f32 = 8.0;
 
 pub(super) struct TopBar {
     root: NodeId,
+    row: NodeId,
     back: ButtonHandle,
     forward: ButtonHandle,
-    crumbs: NodeId,
+    path: NodeId,
+    current: NodeId,
     home_media: NodeId,
+    recent: ButtonHandle,
+    submit: ButtonHandle,
+    hints: RefCell<Vec<TooltipHandle>>,
+    submit_width: f32,
     pub(super) refresh: NodeId,
     pub(super) search: TextInputHandle,
+    popup: popup::Popup,
 }
 
 impl TopBar {
     pub(super) fn build(ui: &mut Ui, cx: &Context, root: NodeId) -> Self {
+        if let Some(mut frame) = ui.frame_mut(root) {
+            frame.style.color = theme::background();
+        }
         let mut bar = None;
         ui.child_of(root, |ui| {
-            ui.stack(
+            let row = ui.stack(
                 StackLayout::horizontal(Size::Fill, Size::Fill)
-                    .padding(Padding::symmetric(16.0, 0.0))
-                    .gap(8.0)
+                    .gap(GAP)
                     .align(Align::Center),
                 |ui| {
                     let nav = cx.clone();
-                    let back = button("‹ Back", 70.0)
+                    let back = control("", CONTROL_HEIGHT)
                         .on_click(move |ui| nav.back(ui))
                         .build(ui);
                     let nav = cx.clone();
-                    let forward = button("Forward ›", 86.0)
+                    let forward = control("", CONTROL_HEIGHT)
                         .on_click(move |ui| nav.forward(ui))
                         .build(ui);
+
                     let refresh = ui.stack(StackLayout::horizontal(Size::Auto, Size::Auto), |_| {});
-                    let crumbs = ui.stack(
-                        StackLayout::horizontal(Size::Fill, Size::Auto)
-                            .gap(6.0)
+                    let mut trail = None;
+                    ui.stack(
+                        StackLayout::horizontal(Size::Fill, Size::Auto).align(Align::Center),
+                        |ui| {
+                            let path = ui.stack(breadcrumb_row(Size::Auto), |_| {});
+                            let current = theme::text("")
+                                .font_size(13.0)
+                                .bold()
+                                .width(Size::Fill)
+                                .wrap(Wrap::None)
+                                .ellipsis()
+                                .selectable(false)
+                                .build(ui);
+                            trail = Some((path, current));
+                        },
+                    );
+                    let (path, current) = trail.expect("breadcrumb contents exist");
+                    let home_media = ui.stack(
+                        StackLayout::horizontal(Size::Auto, Size::Auto)
+                            .gap(4.0)
                             .align(Align::Center),
                         |_| {},
                     );
-                    let home_media = ui.stack(
-                        StackLayout::horizontal(Size::Auto, Size::Auto).gap(4.0),
-                        |_| {},
-                    );
+                    let popup = popup::Popup::default();
+                    let (keys, keys_context) = (popup.clone(), cx.clone());
                     let nav = cx.clone();
-                    let search = theme::input(192.0)
-                        .placeholder("Search titles…")
+                    let search = theme::input(164.0)
                         .style(TextInputStyle {
                             height: 36.0,
+                            font_size: 13.0,
                             ..theme::input_style()
                         })
+                        .on_key(move |ui, _, event| keys.key(ui, &keys_context, event))
                         .on_submit(move |ui, query| catalog::search(ui, &nav, query))
+                        .build(ui);
+                    popup.attach(ui, cx, &search);
+                    let toggle = popup.clone();
+                    let recent = Button::new("◷", CONTROL_HEIGHT, CONTROL_HEIGHT)
+                        .style(ButtonStyle {
+                            font_size: 17.0,
+                            ..theme::button()
+                        })
+                        .on_click(move |ui| toggle.recent(ui))
                         .build(ui);
                     let nav = cx.clone();
                     let field = search.clone();
-                    button("Search", 74.0)
+                    let submit_width = control_width(ui, tr("search"));
+                    let submit = control(tr("search"), submit_width)
                         .on_click(move |ui| catalog::search(ui, &nav, &field.text()))
                         .build(ui);
                     bar = Some(Self {
                         root,
+                        row: root,
                         back,
                         forward,
-                        crumbs,
+                        path,
+                        current,
                         home_media,
+                        recent,
+                        submit,
+                        hints: RefCell::default(),
+                        submit_width,
                         refresh,
                         search,
+                        popup,
                     });
                 },
             );
+            bar.as_mut().expect("top bar contents exist").row = row;
         });
         bar.expect("top bar frame exists")
     }
 
-    pub(super) fn update(&self, ui: &mut Ui, cx: &Context, nav: &Navigation) {
-        let route = nav.current();
-        let visible = !matches!(route, Route::Reader(_) | Route::ManualReader(_));
-        if let Some(mut frame) = ui.frame_mut(self.root) {
-            frame.visible = visible;
-            frame.geometry.height = Size::Px(if visible { HEIGHT } else { 0.0 });
+    // Resize in place so layout changes do not reset the search field or popup.
+    pub(super) fn resize(&self, ui: &mut Ui, window: f32, nav: &Navigation) {
+        let compact = window < 1100.0;
+        let inset = chrome::page_inset(window);
+        if let Some(mut row) = ui.stack_mut(self.row) {
+            row.padding = Padding::symmetric(inset, 0.0);
         }
-        ui.clear_children(self.refresh);
-        ui.clear_children(self.home_media);
-        let placeholder = if route == Route::Home {
-            ui.child_of(self.home_media, |ui| catalog::home_media_buttons(ui, cx));
-            match cx.home.borrow().media() {
-                zanui::backend::cache::MediaKind::Manga => "Search manga…",
-                _ => "Search anime…",
-            }
-        } else {
-            "Search titles…"
-        };
-        self.search.set_placeholder(ui, placeholder);
-        if !visible {
-            return;
+        let mut hints = self.hints.borrow_mut();
+        for tooltip in hints.drain(..) {
+            tooltip.hide(ui);
         }
-        for (button, enabled) in [
-            (self.back, nav.cursor > 0),
-            (self.forward, nav.cursor + 1 < nav.history.len()),
+        let mut history_width = 0.0;
+        for (button, enabled, arrow, label) in [
+            (
+                self.back,
+                history_enabled(nav, false),
+                "‹",
+                format!("‹  {}", tr("go_back")),
+            ),
+            (
+                self.forward,
+                history_enabled(nav, true),
+                "›",
+                format!("{}  ›", tr("go_forward")),
+            ),
         ] {
-            button.set_style(ui, button_style(enabled));
+            let (label, width) = if compact {
+                (arrow, CONTROL_HEIGHT)
+            } else {
+                (label.as_str(), control_width(ui, &label))
+            };
+            let style = ButtonStyle {
+                font_size: if compact { 20.0 } else { 13.0 },
+                ..history_style(enabled)
+            };
+            button.set_size(ui, width, CONTROL_HEIGHT, style);
+            button.set_text(ui, label);
             button.change_cursor(
                 ui,
                 if enabled {
@@ -113,16 +177,89 @@ impl TopBar {
                     Cursor::Normal
                 },
             );
+            history_width += width;
         }
-        ui.clear_children(self.crumbs);
-        ui.child_of(self.crumbs, |ui| {
+
+        self.submit.set_style(ui, theme::button());
+        self.recent.set_style(
+            ui,
+            ButtonStyle {
+                font_size: 17.0,
+                ..theme::button()
+            },
+        );
+        // Changing a native button's style replaces its hover callbacks. Reattach
+        // these after styling so navigation and resize keep the tooltip behavior.
+        for (button, key) in [
+            (self.back, "go_back"),
+            (self.forward, "go_forward"),
+            (self.recent, "recent_searches"),
+        ] {
+            hints.push(
+                theme::tooltip(tr(key))
+                    .side(Direction::Down)
+                    .attach(ui, button.root),
+            );
+        }
+
+        let media_width = if nav.current() == Route::Home {
+            116.0
+        } else {
+            0.0
+        };
+        // These routes may mount a refresh action after `update` runs.
+        let refresh_width = if matches!(
+            nav.current(),
+            Route::Home | Route::Search | Route::Discover | Route::Detail(_)
+        ) {
+            100.0
+        } else {
+            0.0
+        };
+        let available = window
+            - rail_width(window)
+            - 2.0 * inset
+            - 7.0 * GAP
+            - history_width
+            - media_width
+            - CONTROL_HEIGHT
+            - self.submit_width
+            - refresh_width;
+        let search_width = (available - if compact { 68.0 } else { 130.0 })
+            .clamp(48.0, if compact { 240.0 } else { 340.0 });
+        self.search.set_width(ui, search_width);
+        if let Some(mut path) = ui.stack_mut(self.path) {
+            let show = available - search_width > 210.0;
+            path.visible = show;
+            path.geometry.width = if show { Size::Auto } else { Size::Px(0.0) };
+        }
+    }
+
+    pub(super) fn update(&self, ui: &mut Ui, cx: &Context, nav: &Navigation) {
+        self.popup.dismiss(ui);
+        let route = nav.current();
+        let visible = !matches!(route, Route::Reader(_) | Route::ManualReader(_));
+        if let Some(mut frame) = ui.frame_mut(self.root) {
+            frame.visible = visible;
+            frame.geometry.height = Size::Px(if visible { HEIGHT } else { 0.0 });
+        }
+        ui.clear_children(self.refresh);
+        ui.clear_children(self.home_media);
+        if !visible {
+            return;
+        }
+        let media = if route == Route::Home {
+            ui.child_of(self.home_media, |ui| catalog::home_media_buttons(ui, cx));
+            cx.home.borrow().media()
+        } else {
+            catalog::browser::search_media(cx)
+        };
+        self.search.set_placeholder(ui, &search_placeholder(media));
+        ui.clear_children(self.path);
+        ui.child_of(self.path, |ui| {
             if route != Route::Home {
                 let home = cx.clone();
-                crumb(
-                    ui,
-                    "Home",
-                    Some(move |ui: &mut Ui| home.navigate(ui, Route::Home)),
-                );
+                link(ui, Route::Home, move |ui| home.navigate(ui, Route::Home));
                 separator(ui);
                 if matches!(route, Route::Detail(_))
                     && let Some(index) = nav.history[..nav.cursor]
@@ -131,71 +268,94 @@ impl TopBar {
                     && nav.history[index] != Route::Home
                 {
                     let cx = cx.clone();
-                    crumb(
-                        ui,
-                        route_label(nav.history[index]),
-                        Some(move |ui: &mut Ui| cx.jump(ui, index)),
-                    );
+                    link(ui, nav.history[index], move |ui| cx.jump(ui, index));
                     separator(ui);
                 }
             }
-            crumb(ui, route_label(route), None::<fn(&mut Ui)>);
         });
+        Text::set_text(ui, self.current, chrome::route_label(route));
+        self.resize(ui, ui.window_size().x(), nav);
     }
+}
+
+fn search_placeholder(media: MediaKind) -> String {
+    let noun = tr(if media == MediaKind::Manga {
+        "media_manga"
+    } else {
+        "media_anime"
+    });
+    tr("shell_search").replace("{}", noun)
+}
+
+fn breadcrumb_row(width: Size) -> StackLayout {
+    StackLayout::horizontal(width, Size::Auto)
+        .gap(4.0)
+        .align(Align::Center)
 }
 
 fn separator(ui: &mut Ui) {
     theme::text("›")
         .font_size(15.0)
-        .width(Size::Px(10.0))
-        .color(muted())
+        .width(Size::Px(12.0))
+        .color(theme::muted())
         .selectable(false)
         .build(ui);
 }
 
-fn crumb(ui: &mut Ui, label: &str, click: Option<impl FnMut(&mut Ui) + 'static>) {
-    let size = 13.0;
-    let width = ui
-        .text_width(label, size, Font::Default)
-        .unwrap_or(label.chars().count() as f32 * 8.0);
-    let text = theme::text(label)
-        .font_size(size)
-        .width(Size::Px(width.ceil() + 4.0))
-        .selectable(false);
-    if let Some(click) = click {
-        text.color(accent())
-            .change_cursor(Cursor::Click)
-            .on_click(click)
-            .build(ui);
-    } else {
-        text.build(ui);
-    }
+fn link(ui: &mut Ui, route: Route, click: impl FnMut(&mut Ui) + 'static) {
+    theme::text(chrome::route_label(route))
+        .font_size(12.0)
+        .color(theme::accent())
+        .change_cursor(Cursor::Click)
+        .on_click(click)
+        .selectable(false)
+        .build(ui);
 }
 
-fn route_label(route: Route) -> &'static str {
-    match route {
-        Route::Detail(_) => "Title details",
-        Route::Reader(_) | Route::ManualReader(_) => "Manga reader",
-        _ => PAGES
-            .iter()
-            .find_map(|&(page, label)| (page == route).then_some(label))
-            .unwrap_or(""),
-    }
+fn control_width(ui: &mut Ui, text: &str) -> f32 {
+    let width = ui
+        .text_width(text, 13.0, Font::Default)
+        .unwrap_or(text.chars().count() as f32 * 9.0);
+    (width.ceil() + 24.0).max(CONTROL_HEIGHT)
+}
+
+fn control(text: &str, width: f32) -> Button {
+    Button::new(text, width, CONTROL_HEIGHT).style(theme::button())
 }
 
 pub(super) fn button(text: &str, width: f32) -> Button {
-    Button::new(text, width, 36.0).style(button_style(true))
+    control(text, width)
 }
 
-fn button_style(enabled: bool) -> ButtonStyle {
-    if enabled {
-        theme::button()
+fn history_enabled(nav: &Navigation, forward: bool) -> bool {
+    if forward {
+        nav.cursor + 1 < nav.history.len()
     } else {
-        ButtonStyle {
-            background: background(),
-            hover: background(),
-            text: muted(),
-            ..theme::button()
-        }
+        nav.cursor > 0
+    }
+}
+
+fn history_style(enabled: bool) -> ButtonStyle {
+    let style = theme::button();
+    if enabled {
+        style
+    } else {
+        theme::disabled_button(style)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::yoru_frontend::i18n;
+    use zanui::backend::settings::UiLanguage;
+
+    #[test]
+    fn placeholder_uses_the_search_template_and_media_noun() {
+        assert_eq!(search_placeholder(MediaKind::Anime), "Search anime…");
+        i18n::apply(UiLanguage::Turkish);
+        assert_eq!(search_placeholder(MediaKind::Manga), "manga ara…");
+        i18n::apply(UiLanguage::Japanese);
+        assert_eq!(search_placeholder(MediaKind::Anime), "アニメを検索…");
     }
 }

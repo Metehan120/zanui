@@ -9,19 +9,41 @@ use yoru::{
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
     utils::{Area, Color, Size, Vec2},
-    widgets::{Button, ButtonStyle, DropdownHandle, ScrollArea, ScrollAreaHandle},
+    widgets::{ButtonStyle, DropdownHandle, ScrollArea, ScrollAreaHandle},
 };
 
-use super::{CLEAR, accent};
+use zanui::backend::settings::{MotionPreference, Settings};
+
+use crate::yoru_frontend::controls::Button;
+
+use super::{CLEAR, accent, motion};
 
 const WIDTH: f32 = 460.0;
 const MARGIN: f32 = 12.0;
 const DANGER: Color = Color::rgb(245, 115, 115);
+const SCRIM: Color = Color::rgba(0, 0, 0, 96);
+
+#[derive(Clone, Copy)]
+enum Presentation {
+    Standard,
+    CommandPalette,
+}
+
+impl Presentation {
+    fn position(self, window: Vec2, anchor: Option<Area>, size: Vec2) -> Area {
+        let mut area = placement(window, anchor, size);
+        if matches!(self, Self::CommandPalette) {
+            area.pos = Vec2::new(area.pos.x(), area.pos.y().min(96.0).max(MARGIN));
+        }
+        area
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Host {
     root: NodeId,
     active: Rc<RefCell<Option<Dialog>>>,
+    settings: Option<Rc<RefCell<Settings>>>,
 }
 
 #[derive(Clone)]
@@ -29,6 +51,7 @@ pub(super) struct Dialog {
     root: NodeId,
     pub(super) body: ScrollAreaHandle,
     pub(super) footer: NodeId,
+    leading: Option<NodeId>,
     pub(super) field_width: f32,
     pub(super) busy: Rc<Cell<bool>>,
     dropdown: Rc<RefCell<Option<DropdownHandle>>>,
@@ -45,7 +68,13 @@ impl Host {
         Self {
             root,
             active: Rc::default(),
+            settings: None,
         }
+    }
+
+    pub(super) fn with_settings(mut self, settings: Rc<RefCell<Settings>>) -> Self {
+        self.settings = Some(settings);
+        self
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -84,13 +113,57 @@ impl Host {
         title: &str,
         preferred_height: f32,
     ) -> Dialog {
+        self.present(
+            ui,
+            anchor,
+            title,
+            Vec2::new(WIDTH, preferred_height),
+            Presentation::Standard,
+        )
+    }
+
+    pub(super) fn popover(&self, ui: &mut Ui, anchor: Area, title: &str, size: Vec2) -> Dialog {
+        self.present(ui, Some(anchor), title, size, Presentation::Standard)
+    }
+
+    pub(super) fn command_palette(&self, ui: &mut Ui, title: &str) -> (Dialog, NodeId) {
+        let dialog = self.present(
+            ui,
+            None,
+            title,
+            Vec2::new(552.0, 560.0),
+            Presentation::CommandPalette,
+        );
+        let leading = dialog
+            .leading
+            .expect("command palette has a fixed search row");
+        (dialog, leading)
+    }
+
+    fn present(
+        &self,
+        ui: &mut Ui,
+        anchor: Option<Area>,
+        title: &str,
+        size: Vec2,
+        presentation: Presentation,
+    ) -> Dialog {
         self.close(ui);
         ui.blur();
         let window = ui.window_size();
-        let area = placement(window, anchor, preferred_height);
+        let area = presentation.position(window, anchor, size);
+        let palette = matches!(presentation, Presentation::CommandPalette);
+        let animate = !self
+            .settings
+            .as_ref()
+            .is_some_and(|settings| settings.borrow().motion == MotionPreference::Reduced);
+        let scrim = if anchor.is_some() { CLEAR } else { SCRIM };
+        let progress = Rc::new(Cell::new(if animate { 0.0 } else { 1.0 }));
         let mut dialog = None;
         ui.child_of(self.root, |ui| {
-            let mut backdrop = Frame::new(Size::Fill, Size::Fill, CLEAR).block_input(true);
+            let mut backdrop =
+                Frame::new(Size::Fill, Size::Fill, if animate { CLEAR } else { scrim })
+                    .block_input(true);
             // Above the page motion veil, below Yoru’s own dropdown popups.
             backdrop.geometry.layer = 96;
             let host = self.clone();
@@ -101,12 +174,12 @@ impl Host {
                     Frame::new(
                         Size::Px(area.size.x()),
                         Size::Px(area.size.y()),
-                        theme::alpha(theme::surface(), 242),
+                        opaque_surface(),
                     )
-                    .at(area.pos)
-                    .radius(16)
-                    .border(1.0, theme::alpha(theme::foreground(), 28))
-                    .shadow(Vec2::new(0.0, 8.0), 24.0, Color::rgba(0, 0, 0, 64))
+                    .at(entrance_position(area, window, progress.get()))
+                    .radius(if anchor.is_some() { 12 } else { 16 })
+                    .border(1.0, theme::border())
+                    .shadow(Vec2::new(0.0, 6.0), 20.0, Color::rgba(0, 0, 0, 48))
                     .block_input(true),
                 );
                 ui.child_of(panel, |ui| {
@@ -120,24 +193,42 @@ impl Host {
                                     .align(Align::Center)
                                     .gap(12.0),
                                 |ui| {
-                                    let host = self.clone();
-                                    Button::new("×", 28.0, 28.0)
-                                        .style(danger_style(21.0))
-                                        .on_click(move |ui| host.cancel(ui))
-                                        .build(ui);
                                     theme::text(title)
-                                        .font_size(20.0)
+                                        .font_size(19.0)
+                                        .width(Size::Fill)
+                                        .max_lines(1)
+                                        .ellipsis()
                                         .selectable(false)
                                         .build(ui);
+                                    let host = self.clone();
+                                    Button::new(
+                                        if palette { "Esc" } else { "×" },
+                                        if palette { 40.0 } else { 28.0 },
+                                        30.0,
+                                    )
+                                    .style(if palette {
+                                        theme::button()
+                                    } else {
+                                        close_style()
+                                    })
+                                    .on_click(move |ui| host.cancel(ui))
+                                    .build(ui);
                                 },
                             );
-                            divider(ui);
+                            let leading = if palette {
+                                Some(
+                                    ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {}),
+                                )
+                            } else {
+                                divider(ui);
+                                None
+                            };
                             let body = ScrollArea::new(Size::Fill, Size::Fill)
                                 .padding(Padding {
-                                    right: 12.0,
+                                    right: if palette { 4.0 } else { 12.0 },
                                     ..Padding::ZERO
                                 })
-                                .gap(8.0)
+                                .gap(if palette { 4.0 } else { 8.0 })
                                 .scroll_bar(true)
                                 .build(ui, |_| {});
                             divider(ui);
@@ -149,23 +240,37 @@ impl Host {
                                 root,
                                 body,
                                 footer,
-                                field_width: area.size.x() - 44.0,
+                                leading,
+                                field_width: (area.size.x() - if palette { 32.0 } else { 44.0 })
+                                    .max(1.0),
                                 busy: Rc::default(),
                                 dropdown: Rc::default(),
                             });
                         },
                     );
                 });
-                let mut last_window = window;
+                let mut last = (window, progress.get());
+                if animate {
+                    motion::modal(
+                        ui,
+                        panel,
+                        root,
+                        scrim,
+                        progress.clone(),
+                        self.settings.clone(),
+                    );
+                }
                 ui.on_update(panel, move |ui, id| {
-                    let window = ui.window_size();
-                    if last_window != window {
-                        last_window = window;
-                        let area = placement(window, anchor, preferred_height);
-                        if let Some(mut panel) = ui.frame_mut(id) {
-                            panel.geometry.offset = area.pos;
-                            panel.geometry.set_px(area.size.x(), area.size.y());
-                        }
+                    let next = (ui.window_size(), progress.get());
+                    if last == next {
+                        return;
+                    }
+                    last = next;
+                    let (window, progress) = next;
+                    let area = presentation.position(window, anchor, size);
+                    if let Some(mut panel) = ui.frame_mut(id) {
+                        panel.geometry.offset = entrance_position(area, window, progress);
+                        panel.geometry.set_px(area.size.x(), area.size.y());
                     }
                 });
             });
@@ -176,9 +281,13 @@ impl Host {
     }
 }
 
-fn placement(window: Vec2, anchor: Option<Area>, preferred_height: f32) -> Area {
-    let width = WIDTH.min((window.x() - MARGIN * 2.0).max(1.0));
-    let height = preferred_height.min((window.y() - MARGIN * 2.0).max(1.0));
+fn entrance_position(area: Area, window: Vec2, progress: f32) -> Vec2 {
+    area.pos + motion::modal_offset(progress, window.y() - area.end().y() - MARGIN)
+}
+
+fn placement(window: Vec2, anchor: Option<Area>, size: Vec2) -> Area {
+    let width = size.x().min((window.x() - MARGIN * 2.0).max(1.0));
+    let height = size.y().min((window.y() - MARGIN * 2.0).max(1.0));
     let right = (window.x() - width - MARGIN).max(MARGIN);
     let bottom = (window.y() - height - MARGIN).max(MARGIN);
     let size = Vec2::new(width, height);
@@ -207,19 +316,38 @@ fn placement(window: Vec2, anchor: Option<Area>, preferred_height: f32) -> Area 
     Area::new(Vec2::new(x, below.clamp(MARGIN, bottom)), size)
 }
 
+pub(super) fn opaque_surface() -> Color {
+    let [r, g, b, _] = theme::surface().get_color();
+    let byte = |value: f32| (value * 255.0).round() as u8;
+    Color::rgb(byte(r), byte(g), byte(b))
+}
+
+pub(super) fn close_style() -> ButtonStyle {
+    ButtonStyle {
+        background: CLEAR,
+        hover: theme::alpha(theme::accent(), 25),
+        text: theme::muted(),
+        border_width: 0.0,
+        font_size: 21.0,
+        ..theme::button()
+    }
+}
+
 fn divider(ui: &mut Ui) {
     ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
 }
 
 pub(super) fn primary(text: &str, width: f32) -> Button {
-    Button::new(text, width, 34.0).style(primary_style())
+    Button::new(text, width, theme::ACTION_HEIGHT)
+        .style(primary_style())
+        .without_press_ink()
 }
 
 pub(super) fn primary_style() -> ButtonStyle {
     let color = accent();
     ButtonStyle {
         background: color,
-        hover: color.lerp(theme::foreground(), 0.10),
+        hover: color.lerp(theme::foreground(), 0.15),
         text: theme::on_color(color),
         border_color: color,
         ..theme::button()
@@ -227,17 +355,17 @@ pub(super) fn primary_style() -> ButtonStyle {
 }
 
 pub(super) fn danger(text: &str, width: f32) -> Button {
-    Button::new(text, width, 34.0).style(danger_style(14.0))
+    Button::new(text, width, theme::ACTION_HEIGHT).style(danger_style(13.0))
 }
 
 fn danger_style(font_size: f32) -> ButtonStyle {
     ButtonStyle {
-        background: theme::alpha(DANGER, 12),
-        hover: theme::alpha(DANGER, 35),
+        background: theme::button().background,
+        hover: theme::button().hover,
         text: DANGER,
-        border_color: theme::alpha(DANGER, 85),
+        border_color: DANGER,
         border_width: 1.0,
-        radius: 7,
+        radius: theme::CONTROL_RADIUS,
         font_size,
         ..ButtonStyle::default()
     }
@@ -248,15 +376,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn command_palette_sits_near_the_top_but_remains_inside_a_short_window() {
+        let size = Vec2::new(552.0, 560.0);
+        let desktop = Presentation::CommandPalette.position(Vec2::new(1568.0, 900.0), None, size);
+        assert_eq!(desktop.pos, Vec2::new(508.0, 96.0));
+        let compact = Presentation::CommandPalette.position(Vec2::new(500.0, 400.0), None, size);
+        assert_eq!(compact.pos, Vec2::new(MARGIN, MARGIN));
+        assert_eq!(compact.end(), Vec2::new(500.0 - MARGIN, 400.0 - MARGIN));
+    }
+
+    #[test]
     fn placement_opens_below_or_above_the_trigger_when_it_fits() {
         let window = Vec2::new(1000.0, 700.0);
         let anchor = |y| Area::new(Vec2::new(200.0, y), Vec2::new(70.0, 34.0));
         assert_eq!(
-            placement(window, Some(anchor(100.0)), 300.0).pos,
+            placement(window, Some(anchor(100.0)), Vec2::new(WIDTH, 300.0)).pos,
             Vec2::new(200.0, 142.0)
         );
         assert_eq!(
-            placement(window, Some(anchor(550.0)), 300.0).pos,
+            placement(window, Some(anchor(550.0)), Vec2::new(WIDTH, 300.0)).pos,
             Vec2::new(200.0, 242.0)
         );
     }
@@ -265,7 +403,7 @@ mod tests {
     fn tall_dialog_stays_inside_the_window() {
         let window = Vec2::new(1000.0, 700.0);
         let anchor = Area::new(Vec2::new(960.0, 650.0), Vec2::new(30.0, 34.0));
-        let area = placement(window, Some(anchor), 900.0);
+        let area = placement(window, Some(anchor), Vec2::new(WIDTH, 900.0));
         assert_eq!(area.size.y(), 676.0);
         assert!(area.pos.x() >= MARGIN && area.pos.y() >= MARGIN);
         assert!(area.end().x() <= window.x() - MARGIN && area.end().y() <= window.y() - MARGIN);

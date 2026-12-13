@@ -1,0 +1,870 @@
+use std::{
+    cell::RefCell,
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    time::Duration,
+};
+
+use yoru::{
+    NodeId, Ui,
+    layout::{GridLayout, StackLayout},
+    raw_elements::frame::Frame,
+    utils::Size,
+};
+use zanui::backend::{
+    cache::{ImageType, MediaKind, storage::now},
+    chapters::ChapterStore,
+    library::{Entry, Library, LibraryStore, ListStatus},
+    settings::{ContinueWatchingSort, TitleLanguage},
+    watching::{WatchingMetadata, cached_watching_metadata, watching_metadata},
+};
+
+use super::{Context, Route, Update, cache_first, label, poster, replace, slot};
+use crate::yoru_frontend::theme;
+
+use super::{
+    feed::rail::Rail,
+    home::{eyebrow, home_width, open_on_click, panel, panel_fill, space},
+};
+
+const BATCH: usize = 10;
+const GAP: f32 = 14.0;
+const CARD_HEIGHT: f32 = 210.0;
+const RECENT_AIRING: u64 = 7 * 86_400;
+type Metadata = BTreeMap<u32, WatchingMetadata>;
+
+pub(super) fn load(
+    ui: &mut Ui,
+    cx: &Context,
+    root: NodeId,
+    done: impl FnOnce(&mut Ui, Result<Library, String>) + 'static,
+) {
+    cx.task(
+        ui,
+        root,
+        async {
+            tokio::task::spawn_blocking(|| LibraryStore::open()?.load())
+                .await
+                .map_err(|error| error.to_string())?
+        },
+        done,
+    );
+}
+
+#[derive(Clone)]
+struct View {
+    cx: Context,
+    library: Rc<Library>,
+    media: MediaKind,
+    queue: NodeId,
+    cards: NodeId,
+    ranking: NodeId,
+    state: Rc<RefCell<State>>,
+}
+
+struct State {
+    sort: ContinueWatchingSort,
+    metadata: Metadata,
+    ranking_error: bool,
+    loading: bool,
+    queue_open: bool,
+    linked_manga: BTreeSet<u32>,
+    offset: f32,
+    limit: usize,
+}
+
+pub(super) fn mount(
+    ui: &mut Ui,
+    cx: &Context,
+    root: NodeId,
+    media: MediaKind,
+    library: Rc<Library>,
+) {
+    replace(ui, root, |ui| {
+        if library.entries.is_empty() {
+            return;
+        }
+        let anime_ids: Vec<_> = library
+            .entries
+            .iter()
+            .filter(|entry| active(entry, MediaKind::Anime))
+            .map(|entry| entry.media_id)
+            .collect();
+        let configured_sort = cx.settings.borrow().continue_watching_sort;
+        let sort = cx
+            .home
+            .borrow()
+            .continue_sort
+            .filter(|(configured, _)| *configured == configured_sort)
+            .map_or(configured_sort, |(_, chosen)| chosen);
+        let state = Rc::new(RefCell::new(State {
+            sort,
+            metadata: Metadata::new(),
+            ranking_error: false,
+            loading: !anime_ids.is_empty(),
+            queue_open: false,
+            linked_manga: BTreeSet::new(),
+            offset: 0.0,
+            limit: BATCH,
+        }));
+        let mut picker = None;
+        let mut toggle = None;
+        let has_continue = library.entries.iter().any(|entry| active(entry, media));
+        let manga = media == MediaKind::Manga;
+        space(ui, 24.0);
+        ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
+            |ui| {
+                ui.stack(
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(5.0),
+                    |ui| {
+                        if has_continue {
+                            eyebrow(
+                                ui,
+                                if manga {
+                                    "CONTINUE READING"
+                                } else {
+                                    "CONTINUE WATCHING"
+                                },
+                            );
+                            theme::text(if manga {
+                                "Continue reading"
+                            } else {
+                                "Pick up where you left off"
+                            })
+                            .font_size(23.0)
+                            .bold()
+                            .selectable(false)
+                            .build(ui);
+                            label(
+                                ui,
+                                if manga {
+                                    "Your next chapter is waiting. Most recently read first."
+                                } else {
+                                    "Your next episode is waiting."
+                                },
+                            );
+                        }
+                    },
+                );
+                toggle = Some(super::super::action_button("Up Next", 90.0).build(ui));
+            },
+        );
+        if has_continue && !manga {
+            super::row(ui, |ui| {
+                super::super::quiet(ui, "Sort by");
+                picker = Some(
+                    theme::dropdown(
+                        ContinueWatchingSort::ALL.map(ContinueWatchingSort::label),
+                        190.0,
+                    )
+                    .selected(
+                        ContinueWatchingSort::ALL
+                            .iter()
+                            .position(|sort| *sort == state.borrow().sort)
+                            .unwrap_or(1),
+                    )
+                    .build(ui),
+                );
+            });
+        }
+        let ranking = slot(ui);
+        let cards = slot(ui);
+        let queue = slot(ui);
+        let view = View {
+            cx: cx.clone(),
+            library,
+            media,
+            queue,
+            cards,
+            ranking,
+            state,
+        };
+        if let Some(picker) = picker {
+            let view = view.clone();
+            picker.set_on_change(move |ui, index| {
+                let Some(sort) = ContinueWatchingSort::ALL.get(index).copied() else {
+                    return;
+                };
+                let mut state = view.state.borrow_mut();
+                if state.sort == sort {
+                    return;
+                }
+                state.sort = sort;
+                state.offset = 0.0;
+                state.limit = BATCH;
+                drop(state);
+                view.cx.home.borrow_mut().continue_sort = Some((configured_sort, sort));
+                view.draw_continue(ui);
+            });
+        }
+        if let Some(toggle) = toggle {
+            let view = view.clone();
+            toggle.set_on_click(ui, move |ui| {
+                let open = !view.state.borrow().queue_open;
+                view.state.borrow_mut().queue_open = open;
+                view.draw_queue(ui);
+                if open && view.library.entries.iter().any(resume_eligible) {
+                    let view = view.clone();
+                    let cx = view.cx.clone();
+                    // The Reader route restores the exact chapter/page itself. Here
+                    // we only need to know which titles actually have local chapters.
+                    cx.task(
+                        ui,
+                        view.queue,
+                        async {
+                            tokio::task::spawn_blocking(|| {
+                                Ok::<_, String>(
+                                    ChapterStore::open()?
+                                        .load()?
+                                        .entries
+                                        .into_iter()
+                                        .filter(|(_, manga)| !manga.chapters.is_empty())
+                                        .map(|(id, _)| id as u32)
+                                        .collect::<BTreeSet<_>>(),
+                                )
+                            })
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or_default()
+                        },
+                        move |ui, linked| {
+                            view.state.borrow_mut().linked_manga = linked;
+                            view.draw_queue(ui);
+                        },
+                    );
+                }
+            });
+        }
+        view.draw_continue(ui);
+        if !anime_ids.is_empty() {
+            let cached_ids = anime_ids.clone();
+            cache_first(
+                ui,
+                cx,
+                ranking,
+                async move { cached_watching_metadata(&cached_ids).await },
+                async move { watching_metadata(&anime_ids).await },
+                move |ui, update| {
+                    {
+                        let mut state = view.state.borrow_mut();
+                        let items = match update {
+                            Update::Preview(items) => Some(items),
+                            Update::Finished(result) => {
+                                state.loading = false;
+                                state.ranking_error = result.is_err();
+                                result.ok()
+                            }
+                        };
+                        if let Some(items) = items {
+                            state.metadata = items
+                                .into_iter()
+                                .map(|item| (item.media_id, item))
+                                .collect();
+                        }
+                    }
+                    view.draw_continue(ui);
+                    view.draw_queue(ui);
+                },
+            );
+        }
+    });
+}
+
+impl View {
+    fn draw_continue(&self, ui: &mut Ui) {
+        let manga = self.media == MediaKind::Manga;
+        let state = self.state.borrow();
+        let sort = if manga {
+            ContinueWatchingSort::LatestWatched
+        } else {
+            state.sort
+        };
+        let entries = sorted(&self.library, self.media, sort, &state.metadata);
+        if entries.is_empty() {
+            return;
+        }
+        replace(ui, self.ranking, |ui| {
+            if sort != ContinueWatchingSort::LatestWatched {
+                if state.loading && state.metadata.is_empty() {
+                    label(ui, "Loading release and trending data…");
+                } else if state.ranking_error {
+                    label(
+                        ui,
+                        "Ranking unavailable. Titles without data are ordered by watch history.",
+                    );
+                }
+            }
+        });
+        let entries: Vec<_> = entries.into_iter().cloned().collect();
+        let offset = state.offset;
+        let limit = state.limit;
+        drop(state);
+        replace(ui, self.cards, |ui| {
+            let width = card_width(home_width(ui.window_size().x()));
+            let rail = Rail::mount(ui, &self.cx, CARD_HEIGHT, GAP, false);
+            let scroll = rail.viewport;
+            let cx = rail.context(&self.cx);
+            let mut count = entries.len().min(limit);
+            let mut nodes = Vec::new();
+            scroll.add(ui, |ui| {
+                for entry in &entries[..count] {
+                    nodes.push(continue_card(ui, &cx, entry, width));
+                }
+            });
+            rail.restore(ui, offset);
+            let state = self.state.clone();
+            let mut pixels = width;
+
+            ui.on_update(scroll.root, move |ui, _| {
+                let Some(g) = rail.metrics(ui) else {
+                    return;
+                };
+                if g.extent <= 0.0 {
+                    return;
+                }
+                state.borrow_mut().offset = g.offset;
+                let width = card_width(g.width);
+                if (width - pixels).abs() >= 0.5 {
+                    pixels = width;
+                    for node in &nodes {
+                        if let Some(mut frame) = ui.frame_mut(*node) {
+                            frame.geometry.width = Size::Px(width);
+                        }
+                    }
+                }
+                if count < entries.len() && g.near_end() && !cx.modals.is_open() {
+                    let end = (count + BATCH).min(entries.len());
+                    scroll.add(ui, |ui| {
+                        for entry in &entries[count..end] {
+                            nodes.push(continue_card(ui, &cx, entry, width));
+                        }
+                    });
+                    count = end;
+                    state.borrow_mut().limit = end;
+                    rail.settle(ui);
+                }
+            });
+            space(ui, 14.0);
+        });
+    }
+
+    fn draw_queue(&self, ui: &mut Ui) {
+        let state = self.state.borrow();
+        replace(ui, self.queue, |ui| {
+            if !state.queue_open {
+                return;
+            }
+            space(ui, 10.0);
+            let picks = up_next(&self.library, &state.metadata, &state.linked_manga, now());
+            if picks.is_empty() {
+                label(
+                    ui,
+                    if state.loading {
+                        "Checking for recent releases…"
+                    } else {
+                        "Nothing queued yet."
+                    },
+                );
+                if !state.loading {
+                    label(
+                        ui,
+                        "Add a planned title, follow an airing, or link a manga chapter.",
+                    );
+                }
+                return;
+            }
+            ui.grid(
+                GridLayout::new(Size::Fill, Size::Auto)
+                    .min_cell(250.0)
+                    .gap(GAP),
+                |ui| {
+                    for (entry, reason) in picks {
+                        queue_card(ui, &self.cx, entry, reason);
+                    }
+                },
+            );
+        });
+    }
+}
+
+fn valid(entry: &Entry) -> bool {
+    (1..=i32::MAX as u32).contains(&entry.media_id)
+}
+
+fn active(entry: &Entry, media: MediaKind) -> bool {
+    valid(entry)
+        && entry.media_kind == media
+        && matches!(entry.status, ListStatus::Watching | ListStatus::Repeating)
+}
+
+fn latest(entry: &Entry) -> u64 {
+    entry.last_watched_at.unwrap_or(entry.updated_at)
+}
+
+fn sorted<'a>(
+    library: &'a Library,
+    media: MediaKind,
+    sort: ContinueWatchingSort,
+    metadata: &Metadata,
+) -> Vec<&'a Entry> {
+    let mut entries: Vec<_> = library
+        .entries
+        .iter()
+        .filter(|entry| active(entry, media))
+        .collect();
+    entries.sort_by_key(|entry| {
+        let watched = latest(entry);
+        let item = metadata.get(&entry.media_id);
+        let rank = match sort {
+            ContinueWatchingSort::LatestWatched => Some(watched),
+            ContinueWatchingSort::LatestEpisode => item.and_then(|item| item.latest_episode_at),
+            ContinueWatchingSort::Trending => item.map(|item| u64::from(item.trending)),
+        };
+        (Reverse(rank), Reverse(watched), entry.media_id)
+    });
+    entries
+}
+
+fn card_width(available: f32) -> f32 {
+    let columns = ((available + GAP) / (360.0 + GAP)).floor().clamp(1.0, 3.0);
+    ((available - GAP * (columns - 1.0)) / columns).clamp(1.0, 520.0)
+}
+
+fn entry_title(entry: &Entry, language: TitleLanguage) -> &str {
+    language.select(
+        &entry.title,
+        entry.title_english.as_deref(),
+        entry.title_romaji.as_deref(),
+        entry.title_native.as_deref(),
+    )
+}
+
+fn cover(entry: &Entry) -> ImageType {
+    if entry.image.trim().is_empty() {
+        ImageType::Missing
+    } else {
+        ImageType::ImageUrl(entry.image.clone())
+    }
+}
+
+fn total(entry: &Entry) -> Option<u32> {
+    entry.progress_total().filter(|total| *total > 0)
+}
+
+fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId {
+    let card = ui.frame(panel(Size::Px(width), Size::Px(CARD_HEIGHT), panel_fill(cx)).clip(true));
+    open_on_click(ui, card, cx, entry.media_id);
+    super::super::motion::poster_hover(ui, card, &cx.settings);
+    let name = entry_title(entry, cx.settings.borrow().title_language);
+    let (unit, units, verb, status) = match (entry.is_manga(), entry.status) {
+        (true, ListStatus::Repeating) => ("Chapter", "chapters", "read", "Rereading"),
+        (true, _) => ("Chapter", "chapters", "read", "Reading"),
+        (false, ListStatus::Repeating) => ("Episode", "episodes", "watched", "Rewatching"),
+        (false, _) => ("Episode", "episodes", "watched", "Watching"),
+    };
+    let total = total(entry);
+    let caught_up = total.is_some_and(|total| entry.progress >= total);
+    let next = if caught_up {
+        "Caught up".into()
+    } else {
+        format!("Up next · {unit} {}", entry.progress.saturating_add(1))
+    };
+    ui.child_of(card, |ui| {
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Fill)
+                .padding(16.0)
+                .gap(8.0),
+            |ui| {
+                ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Px(104.0)).gap(GAP),
+                    |ui| {
+                        poster(ui, cx, &cover(entry), 66.0, 94.0);
+                        ui.stack(
+                            StackLayout::vertical(Size::Fill, Size::Fill).gap(3.0),
+                            |ui| {
+                                theme::text(name)
+                                    .font_size(16.0)
+                                    .bold()
+                                    .max_lines(2)
+                                    .height(Size::Px(39.0))
+                                    .selectable(false)
+                                    .build(ui);
+                                theme::text(&next)
+                                    .font_size(13.0)
+                                    .color(theme::accent())
+                                    .selectable(false)
+                                    .build(ui);
+                                theme::text(status)
+                                    .font_size(11.0)
+                                    .color(theme::muted())
+                                    .selectable(false)
+                                    .build(ui);
+                                if let Some(airing) = entry
+                                    .next_airing
+                                    .as_ref()
+                                    .filter(|airing| !entry.is_manga() && airing.episode > 0)
+                                {
+                                    let target = airing.airing_at;
+                                    let caption = theme::text(&airing_text(target, now()))
+                                        .font_size(11.0)
+                                        .color(theme::accent())
+                                        .selectable(false)
+                                        .build(ui);
+                                    refresh_countdown(ui, caption, target);
+                                }
+                            },
+                        );
+                    },
+                );
+                let track = ui.frame(
+                    Frame::new(Size::Fill, Size::Px(5.0), theme::alpha(theme::muted(), 72))
+                        .radius(3),
+                );
+                if let Some(total) = total.filter(|_| entry.progress > 0) {
+                    ui.child_of(track, |ui| {
+                        let fraction = (entry.progress as f32 / total as f32).clamp(0.0, 1.0);
+                        ui.frame(
+                            Frame::new(
+                                Size::Percent(fraction * 100.0),
+                                Size::Fill,
+                                theme::accent(),
+                            )
+                            .radius(3),
+                        );
+                    });
+                }
+                let progress = total.map_or_else(
+                    || format!("{} {units} {verb}", entry.progress),
+                    |total| format!("{} / {total} {units} {verb}", entry.progress),
+                );
+                let remaining = total.map_or_else(
+                    || "Ongoing".into(),
+                    |total| {
+                        let left = total.saturating_sub(entry.progress);
+                        let unit = if left == 1 {
+                            if entry.is_manga() {
+                                "chapter"
+                            } else {
+                                "episode"
+                            }
+                        } else {
+                            units
+                        };
+                        format!("{left} {unit} left")
+                    },
+                );
+                ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Auto).gap(6.0),
+                    |ui| {
+                        ui.stack(
+                            StackLayout::vertical(Size::Fill, Size::Auto).gap(3.0),
+                            |ui| {
+                                theme::text(&progress)
+                                    .font_size(12.0)
+                                    .selectable(false)
+                                    .build(ui);
+                                theme::text(&remaining)
+                                    .font_size(11.0)
+                                    .color(theme::muted())
+                                    .selectable(false)
+                                    .build(ui);
+                            },
+                        );
+                        super::link(ui, cx, "Details", 70.0, Route::Detail(entry.media_id));
+                    },
+                );
+            },
+        );
+    });
+    card
+}
+
+fn airing_text(target: i64, timestamp: u64) -> String {
+    let Ok(target) = u64::try_from(target) else {
+        return String::new();
+    };
+    let Some(remaining) = target
+        .checked_sub(timestamp)
+        .filter(|remaining| *remaining > 0)
+    else {
+        return String::new();
+    };
+    let d = remaining / 86_400;
+    let h = remaining / 3600 % 24;
+    let m = remaining / 60 % 60;
+    if d > 0 {
+        format!("Next airs in {d}d {h}h")
+    } else if h > 0 {
+        format!("Next airs in {h}h {m}m")
+    } else {
+        format!("Next airs in {}m", m.max(1))
+    }
+}
+
+fn refresh_countdown(ui: &mut Ui, caption: NodeId, target: i64) {
+    let delay = u64::try_from(target)
+        .unwrap_or_default()
+        .saturating_sub(now())
+        .min(60);
+    if delay == 0 {
+        return;
+    }
+    ui.after(caption, Duration::from_secs(delay), move |ui, caption| {
+        yoru::widgets::Text::set_text(ui, caption, &airing_text(target, now()));
+        refresh_countdown(ui, caption, target);
+    });
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Reason {
+    Release(u32),
+    Resume,
+    Backlog,
+}
+
+fn resume_eligible(entry: &Entry) -> bool {
+    valid(entry)
+        && entry.is_manga()
+        && matches!(
+            entry.status,
+            ListStatus::Watching | ListStatus::Repeating | ListStatus::Planned
+        )
+}
+
+fn up_next<'a>(
+    library: &'a Library,
+    metadata: &Metadata,
+    linked: &BTreeSet<u32>,
+    timestamp: u64,
+) -> Vec<(&'a Entry, Reason)> {
+    let release = library
+        .entries
+        .iter()
+        .filter(|entry| active(entry, MediaKind::Anime))
+        .filter_map(|entry| {
+            let item = metadata.get(&entry.media_id)?;
+            let aired = item.latest_episode_at.filter(|aired| {
+                *aired > 0
+                    && timestamp
+                        .checked_sub(*aired)
+                        .is_some_and(|age| age < RECENT_AIRING)
+            })?;
+            let next = entry.progress.checked_add(1)?;
+            (next <= item.latest_episode? && next <= total(entry).unwrap_or(u32::MAX))
+                .then_some((aired, entry, next))
+        })
+        .max_by_key(|(aired, entry, _)| (*aired, Reverse(entry.media_id)));
+    let resume = library
+        .entries
+        .iter()
+        .filter(|entry| resume_eligible(entry) && linked.contains(&entry.media_id))
+        .max_by_key(|entry| (latest(entry), Reverse(entry.media_id)));
+    let mut planned: Vec<_> = library
+        .entries
+        .iter()
+        .filter(|entry| {
+            valid(entry)
+                && entry.status == ListStatus::Planned
+                && resume.is_none_or(|resume| resume.media_id != entry.media_id)
+        })
+        .collect();
+    planned.sort_unstable_by_key(|entry| entry.media_id);
+    let mut picks = Vec::new();
+    if let Some((_, entry, next)) = release {
+        picks.push((entry, Reason::Release(next)));
+    }
+    if let Some(entry) = resume {
+        picks.push((entry, Reason::Resume));
+    }
+    if !planned.is_empty() {
+        picks.push((
+            planned[((timestamp / 86_400) % planned.len() as u64) as usize],
+            Reason::Backlog,
+        ));
+    }
+    picks
+}
+
+fn queue_card(ui: &mut Ui, cx: &Context, entry: &Entry, reason: Reason) {
+    let (tag, caption) = match reason {
+        Reason::Release(next) => ("RECENTLY AIRED", format!("Episode {next} is available")),
+        Reason::Resume => ("CONTINUE READING", "Resume your saved position".into()),
+        Reason::Backlog => (
+            "FROM YOUR BACKLOG",
+            "A pick from your planned titles".into(),
+        ),
+    };
+    let card = ui.frame(panel(Size::Fill, Size::Px(160.0), panel_fill(cx)).clip(true));
+    open_on_click(ui, card, cx, entry.media_id);
+    super::super::motion::poster_hover(ui, card, &cx.settings);
+    ui.child_of(card, |ui| {
+        ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Fill)
+                .gap(12.0)
+                .padding(12.0),
+            |ui| {
+                poster(ui, cx, &cover(entry), 60.0, 85.0);
+                ui.stack(
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+                    |ui| {
+                        eyebrow(ui, tag);
+                        theme::text(entry_title(entry, cx.settings.borrow().title_language))
+                            .bold()
+                            .max_lines(2)
+                            .height(Size::Px(36.0))
+                            .selectable(false)
+                            .build(ui);
+                        theme::text(&caption)
+                            .font_size(12.0)
+                            .max_lines(1)
+                            .color(theme::muted())
+                            .selectable(false)
+                            .build(ui);
+                        let (label, route) = if reason == Reason::Resume {
+                            ("Resume", Route::Reader(entry.media_id))
+                        } else {
+                            ("Details", Route::Detail(entry.media_id))
+                        };
+                        super::link(ui, cx, label, 74.0, route);
+                    },
+                );
+            },
+        );
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zanui::backend::cache::AnimePage;
+
+    fn entry(id: usize, media: MediaKind, status: ListStatus, watched: u64) -> Entry {
+        let mut entry = Entry::from_page(&AnimePage {
+            id,
+            media_type: Some(media),
+            episodes: Some(12),
+            ..Default::default()
+        });
+        entry.status = status;
+        entry.last_watched_at = Some(watched);
+        entry
+    }
+
+    #[test]
+    fn continue_sorts_by_requested_rank_and_excludes_other_media_and_inactive_titles() {
+        let library = Library {
+            entries: vec![
+                entry(1, MediaKind::Anime, ListStatus::Watching, 20),
+                entry(2, MediaKind::Anime, ListStatus::Repeating, 10),
+                entry(3, MediaKind::Manga, ListStatus::Watching, 30),
+                entry(4, MediaKind::Anime, ListStatus::Planned, 40),
+            ],
+            ..Default::default()
+        };
+        let metadata = Metadata::from([(
+            2,
+            WatchingMetadata {
+                latest_episode_at: Some(100),
+                trending: 9,
+                ..Default::default()
+            },
+        )]);
+        let ids = |media, sort| {
+            sorted(&library, media, sort, &metadata)
+                .into_iter()
+                .map(|entry| entry.media_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(MediaKind::Anime, ContinueWatchingSort::LatestWatched),
+            [1, 2]
+        );
+        assert_eq!(
+            ids(MediaKind::Anime, ContinueWatchingSort::LatestEpisode),
+            [2, 1]
+        );
+        assert_eq!(
+            ids(MediaKind::Anime, ContinueWatchingSort::Trending),
+            [2, 1]
+        );
+        assert_eq!(
+            ids(MediaKind::Manga, ContinueWatchingSort::LatestWatched),
+            [3]
+        );
+    }
+
+    #[test]
+    fn card_width_respects_home_breakpoints_and_maximum() {
+        assert_eq!(card_width(300.0), 300.0);
+        assert_eq!(card_width(730.0), 520.0);
+        assert_eq!(card_width(734.0), 360.0);
+        assert_eq!(card_width(1108.0), 360.0);
+        assert_eq!(card_width(1800.0), 520.0);
+    }
+
+    #[test]
+    fn queue_picks_confirmed_release_linked_manga_and_distinct_daily_backlog() {
+        let mut library = Library {
+            entries: vec![
+                entry(1, MediaKind::Anime, ListStatus::Watching, 20),
+                entry(2, MediaKind::Anime, ListStatus::Watching, 30),
+                entry(3, MediaKind::Manga, ListStatus::Planned, 10),
+                entry(4, MediaKind::Anime, ListStatus::Planned, 10),
+                entry(5, MediaKind::Manga, ListStatus::Planned, 10),
+            ],
+            ..Default::default()
+        };
+        library.entries[0].progress = 4;
+        library.entries[1].progress = 6;
+        let now = 86_400 * 10;
+        let metadata = [1, 2]
+            .into_iter()
+            .map(|id| {
+                (
+                    id,
+                    WatchingMetadata {
+                        latest_episode_at: Some(now - 50 + u64::from(id)),
+                        latest_episode: Some(6),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+        let linked = BTreeSet::from([3]);
+        let picks = |timestamp| {
+            up_next(&library, &metadata, &linked, timestamp)
+                .into_iter()
+                .map(|(entry, reason)| (entry.media_id, reason))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            picks(now),
+            [
+                (1, Reason::Release(5)),
+                (3, Reason::Resume),
+                (4, Reason::Backlog)
+            ]
+        );
+        assert_eq!(
+            picks(now + 86_400),
+            [
+                (1, Reason::Release(5)),
+                (3, Reason::Resume),
+                (5, Reason::Backlog)
+            ]
+        );
+        assert!(
+            picks(now + RECENT_AIRING - 50)
+                .iter()
+                .any(|(_, reason)| matches!(reason, Reason::Release(_)))
+        );
+        assert!(
+            !picks(now + RECENT_AIRING - 49)
+                .iter()
+                .any(|(_, reason)| matches!(reason, Reason::Release(_)))
+        );
+    }
+}

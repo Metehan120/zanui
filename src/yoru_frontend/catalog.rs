@@ -16,12 +16,14 @@ use zanui::backend::{
 
 use super::{Context, Route, action, heading, label, row};
 
-mod browser;
+pub(super) mod browser;
 mod cards;
 mod detail;
 mod detail_hero;
 mod feed;
 mod home;
+mod home_library;
+mod home_picks;
 
 pub(super) use home::{HomeState, media_buttons as home_media_buttons};
 
@@ -38,6 +40,10 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
 pub(super) fn search(ui: &mut Ui, cx: &Context, query: &str) {
     let media = (cx.navigation.borrow().current() == Route::Home).then(|| cx.home.borrow().media());
     browser::search(ui, cx, query, media);
+}
+
+pub(super) fn search_as(ui: &mut Ui, cx: &Context, query: &str, media: MediaKind) {
+    browser::search(ui, cx, query, Some(media));
 }
 
 fn slot(ui: &mut Ui) -> NodeId {

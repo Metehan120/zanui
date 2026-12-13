@@ -4,13 +4,14 @@ use yoru::{
     utils::Color,
     widgets::{
         ButtonStyle, Checkbox, CheckboxStyle, Dropdown, DropdownStyle, Text, TextInput,
-        TextInputStyle,
+        TextInputStyle, Tooltip, TooltipStyle,
     },
 };
 use zanui::backend::settings::{Settings, ThemeMode, ThemePalette};
 
 thread_local! {
     static PALETTE: Cell<ThemePalette> = Cell::new(ThemePalette::default());
+    static GLASS_CONTROLS: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(super) fn builtin(mode: ThemeMode, system_light: bool) -> ThemePalette {
@@ -91,16 +92,77 @@ pub(super) fn text(value: &str) -> Text {
         .selection_color(selection())
 }
 
+pub(super) const CONTROL_RADIUS: u32 = 8;
+pub(super) const ACTION_HEIGHT: f32 = 38.0;
+
+pub(super) fn set_glass_controls(glass: bool) -> bool {
+    GLASS_CONTROLS.replace(glass) != glass
+}
+
+pub(super) fn control_hover() -> Color {
+    surface().lerp(accent(), 0.07)
+}
+
 pub(super) fn button() -> ButtonStyle {
+    if GLASS_CONTROLS.get() {
+        glass_button()
+    } else {
+        solid_button()
+    }
+}
+
+fn solid_button() -> ButtonStyle {
     ButtonStyle {
         background: surface(),
-        hover: surface().lerp(accent(), 0.07),
+        hover: control_hover(),
         text: foreground(),
         border_color: border(),
         border_width: 1.0,
+        radius: CONTROL_RADIUS,
         font_size: 13.0,
         ..ButtonStyle::default()
     }
+}
+
+pub(super) fn glass_button() -> ButtonStyle {
+    ButtonStyle {
+        background: alpha(rail(), 85),
+        hover: alpha(rail(), 110),
+        ..solid_button()
+    }
+}
+
+pub(super) fn disabled_button(style: ButtonStyle) -> ButtonStyle {
+    ButtonStyle {
+        text: alpha(muted(), 155),
+        hover: style.background,
+        border_color: alpha(style.border_color, 112),
+        ..style
+    }
+}
+
+pub(super) fn segment(selected: bool) -> ButtonStyle {
+    let fill = surface().lerp(accent(), 0.14);
+    ButtonStyle {
+        background: if selected { fill } else { alpha(fill, 0) },
+        hover: if selected { fill } else { alpha(fill, 0) },
+        border_color: alpha(
+            border().lerp(accent(), 0.23),
+            if selected { 255 } else { 0 },
+        ),
+        text: if selected { accent() } else { muted() },
+        ..solid_button()
+    }
+}
+
+pub(super) fn tooltip(value: &str) -> Tooltip {
+    Tooltip::new(value).style(TooltipStyle {
+        background: alpha(surface(), 242),
+        text: foreground(),
+        border_color: border(),
+        radius: CONTROL_RADIUS,
+        ..TooltipStyle::default()
+    })
 }
 
 fn selection() -> Color {
@@ -119,6 +181,7 @@ pub(super) fn input_style() -> TextInputStyle {
         border_color: border(),
         border_width: 1.0,
         focus_width: 1.0,
+        radius: CONTROL_RADIUS,
         font_size: 14.0,
         ..TextInputStyle::default()
     }
@@ -147,9 +210,10 @@ pub(super) fn dropdown<T: Into<String>>(
     options: impl IntoIterator<Item = T>,
     width: f32,
 ) -> Dropdown {
+    let control = button();
     Dropdown::new(options, width).style(DropdownStyle {
-        background: surface(),
-        hover: surface().lerp(accent(), 0.07),
+        background: control.background,
+        hover: control.hover,
         list: alpha(surface(), 242),
         selected: surface().lerp(accent(), 0.17),
         selected_text: foreground(),
@@ -228,6 +292,20 @@ mod tests {
         assert_eq!(builtin(ThemeMode::System, true), ThemePalette::light());
         assert_eq!(builtin(ThemeMode::Light, false), ThemePalette::light());
         assert_eq!(builtin(ThemeMode::Dark, true), ThemePalette::default());
+    }
+
+    #[test]
+    fn glass_and_disabled_controls_match_the_context_without_losing_semantic_ink() {
+        set_glass_controls(false);
+        assert_eq!(button().background, surface());
+        set_glass_controls(true);
+        assert_eq!(button().background, alpha(rail(), 85));
+        assert_eq!(button().hover, alpha(rail(), 110));
+        let disabled = disabled_button(button());
+        assert_eq!(disabled.hover, disabled.background);
+        assert_eq!(segment(false).background.get_color()[3], 0.0);
+        assert_eq!(segment(true).text, accent());
+        set_glass_controls(false);
     }
 
     #[test]

@@ -298,11 +298,11 @@ impl Editor {
     }
 }
 
-fn status_slot(ui: &mut Ui) -> NodeId {
+pub(super) fn status_slot(ui: &mut Ui) -> NodeId {
     ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {})
 }
 
-fn message(ui: &mut Ui, notice: NodeId, text: &str) {
+pub(super) fn message(ui: &mut Ui, notice: NodeId, text: &str) {
     ui.clear_children(notice);
     ui.child_of(notice, |ui| wrapped(ui, text));
 }

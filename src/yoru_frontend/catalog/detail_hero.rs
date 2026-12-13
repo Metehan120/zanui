@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use crate::yoru_frontend::theme;
 use yoru::{
     NodeId, Ui,
@@ -8,13 +10,24 @@ use yoru::{
 use zanui::backend::cache::{AnimePage, MediaKind, Season, Status};
 
 use super::{
-    Context, Route, format_name, heading, image_url, kind_name, link, poster, slot,
-    styled_text_block, title, wrapped,
+    Context, cards, detail::links, format_name, image_url, kind_name, poster, replace, slot,
+    styled_text_block, title,
 };
-use crate::yoru_frontend::{CLEAR, accent, background, muted, rail_width, workspace};
+use crate::yoru_frontend::{CLEAR, accent, background, chrome, muted, rail_width};
 
-pub(super) const PAGE_PADDING: f32 = 16.0;
+mod artwork;
+mod info;
+mod tools;
+
 const HERO_GAP: f32 = 24.0;
+
+pub(super) fn page_padding(window: f32) -> Padding {
+    Padding {
+        top: 8.0,
+        bottom: 24.0,
+        ..Padding::symmetric(chrome::page_inset(window), 0.0)
+    }
+}
 
 struct Geometry {
     width: f32,
@@ -27,7 +40,7 @@ struct Geometry {
 }
 
 impl Geometry {
-    fn new(width: f32, has_banner: bool) -> Self {
+    fn new(width: f32, has_banner: bool, tools_width: f32) -> Self {
         let banner = if has_banner {
             (width * 0.23).clamp(140.0, 250.0)
         } else {
@@ -49,7 +62,8 @@ impl Geometry {
         } else {
             width
         };
-        let tools = (content >= 900.0).then_some(328.0);
+        let tools =
+            (content >= 900.0 && content >= tools_width + HERO_GAP + 400.0).then_some(tools_width);
         let facts = content - tools.map_or(0.0, |width| width + HERO_GAP);
         Self {
             width,
@@ -74,18 +88,24 @@ impl Geometry {
         }
     }
 
+    fn title_size(&self) -> f32 {
+        if self.facts < 480.0 { 28.0 } else { 34.0 }
+    }
+
     fn body_inset(&self) -> f32 {
         (self.inset * 0.6).round()
     }
 }
 
 fn page_width(ui: &Ui) -> f32 {
-    (ui.window_size().x() - rail_width(ui.window_size().x()) - 2.0 * PAGE_PADDING).max(1.0)
+    let window = ui.window_size().x();
+    (window - rail_width(window) - 2.0 * chrome::page_inset(window)).max(1.0)
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage, synopsis: &str) {
     let banner_url = page.banner.as_ref().and_then(image_url);
-    let geometry = Geometry::new(page_width(ui), banner_url.is_some());
+    let tools_width = tools::WIDE_WIDTH;
+    let geometry = Geometry::new(page_width(ui), banner_url.is_some(), tools_width);
     let hero = ui.frame(Frame::new(Size::Fill, Size::Auto, CLEAR));
     let mut banner = None;
     let mut body = None;
@@ -94,12 +114,15 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage, synops
     let mut content = None;
     let mut facts = None;
     let mut tools = None;
+    let mut heading = None;
+    let mut subtitle = None;
     let mut badges = None;
+    let mut airing = None;
     let mut genres = None;
-    let mut library = None;
     ui.child_of(hero, |ui| {
         if let Some(url) = banner_url {
             let image = cx.artwork(ui, url, geometry.width, geometry.banner);
+            artwork::Kind::Banner.install(ui, cx, image, page);
             if let Some(mut frame) = ui.frame_mut(image) {
                 frame.style.radius = Corners::all(12.0);
                 frame.geometry.clip = true;
@@ -128,21 +151,14 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage, synops
                             frame.style.radius = Corners::all(10.0);
                         }
                         cover_image = Some(image);
-                        if let Some(kind) = page.media_type {
-                            ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |ui| {
-                                let notice = slot(ui);
-                                let cx = cx.clone();
-                                theme::text("View on AniList ↗")
-                                    .font_size(12.0)
-                                    .color(accent())
-                                    .change_cursor(Cursor::Click)
-                                    .selectable(false)
-                                    .on_click(move |ui| {
-                                        super::detail::open_anilist(ui, &cx, notice, id, kind)
-                                    })
-                                    .build(ui);
-                            });
-                        }
+                        cards::adult_badge(ui, image, page);
+                        artwork::Kind::Poster.install(ui, cx, image, page);
+                        ui.stack(
+                            StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+                            |ui| {
+                                external_links(ui, cx, page);
+                            },
+                        );
                     },
                 ));
                 content = Some(ui.stack(
@@ -151,133 +167,83 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage, synops
                         facts = Some(ui.stack(
                             StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
                             |ui| {
-                                let name = title(page, cx.settings.borrow().title_language);
-                                styled_text_block(ui, name, 34.0, |text| {
-                                    text.bold().selectable(false)
-                                });
-                                if let Some(alternate) = alternate_title(page, name) {
-                                    styled_text_block(ui, alternate, 14.0, |text| {
-                                        text.color(muted()).selectable(false)
-                                    });
-                                }
-                                badges = Some(Inline::new(ui, |ui, items| {
-                                    items.push(badge(
-                                        ui,
-                                        status_name(page),
-                                        accent(),
-                                        theme::alpha(accent(), 35),
-                                    ));
-                                    if let Some(score) = page.average_score {
+                                heading = Some(slot(ui));
+                                subtitle = info::mount(ui, cx, page);
+                                badges =
+                                    Some(Inline::new(ui, CHIP_HEIGHT, 8.0, 6.0, |ui, items| {
                                         items.push(badge(
                                             ui,
-                                            &format!("{:.1} / 10", score as f32 / 10.0),
-                                            theme::gold(),
-                                            theme::alpha(theme::gold(), 35),
+                                            status_name(page),
+                                            accent(),
+                                            theme::alpha(accent(), 26),
+                                            theme::alpha(accent(), 64),
                                         ));
-                                    }
-                                    for text in metadata(page) {
-                                        let width = text_width(ui, &text, 14.0);
-                                        let node = theme::text(&text)
-                                            .width(Size::Px(width))
-                                            .height(Size::Px(26.0))
-                                            .font_size(14.0)
-                                            .color(muted())
-                                            .selectable(false)
-                                            .build(ui);
-                                        items.push(InlineItem {
-                                            node,
-                                            width,
-                                            frame: false,
-                                        });
-                                    }
-                                }));
-                                if let Some((airing, time)) =
-                                    page.next_airing.as_ref().and_then(|airing| {
-                                        chrono::DateTime::from_timestamp(airing.airing_at, 0)
-                                            .map(|time| (airing, time))
-                                    })
-                                {
-                                    let time = time
-                                        .with_timezone(&chrono::Local)
-                                        .format("%a, %b %-d at %H:%M");
-                                    styled_text_block(
-                                        ui,
-                                        &format!("Episode {} · {time}", airing.episode),
-                                        14.0,
-                                        |text| text.color(accent()),
-                                    );
-                                }
-                                if !page.genres.is_empty() {
-                                    genres = Some(Inline::new(ui, |ui, items| {
-                                        for genre in &page.genres {
+                                        if let Some(score) = page.average_score {
                                             items.push(badge(
                                                 ui,
-                                                genre,
-                                                accent(),
-                                                theme::alpha(accent(), 23),
+                                                &format!("{:.1} / 10", score as f32 / 10.0),
+                                                theme::gold(),
+                                                theme::alpha(theme::gold(), 26),
+                                                theme::alpha(theme::gold(), 64),
                                             ));
                                         }
+                                        for text in metadata(page) {
+                                            items.push(inline_text(ui, &text, 14.0, |text| text));
+                                        }
                                     }));
+                                airing = info::airing(ui, page);
+                                if !page.genres.is_empty() {
+                                    genres = Some(Inline::new(
+                                        ui,
+                                        CHIP_HEIGHT,
+                                        7.0,
+                                        7.0,
+                                        |ui, items| {
+                                            for genre in &page.genres {
+                                                items.push(badge(
+                                                    ui,
+                                                    genre,
+                                                    accent(),
+                                                    theme::surface().lerp(accent(), 0.09),
+                                                    theme::border().lerp(accent(), 0.08),
+                                                ));
+                                            }
+                                        },
+                                    ));
                                 }
                             },
                         ));
-                        tools = Some(ui.stack(
-                            StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
-                            |ui| {
-                                if page.media_type == Some(MediaKind::Manga) {
-                                    link(ui, cx, "Read manga", 118.0, Route::Reader(id));
-                                }
-                                library = Some(slot(ui));
-                                link(ui, cx, "My library", 118.0, Route::Library);
-                            },
-                        ));
+                        tools = Some(tools::mount(ui, cx, id, page));
                     },
                 ));
             }),
         );
     });
-    workspace::mount_detail_add(ui, cx, library.unwrap(), page);
+    let heading = heading.unwrap();
+    let name = title(page, cx.settings.borrow().title_language).to_owned();
+    let mut title_size = None;
 
     let mut story_text = None;
-    let story = ui.stack(
-        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
-        |ui| {
-            divider(ui);
-            heading(ui, "The story");
-            story_text = Some(ui.stack(
-                StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
-                |ui| {
-                    wrapped(
-                        ui,
-                        if synopsis.is_empty() {
-                            "No synopsis available yet."
-                        } else {
-                            synopsis
-                        },
-                    );
-                    let mut extra = Vec::new();
-                    if let Some(start) = &page.start_date {
-                        let dates = match &page.end_date {
-                            Some(end) if end != start => format!("{start} – {end}"),
-                            _ => start.clone(),
-                        };
-                        extra.push(dates);
-                    }
-                    if let Some(source) = &page.source {
-                        extra.push(format!("Source: {source}"));
-                    }
-                    if !page.studios.is_empty() {
-                        extra.push(format!("Studios: {}", page.studios.join(", ")));
-                    }
-                    if !extra.is_empty() {
-                        styled_text_block(ui, &extra.join(" · "), 13.0, |text| {
-                            text.color(muted())
-                        });
-                    }
-                },
-            ));
-        },
-    );
+    let story = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |ui| {
+        divider(ui);
+        spacer(ui, 10.0);
+        story_text = Some(ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto).gap(5.0),
+            |ui| {
+                section_heading(ui, "The story");
+                styled_text_block(
+                    ui,
+                    if synopsis.is_empty() {
+                        "No synopsis available yet."
+                    } else {
+                        synopsis
+                    },
+                    15.0,
+                    |text| text.color(muted()),
+                );
+            },
+        ));
+    });
 
     // Resize the existing nodes: requests, loaded textures and button handlers stay in place.
     let (body, cover, cover_image, content, facts, tools, story_text) = (
@@ -289,7 +255,13 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage, synops
         tools.unwrap(),
         story_text.unwrap(),
     );
-    let layout = move |ui: &mut Ui, g: &Geometry| {
+    let mut layout = move |ui: &mut Ui, g: &Geometry| {
+        if title_size != Some(g.title_size()) {
+            title_size = Some(g.title_size());
+            replace(ui, heading, |ui| {
+                styled_text_block(ui, &name, g.title_size(), |text| text.selectable(false));
+            });
+        }
         if let Some((image, fade)) = banner {
             if let Some(mut frame) = ui.frame_mut(image) {
                 frame.geometry.width = Size::Px(g.width);
@@ -322,19 +294,27 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage, synops
             } else {
                 Axis::Vertical
             };
-            stack.gap = if g.tools.is_some() { HERO_GAP } else { 12.0 };
+            stack.gap = if g.tools.is_some() {
+                HERO_GAP
+            } else if g.side_by_side {
+                8.0
+            } else {
+                16.0
+            };
             stack.padding.top = g.heading_offset();
         }
         set_stack_width(ui, facts, Size::Px(g.facts));
-        if let Some(mut stack) = ui.stack_mut(tools) {
-            stack.geometry.width = g.tools.map_or(Size::Fill, Size::Px);
-            stack.padding.top = if g.tools.is_some() { 10.0 } else { 0.0 };
-        }
-        if let Some(badges) = &badges {
-            badges.layout(ui, g.facts);
-        }
-        if let Some(genres) = &genres {
-            genres.layout(ui, g.facts);
+        tools.layout(ui, g.tools, g.tools.unwrap_or(g.facts));
+        for row in [
+            subtitle.as_ref(),
+            badges.as_ref(),
+            airing.as_deref(),
+            genres.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            row.layout(ui, g.facts);
         }
         let inset = g.body_inset();
         if let Some(mut stack) = ui.stack_mut(story) {
@@ -355,7 +335,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage, synops
         let width = page_width(ui);
         if width != last_width {
             last_width = width;
-            layout(ui, &Geometry::new(width, banner.is_some()));
+            layout(ui, &Geometry::new(width, banner.is_some(), tools_width));
         }
     });
 }
@@ -366,60 +346,134 @@ fn set_stack_width(ui: &mut Ui, node: NodeId, width: Size) {
     }
 }
 
+pub(super) fn section_heading(ui: &mut Ui, text: &str) {
+    styled_text_block(ui, text, 23.0, |text| text.selectable(false));
+}
+
+pub(super) fn spacer(ui: &mut Ui, height: f32) {
+    ui.frame(Frame::new(Size::Fill, Size::Px(height), CLEAR));
+}
+
+pub(super) fn section(
+    ui: &mut Ui,
+    has_banner: impl Fn() -> bool + 'static,
+    build: impl FnOnce(&mut Ui),
+) {
+    let inset = move |ui: &Ui| Geometry::new(page_width(ui), has_banner(), 0.0).body_inset();
+    let root = ui.stack(
+        StackLayout::vertical(Size::Fill, Size::Auto).padding(Padding::symmetric(inset(ui), 0.0)),
+        build,
+    );
+    ui.on_update(root, move |ui, node| {
+        let padding = inset(ui);
+        if let Some(mut stack) = ui.stack_mut(node)
+            && stack.padding.left != padding
+        {
+            stack.padding = Padding::symmetric(padding, 0.0);
+        }
+    });
+}
+
 pub(super) fn divider(ui: &mut Ui) {
     ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
 }
 
-fn alternate_title<'a>(page: &'a AnimePage, name: &str) -> Option<&'a str> {
-    [
-        page.title_english.as_deref(),
-        page.title_romaji.as_deref(),
-        page.title_native.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(str::trim)
-    .find(|s| !s.is_empty() && *s != name.trim())
+fn external_links(ui: &mut Ui, cx: &Context, page: &AnimePage) {
+    let notice = slot(ui);
+    for (label, url, anilist) in [
+        ("View on AniList ↗", links::anilist(page), true),
+        ("MyAnimeList ↗", links::mal(page), false),
+    ] {
+        let Some(url) = url else {
+            continue;
+        };
+        let context = cx.clone();
+        let target = url.clone();
+        let link = theme::text(label)
+            .font_size(12.0)
+            .color(accent())
+            .change_cursor(Cursor::Click)
+            .selectable(false)
+            .on_click(move |ui| links::open(ui, &context, notice, target.clone()));
+        if anilist {
+            let cx = cx.clone();
+            link.on_mouse(move |ui, _, event| {
+                if let Some(anchor) = links::context_anchor(event) {
+                    let dialog = cx
+                        .modals
+                        .popover(ui, anchor, "AniList", Vec2::new(252.0, 242.0));
+                    dialog
+                        .body
+                        .add(ui, |ui| links::anilist_actions(ui, &cx, &url));
+                }
+            })
+            .build(ui);
+        } else {
+            link.build(ui);
+        }
+    }
 }
+
+const CHIP_HEIGHT: f32 = 32.0;
 
 struct InlineItem {
     node: NodeId,
-    width: f32,
-    frame: bool,
+    width: Cell<f32>,
+    text_height: Option<f32>,
 }
 
 struct Inline {
     root: NodeId,
     items: Vec<InlineItem>,
+    height: f32,
+    gap_x: f32,
+    gap_y: f32,
+    layout_width: Cell<f32>,
 }
 
 impl Inline {
-    fn new(ui: &mut Ui, build: impl FnOnce(&mut Ui, &mut Vec<InlineItem>)) -> Self {
+    fn new(
+        ui: &mut Ui,
+        height: f32,
+        gap_x: f32,
+        gap_y: f32,
+        build: impl FnOnce(&mut Ui, &mut Vec<InlineItem>),
+    ) -> Self {
         let root = ui.frame(Frame::new(Size::Fill, Size::Auto, CLEAR));
         let mut items = Vec::new();
         ui.child_of(root, |ui| build(ui, &mut items));
-        Self { root, items }
+        Self {
+            root,
+            items,
+            height,
+            gap_x,
+            gap_y,
+            layout_width: Cell::new(f32::INFINITY),
+        }
     }
 
     fn layout(&self, ui: &mut Ui, width: f32) {
+        self.layout_width.set(width);
         let (mut x, mut y) = (0.0, 0.0);
         for item in &self.items {
-            if x > 0.0 && x + item.width > width {
+            let item_width = item.width.get();
+            if x > 0.0 && x + item_width > width {
                 x = 0.0;
-                y += 32.0;
+                y += self.height + self.gap_y;
             }
-            if item.frame {
-                if let Some(mut frame) = ui.frame_mut(item.node) {
-                    frame.geometry.offset = Vec2::new(x, y);
+            if let Some(height) = item.text_height {
+                if let Some(mut text) = ui.text_mut(item.node) {
+                    text.geometry.offset = Vec2::new(x, y + (self.height - height) / 2.0);
+                    text.geometry.width = Size::Px(item_width);
                 }
-            } else if let Some(mut text) = ui.text_mut(item.node) {
-                text.geometry.offset = Vec2::new(x, y + 4.0);
+            } else if let Some(mut frame) = ui.frame_mut(item.node) {
+                frame.geometry.offset = Vec2::new(x, y);
             }
-            x += item.width + 7.0;
+            x += item_width + self.gap_x;
         }
         // Ensure the row reserves space even when it wraps just before a paint.
         if let Some(mut root) = ui.frame_mut(self.root) {
-            root.geometry.height = Size::Px(y + 26.0);
+            root.geometry.height = Size::Px(y + self.height);
         }
     }
 }
@@ -431,18 +485,48 @@ fn text_width(ui: &mut Ui, text: &str, size: f32) -> f32 {
         + 2.0
 }
 
-fn badge(ui: &mut Ui, text: &str, foreground: Color, background: Color) -> InlineItem {
+fn inline_text(
+    ui: &mut Ui,
+    value: &str,
+    size: f32,
+    style: impl FnOnce(yoru::widgets::Text) -> yoru::widgets::Text,
+) -> InlineItem {
+    let width = text_width(ui, value, size);
+    let height = (size * 1.25).ceil() + 2.0;
+    let node = style(
+        theme::text(value)
+            .font_size(size)
+            .color(muted())
+            .selectable(false),
+    )
+    .width(Size::Px(width))
+    .height(Size::Px(height))
+    .build(ui);
+    InlineItem {
+        node,
+        width: Cell::new(width),
+        text_height: Some(height),
+    }
+}
+
+fn badge(
+    ui: &mut Ui,
+    text: &str,
+    foreground: Color,
+    background: Color,
+    border: Color,
+) -> InlineItem {
     let width = text_width(ui, text, 11.0) + 18.0;
     let node = ui.frame(
-        Frame::new(Size::Px(width), Size::Px(26.0), background)
+        Frame::new(Size::Px(width), Size::Px(CHIP_HEIGHT), background)
             .radius(6)
-            .border(1.0, theme::border()),
+            .border(1.0, border),
     );
     ui.child_of(node, |ui| {
         theme::text(text)
             .font_size(11.0)
             .color(foreground)
-            .at(Vec2::new(0.0, 6.0))
+            .at(Vec2::new(0.0, 8.0))
             .height(Size::Px(16.0))
             .centered(true)
             .selectable(false)
@@ -450,12 +534,12 @@ fn badge(ui: &mut Ui, text: &str, foreground: Color, background: Color) -> Inlin
     });
     InlineItem {
         node,
-        width,
-        frame: true,
+        width: Cell::new(width),
+        text_height: None,
     }
 }
 
-fn status_name(page: &AnimePage) -> &'static str {
+pub(super) fn status_name(page: &AnimePage) -> &'static str {
     match page.status {
         Some(Status::Ended) => "Finished",
         Some(Status::Airing) if page.media_type == Some(MediaKind::Manga) => "Publishing",
@@ -467,7 +551,7 @@ fn status_name(page: &AnimePage) -> &'static str {
     }
 }
 
-fn metadata(page: &AnimePage) -> Vec<String> {
+pub(super) fn metadata(page: &AnimePage) -> Vec<String> {
     let mut facts = vec![
         page.format
             .map_or_else(|| kind_name(page), format_name)
@@ -512,18 +596,21 @@ mod tests {
 
     #[test]
     fn hero_places_cover_over_banner_and_reserves_room_for_facts() {
-        let compact = Geometry::new(620.0, true);
+        let compact = Geometry::new(620.0, true, 476.0);
         assert!(!compact.side_by_side);
         assert_eq!(compact.facts, 620.0);
         assert_eq!(compact.heading_offset(), 0.0);
-        let desktop = Geometry::new(1088.0, true);
+        assert_eq!(compact.title_size(), 34.0);
+        assert_eq!(Geometry::new(460.0, false, 476.0).title_size(), 28.0);
+        let desktop = Geometry::new(960.0, true, 476.0);
         assert!(desktop.side_by_side && desktop.inset > 0.0);
         assert!(desktop.cover_top() + desktop.heading_offset() < desktop.banner);
         assert!(desktop.tools.is_none());
-        let wide = Geometry::new(1400.0, true);
+        assert!(Geometry::new(1180.0, true, 476.0).tools.is_none());
+        let wide = Geometry::new(1400.0, true, 476.0);
         assert!(wide.tools.is_some());
         assert!(wide.facts >= 400.0);
-        let without_art = Geometry::new(1088.0, false);
+        let without_art = Geometry::new(1088.0, false, 476.0);
         assert_eq!(without_art.cover_top(), 0.0);
         assert_eq!(without_art.inset, 0.0);
     }

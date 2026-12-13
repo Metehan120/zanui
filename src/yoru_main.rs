@@ -4,6 +4,7 @@ use yoru::App;
 
 mod allocator;
 mod single_instance;
+mod title_matching;
 mod yoru_frontend;
 
 fn main() -> Result<(), Box<dyn Error>> {

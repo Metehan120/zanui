@@ -1,24 +1,34 @@
 use yoru::{
     NodeId, Ui,
-    layout::StackLayout,
+    layout::{Justify, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Size, Vec2},
 };
-use zanui::backend::cache::AnimePage;
+use zanui::backend::cache::{AnimePage, ImageType, MediaKind};
+
+mod hover;
+mod preview;
+
+pub(super) use preview::install as install_context_menu;
 
 use super::{
     Context, format_name,
-    home::{open_on_click, panel, panel_fill, space},
-    kind_name, media_id, poster, title,
+    home::{open_on_click, panel, space},
+    image_url, kind_name, media_id, title,
 };
-use crate::yoru_frontend::{chrome::page_inset, motion, rail_width, theme};
+use crate::yoru_frontend::{CLEAR, chrome::page_inset, rail_width, theme};
 
 pub(super) const MIN_WIDTH: f32 = 162.0;
 pub(super) const GAP: f32 = 16.0;
 const INSET: f32 = 11.0;
+const COVER_RATIO: f32 = 1.42;
+const TITLE_HEIGHT: f32 = 38.0;
+const METADATA_HEIGHT: f32 = 16.0;
+const CARD_CHROME: f32 = 2.0 * INSET + 10.0 + TITLE_HEIGHT + 3.0 + METADATA_HEIGHT + 3.0;
+const BADGE_INSET: f32 = 8.0;
 
 pub(super) const fn height(width: f32) -> f32 {
-    (width - INSET * 2.0) * 1.42 + 89.0
+    (width - INSET * 2.0) * COVER_RATIO + CARD_CHROME
 }
 
 pub(super) fn initial_grid_width(window: f32) -> f32 {
@@ -35,47 +45,48 @@ pub(super) fn mount(
     pixels: f32,
 ) -> NodeId {
     let cover_width = pixels - INSET * 2.0;
-    let card = ui.frame(panel(width, Size::Px(height(pixels)), panel_fill(cx)).clip(true));
+    let glass = cx.settings.borrow().glass_home_page;
+    let (fill, edge) = if glass {
+        (
+            theme::alpha(theme::rail(), 170),
+            theme::alpha(theme::foreground(), 24),
+        )
+    } else {
+        (theme::surface(), theme::border())
+    };
+    let card = ui.frame(
+        panel(width, Size::Px(height(pixels)), fill)
+            .border(1.0, edge)
+            .clip(true),
+    );
     if let Some(id) = media_id(page.id) {
         open_on_click(ui, card, cx, id);
     }
+    install_context_menu(ui, cx, card, page);
     let name = title(page, cx.settings.borrow().title_language);
     let mut layout = None;
     ui.child_of(card, |ui| {
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Fill).padding(INSET),
             |ui| {
-                let art = poster(ui, cx, &page.image, cover_width, cover_width * 1.42);
+                let art = cover(ui, cx, &page.image, name, cover_width, 7);
                 if let Some(mut art) = ui.frame_mut(art) {
                     art.geometry.width = Size::Fill;
                 }
-                motion::poster_hover(ui, art, &cx.settings);
-                let mut score = None;
-                ui.child_of(art, |ui| {
-                    if page.is_adult == Some(true) {
-                        badge(ui, "18+", 8.0, Color::rgb(245, 115, 115));
-                    }
-                    if let Some(average) = page.average_score {
-                        score = Some(badge(
-                            ui,
-                            &format!("{:.1}", average as f32 / 10.0),
-                            cover_width - 38.0,
-                            theme::gold(),
-                        ));
-                    }
-                });
-                space(ui, 9.0);
+                let score = badges(ui, art, page, cover_width);
+                space(ui, 10.0);
                 theme::text(name)
                     .max_lines(2)
-                    .height(Size::Px(38.0))
+                    .ellipsis()
+                    .height(Size::Px(TITLE_HEIGHT))
                     .selectable(false)
                     .build(ui);
-                let format = page.format.map_or_else(|| kind_name(page), format_name);
-                let metadata = page
-                    .season_year
-                    .map_or_else(|| format.to_owned(), |year| format!("{format} · {year}"));
-                theme::text(&metadata)
+                space(ui, 3.0);
+                theme::text(&metadata(page))
                     .font_size(11.0)
+                    .height(Size::Px(METADATA_HEIGHT))
+                    .max_lines(1)
+                    .ellipsis()
                     .color(theme::muted())
                     .selectable(false)
                     .build(ui);
@@ -83,9 +94,13 @@ pub(super) fn mount(
             },
         );
     });
-    if width == Size::Fill
-        && let Some((art, score)) = layout
-    {
+    let Some((art, score)) = layout else {
+        return card;
+    };
+    if media_id(page.id).is_some() {
+        hover::install(ui, cx, card, art, image_url(&page.image).is_some());
+    }
+    if width == Size::Fill {
         let mut last = pixels;
         ui.on_update(card, move |ui, id| {
             let Some(mut frame) = ui.frame_mut(id) else {
@@ -100,31 +115,147 @@ pub(super) fn mount(
             drop(frame);
             let cover = width - 2.0 * INSET;
             if let Some(mut art) = ui.frame_mut(art) {
-                art.geometry.height = Size::Px(cover * 1.42);
+                art.geometry.height = Size::Px(cover * COVER_RATIO);
             }
-            if let Some(score) = score
+            if let Some((score, width)) = score
                 && let Some(mut score) = ui.frame_mut(score)
             {
-                score.geometry.offset = Vec2::new(cover - 38.0, 8.0);
+                score.geometry.offset = Vec2::new(cover - width - BADGE_INSET, BADGE_INSET);
             }
         });
     }
     card
 }
 
-fn badge(ui: &mut Ui, text: &str, x: f32, color: Color) -> NodeId {
-    let mut frame = Frame::new(Size::Px(30.0), Size::Px(23.0), theme::surface())
-        .at(Vec2::new(x, 8.0))
+fn cover(
+    ui: &mut Ui,
+    cx: &Context,
+    image: &ImageType,
+    title: &str,
+    width: f32,
+    radius: u32,
+) -> NodeId {
+    let height = width * COVER_RATIO;
+    let url = image_url(image);
+    let art = cx.artwork(ui, url.unwrap_or_default(), width, height);
+    if let Some(mut frame) = ui.frame_mut(art) {
+        frame.borrow_mut_style().radius = radius.into();
+    }
+    ui.child_of(art, |ui| {
+        if url.is_none() {
+            let initials: String = title
+                .split_whitespace()
+                .take(2)
+                .filter_map(|word| word.chars().next().filter(|c| c.is_alphanumeric()))
+                .collect();
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Fill).justify(Justify::Center),
+                |ui| {
+                    theme::text(&initials)
+                        .font_size((width * 0.24).clamp(1.0, 32.0))
+                        .color(theme::muted())
+                        .centered(true)
+                        .selectable(false)
+                        .build(ui);
+                },
+            );
+        }
+        let mut edge = Frame::new(Size::Fill, Size::Fill, CLEAR)
+            .radius(radius)
+            .border(1.0, theme::border());
+        edge.geometry.layer = 1;
+        ui.frame(edge);
+    });
+    art
+}
+
+pub(super) fn adult_badge(ui: &mut Ui, art: NodeId, page: &AnimePage) {
+    if page.is_adult == Some(true) {
+        ui.child_of(art, |ui| {
+            let ink = Color::rgb(255, 153, 153);
+            badge(
+                ui,
+                "18+",
+                BADGE_INSET,
+                36.0,
+                ink,
+                Color::rgba(0, 0, 0, 220),
+                theme::alpha(ink, 77),
+            );
+        });
+    }
+}
+
+fn badges(ui: &mut Ui, art: NodeId, page: &AnimePage, cover_width: f32) -> Option<(NodeId, f32)> {
+    adult_badge(ui, art, page);
+    let mut score = None;
+    ui.child_of(art, |ui| {
+        if let Some(average) = page.average_score {
+            let text = format!("{:.1}", average as f32 / 10.0);
+            let width = if text.len() > 3 { 42.0 } else { 36.0 };
+            let x = cover_width - width - BADGE_INSET;
+            score = Some((
+                badge(
+                    ui,
+                    &text,
+                    x,
+                    width,
+                    theme::gold(),
+                    theme::surface(),
+                    theme::border(),
+                ),
+                width,
+            ));
+        }
+    });
+    score
+}
+
+fn metadata(page: &AnimePage) -> String {
+    let mut fields = vec![
+        page.format
+            .map_or_else(|| kind_name(page), format_name)
+            .to_owned(),
+    ];
+    let manga = page.media_type == Some(MediaKind::Manga);
+    if !manga && let Some(year) = page.season_year {
+        fields.push(year.to_string());
+    }
+    let mut count = |count: Option<i32>, unit: &str| {
+        if let Some(count) = count.filter(|&count| count > 0) {
+            fields.push(format!("{count} {unit}"));
+        }
+    };
+    if manga {
+        count(page.chapters, "ch");
+        count(page.volumes, "vol");
+    } else {
+        count(page.episodes, "ep");
+    }
+    fields.join(" · ")
+}
+
+fn badge(
+    ui: &mut Ui,
+    text: &str,
+    x: f32,
+    width: f32,
+    ink: Color,
+    fill: Color,
+    edge: Color,
+) -> NodeId {
+    let mut frame = Frame::new(Size::Px(width), Size::Px(24.0), fill)
+        .at(Vec2::new(x, BADGE_INSET))
         .radius(5)
-        .border(1.0, theme::border());
-    frame.geometry.layer = 1;
+        .border(1.0, edge);
+    frame.geometry.layer = 2;
     let node = ui.frame(frame);
     ui.child_of(node, |ui| {
         theme::text(text)
             .font_size(12.0)
-            .color(color)
-            .centered(true)
+            .color(ink)
             .at(Vec2::new(0.0, 4.0))
+            .centered(true)
             .selectable(false)
             .build(ui);
     });
@@ -136,11 +267,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn card_metadata_uses_media_specific_totals() {
+        let mut page = AnimePage {
+            media_type: Some(MediaKind::Manga),
+            chapters: Some(80),
+            volumes: Some(8),
+            season_year: Some(2026),
+            episodes: Some(12),
+            ..Default::default()
+        };
+        assert_eq!(metadata(&page), "Manga · 80 ch · 8 vol");
+        page.media_type = Some(MediaKind::Anime);
+        assert_eq!(metadata(&page), "Anime · 2026 · 12 ep");
+    }
+
+    #[test]
     fn result_cards_keep_a_consistent_cover_ratio_at_multiple_widths() {
         for window in [960.0, 1099.0, 1100.0, 1280.0, 1920.0] {
             let width = initial_grid_width(window);
             assert!(width >= MIN_WIDTH);
-            assert!(((height(width) - 89.0) / (width - 2.0 * INSET) - 1.42).abs() < 0.001);
+            assert!(((height(width) - CARD_CHROME) / (width - 2.0 * INSET) - 1.42).abs() < 0.001);
         }
     }
 }

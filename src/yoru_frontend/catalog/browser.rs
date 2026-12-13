@@ -12,16 +12,23 @@ use yoru::{
     NodeId, Ui,
     layout::{GridLayout, StackLayout},
     utils::{Size, Vec2},
-    widgets::{Button, ButtonStyle, DropdownHandle, ScrollArea},
+    widgets::{DropdownHandle, ScrollArea},
 };
 use zanui::backend::{cache::MediaKind, settings::Settings};
+
+use crate::yoru_frontend::controls::Button;
 
 use super::{
     Context, PageTarget, Route, action, feed, heading,
     home::{panel, space},
     label, replace, slot, wrapped,
 };
-use crate::yoru_frontend::{CLEAR, chrome::page_inset, modal};
+use crate::yoru_frontend::{chrome::page_inset, modal};
+
+mod history;
+mod presets;
+
+pub(in crate::yoru_frontend) use history::{clear_history, recent_searches, restore_search};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -39,10 +46,23 @@ pub(super) enum Order {
     Newest,
 }
 
-#[derive(Clone)]
-pub(super) struct Criteria {
+impl Order {
+    fn sort(self) -> MediaSort {
+        match self {
+            Self::Relevance => MediaSort::SearchMatch,
+            Self::Trending => MediaSort::TrendingDesc,
+            Self::TopRated => MediaSort::ScoreDesc,
+            Self::Newest => MediaSort::StartDateDesc,
+            Self::Popular | Self::Upcoming => MediaSort::PopularityDesc,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::yoru_frontend) struct Criteria {
     kind: MediaKind,
     order: Order,
+    sort: Option<MediaSort>,
     query: String,
     tag: String,
     year: Option<i32>,
@@ -59,6 +79,7 @@ impl Criteria {
         Self {
             kind,
             order,
+            sort: None,
             include_adult,
             query: String::new(),
             tag: String::new(),
@@ -92,12 +113,10 @@ impl Criteria {
         let query = self.query.trim();
         let tag = self.tag.trim();
         let anime = self.kind == MediaKind::Anime;
-        let sort = match self.order {
-            Order::Relevance if !query.is_empty() => MediaSort::SearchMatch,
-            Order::Trending => MediaSort::TrendingDesc,
-            Order::TopRated => MediaSort::ScoreDesc,
-            Order::Newest => MediaSort::StartDateDesc,
-            _ => MediaSort::PopularityDesc,
+        let sort = match self.sort.unwrap_or_else(|| self.order.sort()) {
+            MediaSort::SearchMatch if query.is_empty() => MediaSort::PopularityDesc,
+            MediaSort::EpisodesDesc if !anime => MediaSort::ChaptersDesc,
+            sort => sort,
         };
         let include_adult = self.include_adult || self.genre == Some("Hentai");
         FetchMediaOptions {
@@ -135,14 +154,20 @@ struct BrowserState {
     draft: Criteria,
     year_input: String,
     applied: Criteria,
+    recent: Vec<Criteria>,
+    restore_requested: bool,
 }
 
 impl BrowserState {
     fn new(criteria: Criteria) -> Self {
         Self {
             draft: criteria.clone(),
-            year_input: String::new(),
+            year_input: criteria
+                .year
+                .map_or_else(String::new, |year| year.to_string()),
             applied: criteria,
+            recent: Vec::new(),
+            restore_requested: false,
         }
     }
 }
@@ -185,20 +210,43 @@ fn state_for(cx: &Context, mode: Mode) -> Rc<RefCell<BrowserState>> {
     })
 }
 
+pub(in crate::yoru_frontend) fn search_media(cx: &Context) -> MediaKind {
+    state_for(cx, Mode::Search).borrow().draft.kind
+}
+
+pub(in crate::yoru_frontend) fn title_scope(cx: &Context) -> (MediaKind, bool) {
+    let home = cx.navigation.borrow().current() == Route::Home;
+    let state = state_for(cx, Mode::Search);
+    let state = state.borrow();
+    let kind = if home {
+        cx.home.borrow().media()
+    } else {
+        state.draft.kind
+    };
+    let allowed = kind == state.draft.kind
+        && cx.settings.borrow().enable_hentai
+        && (state.draft.include_adult || state.draft.genre == Some("Hentai"));
+    (kind, allowed)
+}
+
 pub(super) fn search(ui: &mut Ui, cx: &Context, query: &str, media: Option<MediaKind>) {
-    let query = query.trim();
-    if query.is_empty() {
-        return;
-    }
     {
         let state = state_for(cx, Mode::Search);
         let mut state = state.borrow_mut();
-        if let Some(media) = media.filter(|&media| state.applied.kind != media) {
-            *state = BrowserState::new(Criteria::feed(media, Order::Relevance, false));
+        let kind = media.unwrap_or(state.draft.kind);
+        if kind != state.draft.kind {
+            state.set_draft(Criteria::feed(kind, Order::Relevance, false));
         }
-        state.draft.query = query.to_owned();
-        state.applied.query = query.to_owned();
+        state.draft.query = query.trim().into();
+        if let Some(year) = parse_year(&state.year_input) {
+            state.draft.year = year;
+            state.apply_search(cx.settings.borrow().enable_hentai);
+        }
     }
+    show_search(ui, cx);
+}
+
+fn show_search(ui: &mut Ui, cx: &Context) {
     ui.blur();
     let already_searching = cx.navigation.borrow().current() == Route::Search;
     if already_searching {
@@ -231,7 +279,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
     let allowed = cx.settings.borrow().enable_hentai;
     {
         let mut state = state.borrow_mut();
-
+        state.restore_requested = false;
         state.draft.normalize_adult(allowed);
         state.applied.normalize_adult(allowed);
     }
@@ -245,6 +293,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
         })
         .scroll_bar(true)
         .build(ui, |_| {});
+    crate::yoru_frontend::drag_scroll::vertical(scroll.root);
     scroll.add(ui, |ui| {
         let view = Browser {
             context: cx.clipped_to(scroll.root),
@@ -257,7 +306,21 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
             results: slot(ui),
         };
         view.build_form(ui);
+        if parse_year(&view.state.borrow().year_input).is_none() {
+            view.invalid_year(ui);
+        }
         view.load(ui, false);
+        if mode == Mode::Search {
+            let form = view.clone();
+            ui.on_update(scroll.root, move |ui, _| {
+                let restore = std::mem::take(&mut form.state.borrow_mut().restore_requested);
+                if restore {
+                    ui.clear_children(form.validation);
+                    ui.set_scroll(form.scroll, Vec2::ZERO);
+                    form.build_form(ui);
+                }
+            });
+        }
         cx.refresh_action(ui, move |ui| {
             ui.set_scroll(view.scroll, Vec2::ZERO);
             view.load(ui, true);
@@ -299,12 +362,16 @@ impl Browser {
         );
     }
 
+    fn invalid_year(&self, ui: &mut Ui) {
+        replace(ui, self.validation, |ui| {
+            label(ui, "Enter a four-digit year or leave it blank.")
+        });
+    }
+
     fn submit(&self, ui: &mut Ui) {
         let parsed = parse_year(&self.state.borrow().year_input);
         let Some(year) = parsed else {
-            replace(ui, self.validation, |ui| {
-                label(ui, "Enter a four-digit year or leave it blank.")
-            });
+            self.invalid_year(ui);
             return;
         };
         let conflicts = {
@@ -324,8 +391,15 @@ impl Browser {
         {
             let mut state = self.state.borrow_mut();
             state.draft.year = year;
-            state.draft.normalize_adult(allowed);
-            state.applied = state.draft.clone();
+            if self.mode == Mode::Search {
+                state.apply_search(allowed);
+                if let Some(bar) = &self.context.navigation.borrow().topbar {
+                    bar.search.set_text(ui, &state.draft.query);
+                }
+            } else {
+                state.draft.normalize_adult(allowed);
+                state.applied = state.draft.clone();
+            }
         }
         ui.clear_children(self.validation);
         ui.set_scroll(self.scroll, Vec2::ZERO);
@@ -369,13 +443,17 @@ impl Browser {
                             [("Anime", MediaKind::Anime), ("Manga", MediaKind::Manga)],
                             draft.kind,
                         );
-                        if self.mode == Mode::Search {
+                        let default_sort = match self.mode {
+                            Mode::Discover => "Chart default",
+                            Mode::Search => "Relevance",
+                        };
+                        if draft.order != Order::Newest {
                             self.select(
                                 ui,
                                 "Sort by",
-                                SEARCH_ORDERS.iter().copied(),
-                                draft.order,
-                                |s, v| s.order = v,
+                                std::iter::once((default_sort, None)).chain(SORTS.iter().copied()),
+                                draft.sort,
+                                |s, v| s.sort = v,
                             );
                         }
                         let genres = std::iter::once(("Any genre", None)).chain(
@@ -434,14 +512,10 @@ impl Browser {
                             season.set_options(ui, choices.iter().map(|(label, _)| *label));
                             season.set_selected(ui, Some(0));
                         });
-                        let statuses = match self.mode {
-                            Mode::Discover => DISCOVER_STATUSES,
-                            Mode::Search => SEARCH_STATUSES,
-                        };
                         self.select(
                             ui,
                             "Release status",
-                            statuses.iter().copied(),
+                            STATUSES.iter().copied(),
                             draft.status,
                             |s, v| s.status = v,
                         );
@@ -453,16 +527,21 @@ impl Browser {
                             148.0,
                             |s, text| s.year_input = text,
                         );
+                        let mut scores = vec![0, 60, 70, 80, 90];
+                        if let Err(index) = scores.binary_search(&draft.minimum_score) {
+                            scores.insert(index, draft.minimum_score);
+                        }
                         self.select(
                             ui,
                             "Minimum score",
-                            [
-                                ("Any score", 0),
-                                ("60%", 60),
-                                ("70%", 70),
-                                ("80%", 80),
-                                ("90%", 90),
-                            ],
+                            scores.into_iter().map(|score| {
+                                let text = if score == 0 {
+                                    "Any score".into()
+                                } else {
+                                    format!("{score}%")
+                                };
+                                (text, score)
+                            }),
                             draft.minimum_score,
                             |s, v| s.minimum_score = v,
                         );
@@ -487,23 +566,32 @@ impl Browser {
                         })
                         .build(ui);
                 }
-                super::row(ui, |ui| {
-                    let view = self.clone();
-                    let title = if self.mode == Mode::Search {
-                        "Search"
-                    } else {
-                        "Apply filters"
-                    };
-                    modal::primary(title, 126.0)
-                        .on_click(move |ui| view.submit(ui))
-                        .build(ui);
-                    let view = self.clone();
-                    action(ui, "Reset filters", 126.0, move |ui| {
-                        *view.state.borrow_mut() = BrowserState::new(Criteria::for_mode(view.mode));
-                        view.build_form(ui);
-                        view.submit(ui);
-                    });
-                });
+                ui.grid(
+                    GridLayout::new(Size::Fill, Size::Auto)
+                        .min_cell(126.0)
+                        .gap(8.0),
+                    |ui| {
+                        let view = self.clone();
+                        let title = if self.mode == Mode::Search {
+                            "Search"
+                        } else {
+                            "Apply filters"
+                        };
+                        modal::primary(title, 126.0)
+                            .on_click(move |ui| view.submit(ui))
+                            .build(ui);
+                        let view = self.clone();
+                        action(ui, "Reset filters", 126.0, move |ui| {
+                            view.state
+                                .borrow_mut()
+                                .set_draft(Criteria::for_mode(view.mode));
+                            view.build_form(ui);
+                            view.submit(ui);
+                        });
+                        let view = self.clone();
+                        action(ui, "Saved filters", 126.0, move |ui| view.saved_filters(ui));
+                    },
+                );
             });
         });
     }
@@ -526,29 +614,13 @@ impl Browser {
                         let active = draft.order == order;
                         let view = self.clone();
                         Button::new(name, 90.0, 34.0)
-                            .style(ButtonStyle {
-                                background: if active {
-                                    theme::surface().lerp(theme::accent(), 0.16)
-                                } else {
-                                    CLEAR
-                                },
-                                text: if active {
-                                    theme::accent()
-                                } else {
-                                    theme::muted()
-                                },
-                                border_color: if active {
-                                    theme::alpha(theme::accent(), 130)
-                                } else {
-                                    theme::border()
-                                },
-                                ..theme::button()
-                            })
+                            .style(theme::segment(active))
                             .on_click(move |ui| {
                                 if !active {
                                     {
                                         let mut state = view.state.borrow_mut();
                                         state.draft.order = order;
+                                        state.draft.sort = None;
                                         state.draft.status = None;
                                     }
                                     view.build_form(ui);
@@ -566,12 +638,22 @@ impl Browser {
         &self,
         ui: &mut Ui,
         name: &str,
-        options: impl IntoIterator<Item = (&'static str, T)>,
+        options: impl IntoIterator<Item = (impl Into<String>, T)>,
         selected: T,
         apply: impl Fn(&mut Criteria, T) + 'static,
     ) -> DropdownHandle {
-        let options = options.into_iter().collect::<Vec<_>>();
-        let handle = choice(ui, name, options.iter().copied(), selected);
+        let options: Vec<(String, T)> = options
+            .into_iter()
+            .map(|(label, value)| (label.into(), value))
+            .collect();
+        let handle = choice(
+            ui,
+            name,
+            options
+                .iter()
+                .map(|(label, value)| (label.as_str(), *value)),
+            selected,
+        );
         let state = self.state.clone();
         handle.set_on_change(move |_, index| {
             if let Some((_, value)) = options.get(index) {
@@ -610,10 +692,13 @@ impl Browser {
 fn choice<T: Copy + PartialEq>(
     ui: &mut Ui,
     name: &str,
-    options: impl IntoIterator<Item = (&'static str, T)>,
+    options: impl IntoIterator<Item = (impl Into<String>, T)>,
     selected: T,
 ) -> DropdownHandle {
-    let (names, values): (Vec<_>, Vec<_>) = options.into_iter().unzip();
+    let (names, values): (Vec<String>, Vec<_>) = options
+        .into_iter()
+        .map(|(label, value)| (label.into(), value))
+        .unzip();
     let selected = values
         .iter()
         .position(|value| *value == selected)
@@ -684,21 +769,17 @@ const DISCOVER_ORDERS: &[(&str, Order)] = &[
     ("Upcoming", Order::Upcoming),
     ("Newest", Order::Newest),
 ];
-const SEARCH_ORDERS: &[(&str, Order)] = &[
-    ("Relevance", Order::Relevance),
-    ("Trending", Order::Trending),
-    ("Popular", Order::Popular),
-    ("Top rated", Order::TopRated),
-    ("Newest", Order::Newest),
+const SORTS: &[(&str, Option<MediaSort>)] = &[
+    ("Popular", Some(MediaSort::PopularityDesc)),
+    ("Top rated", Some(MediaSort::ScoreDesc)),
+    ("Trending", Some(MediaSort::TrendingDesc)),
+    ("Most favorites", Some(MediaSort::FavouritesDesc)),
+    ("Newest", Some(MediaSort::StartDateDesc)),
+    ("Oldest", Some(MediaSort::StartDate)),
+    ("Title", Some(MediaSort::TitleRomaji)),
+    ("Most episodes / chapters", Some(MediaSort::EpisodesDesc)),
 ];
-const DISCOVER_STATUSES: &[(&str, Option<MediaStatus>)] = &[
-    ("Any status", None),
-    ("Releasing", Some(MediaStatus::Releasing)),
-    ("Finished", Some(MediaStatus::Finished)),
-    ("Hiatus", Some(MediaStatus::Hiatus)),
-    ("Cancelled", Some(MediaStatus::Cancelled)),
-];
-const SEARCH_STATUSES: &[(&str, Option<MediaStatus>)] = &[
+const STATUSES: &[(&str, Option<MediaStatus>)] = &[
     ("Any status", None),
     ("Releasing", Some(MediaStatus::Releasing)),
     ("Finished", Some(MediaStatus::Finished)),

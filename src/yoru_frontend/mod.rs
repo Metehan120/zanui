@@ -4,12 +4,18 @@ mod artwork;
 mod calendar;
 mod catalog;
 mod chrome;
+mod controls;
+mod drag_scroll;
+mod i18n;
 mod modal;
 mod motion;
+mod notifications;
 mod people;
 mod reader;
+mod switcher;
 mod theme;
 mod topbar;
+mod welcome;
 mod workspace;
 
 use std::{
@@ -24,6 +30,7 @@ use std::{
     time::Duration,
 };
 
+use controls::Button;
 use tokio::{runtime::Runtime, sync::oneshot};
 use yoru::{
     App, NodeId, Ui, Waker,
@@ -31,7 +38,7 @@ use yoru::{
     layout::StackLayout,
     raw_elements::frame::Frame,
     utils::{Color, Size},
-    widgets::{Button, ScrollArea},
+    widgets::ScrollArea,
 };
 use zanui::backend::{
     cache::storage::APP_STORAGE,
@@ -84,6 +91,8 @@ struct Context {
     home: Rc<RefCell<catalog::HomeState>>,
     artwork: Rc<RefCell<artwork::Artwork>>,
     modals: modal::Host,
+    notifications: notifications::Notifications,
+    recent: Rc<RefCell<Vec<zanui::backend::cache::AnimePage>>>,
     clips: Vec<NodeId>,
 }
 
@@ -171,7 +180,7 @@ impl Context {
         if let Some(refresh) = refresh {
             ui.clear_children(refresh);
             ui.child_of(refresh, |ui| {
-                topbar::button("↻ Refresh", 86.0)
+                topbar::button(&format!("↻ {}", i18n::tr("refresh")), 100.0)
                     .on_click(callback)
                     .build(ui);
             });
@@ -183,6 +192,7 @@ impl Context {
         let (route, parent) = {
             let nav = self.navigation.borrow();
             let route = nav.current();
+            theme::set_glass_controls(control_glass(route, &self.settings.borrow()));
             if let Some(bar) = &nav.topbar {
                 bar.update(ui, self, &nav);
             }
@@ -191,7 +201,9 @@ impl Context {
             (route, nav.parent)
         };
         self.style_tabs(ui);
+
         ui.clear_children(parent);
+        drag_scroll::prune(ui);
         if let Some(pending) = self.pending.upgrade() {
             pending
                 .borrow_mut()
@@ -199,6 +211,7 @@ impl Context {
         }
         let mut cx = self.clone();
         cx.clips.clear();
+
         let mut page = parent;
         ui.child_of(parent, |ui| {
             page = ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR));
@@ -333,6 +346,9 @@ fn setup(
         runtime.clone(),
         waker.clone(),
     )));
+    i18n::apply(settings.ui_language);
+    controls::set_motion(settings.motion);
+    theme::set_glass_controls(settings.onboarding_complete && settings.glass_home_page);
     let settings = Rc::new(RefCell::new(settings));
     let motion_settings = settings.clone();
     let redraw = artwork.clone();
@@ -345,6 +361,7 @@ fn setup(
                 jobs.borrow_mut().push(job);
             }
         }
+        controls::set_motion(motion_settings.borrow().motion);
         redraw.borrow_mut().update(ui, &motion_settings);
     });
 
@@ -369,13 +386,16 @@ fn setup(
             });
             let cx = Context {
                 runtime,
-                settings,
+                settings: settings.clone(),
                 waker,
                 artwork,
                 home: Default::default(),
-                modals: modal::Host::new(root),
+                modals: modal::Host::new(root).with_settings(settings.clone()),
+                notifications: notifications::Notifications::new(root, settings),
+                recent: Default::default(),
                 pending: Rc::downgrade(&pending),
                 clips: Vec::new(),
+
                 navigation: Rc::new(RefCell::new(Navigation {
                     parent,
                     rail: rail_root,
@@ -385,12 +405,24 @@ fn setup(
                     cursor: 0,
                 })),
             };
+            let modals = cx.modals.clone();
+            drag_scroll::install(ui, move || modals.is_open());
+            workspace::sync::start(&cx);
+            if let Some(notice) = &notice {
+                cx.notifications.push(ui, "Settings", notice.as_str());
+            }
             let bar = topbar::TopBar::build(ui, &cx, bar_root);
             cx.navigation.borrow_mut().topbar = Some(bar);
             build_rail(ui, &cx, rail_root, width);
             let resize = cx.clone();
             let mut last_width = width;
             ui.on_resize(move |ui, size| {
+                {
+                    let navigation = resize.navigation.borrow();
+                    if let Some(bar) = &navigation.topbar {
+                        bar.resize(ui, size.x(), &navigation);
+                    }
+                }
                 let width = rail_width(size.x());
                 if width == last_width {
                     return;
@@ -416,7 +448,13 @@ fn setup(
                 // SAFETY: only reads the OS preference; Yoru still owns the window.
                 let is_light = unsafe { ui.raw_window() }.and_then(|window| window.theme())
                     == Some(yoru::winit::window::Theme::Light);
-                if !theme::apply(theme::resolve(&theme_context.settings.borrow(), is_light)) {
+                let settings = theme_context.settings.borrow();
+                let palette_changed = theme::apply(theme::resolve(&settings, is_light));
+                let language_changed = i18n::apply(settings.ui_language);
+                let control_surface_changed =
+                    theme::set_glass_controls(control_glass(route, &settings));
+                drop(settings);
+                if !palette_changed && !language_changed && !control_surface_changed {
                     return;
                 }
                 for (node, color) in [
@@ -455,7 +493,15 @@ fn setup(
                     return;
                 }
                 match &event.logical_key {
-                    Key::Character(key) if key.eq_ignore_ascii_case("k") => {
+                    Key::Character(key)
+                        if key.eq_ignore_ascii_case("k") && !event.repeat && !ui.shift() =>
+                    {
+                        let route = keys.navigation.borrow().current();
+                        if !matches!(route, Route::Reader(_) | Route::ManualReader(_)) {
+                            switcher::open(ui, &keys);
+                        }
+                    }
+                    Key::Character(key) if key.eq_ignore_ascii_case("k") && ui.shift() => {
                         let route = keys.navigation.borrow().current();
                         if matches!(route, Route::Reader(_) | Route::ManualReader(_)) {
                             keys.navigate(ui, Route::Search);
@@ -469,7 +515,9 @@ fn setup(
                     _ => (),
                 }
             });
-            cx.mount(ui);
+            if !welcome::show(ui, &cx) {
+                cx.mount(ui);
+            }
         });
     });
 }
@@ -487,7 +535,6 @@ fn style_rail(ui: &mut Ui, rail: NodeId, route: Route, width: f32) {
 }
 
 fn build_rail(ui: &mut Ui, cx: &Context, root: NodeId, width: f32) {
-    use yoru::layout::Align;
     cx.navigation.borrow_mut().tabs.clear();
     ui.child_of(root, |ui| {
         ui.stack(
@@ -495,62 +542,43 @@ fn build_rail(ui: &mut Ui, cx: &Context, root: NodeId, width: f32) {
                 .padding(16.0)
                 .gap(8.0),
             |ui| {
-                ui.stack(
-                    StackLayout::horizontal(Size::Fill, Size::Px(60.0))
-                        .gap(8.0)
-                        .align(Align::Center),
-                    |ui| {
-                        let logo = theme::logo();
-                        let badge =
-                            ui.frame(Frame::new(Size::Px(32.0), Size::Px(32.0), logo).radius(9));
-                        ui.child_of(badge, |ui| {
-                            theme::text("Z")
-                                .font_size(22.0)
-                                .height(Size::Fill)
-                                .centered(true)
-                                .color(theme::on_color(logo))
-                                .selectable(false)
-                                .build(ui);
-                        });
-                        column(ui, |ui| {
-                            theme::text("ZANUI").font_size(20.0).bold().build(ui);
-                            quiet(ui, "A little more anime");
-                        });
-                    },
-                );
+                chrome::logo(ui);
                 let width = width - 32.0;
-                let tab = |ui: &mut Ui, route, name| {
-                    let tab = chrome::Tab::build(ui, cx, route, name, width);
+                ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
+                let tab = |ui: &mut Ui, route, width| {
+                    let tab = chrome::Tab::build(ui, cx, route, width);
                     cx.navigation.borrow_mut().tabs.push(tab);
                 };
                 ScrollArea::new(Size::Fill, Size::Fill)
                     .gap(4.0)
                     .build(ui, |ui| {
-                        quiet(ui, "EXPLORE");
-                        for (route, name) in [
-                            (Route::Home, "Home"),
-                            (Route::Discover, "Discover"),
-                            (Route::Search, "Search"),
-                            (Route::Calendar, "Airing Calendar"),
-                            (Route::Characters, "Characters"),
-                            (Route::Studios, "Studios"),
+                        quiet(ui, i18n::tr("explore"));
+                        for route in [
+                            Route::Home,
+                            Route::Discover,
+                            Route::Search,
+                            Route::Characters,
+                            Route::Studios,
+                            Route::Calendar,
                         ] {
-                            tab(ui, route, name);
+                            tab(ui, route, width);
                         }
-                        ui.frame(Frame::new(Size::Fill, Size::Px(8.0), CLEAR));
-                        quiet(ui, "YOUR COLLECTION");
-                        for (route, name) in [
-                            (Route::Library, "My Library"),
-                            (Route::ManualLibrary, "Manual Library"),
-                            (Route::Statistics, "Statistics"),
-                        ] {
-                            tab(ui, route, name);
+                        ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
+                        quiet(ui, i18n::tr("your_collection"));
+                        for route in [Route::Library, Route::ManualLibrary, Route::Statistics] {
+                            tab(ui, route, width);
                         }
                     });
                 ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
-                tab(ui, Route::Settings, "Settings");
-                tab(ui, Route::Account, "Account & Sync");
-                quiet(ui, "DATA & ARTWORK BY ANILIST");
+                tab(ui, Route::Settings, width);
+                ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Auto).gap(4.0),
+                    |ui| {
+                        tab(ui, Route::Account, width - 42.0);
+                        chrome::notification_button(ui, &cx.notifications, &cx.modals);
+                    },
+                );
+                quiet(ui, i18n::tr("data_artwork_by_anilist"));
             },
         );
     });
@@ -569,7 +597,15 @@ fn action(ui: &mut Ui, title: &str, width: f32, callback: impl FnMut(&mut Ui) + 
 }
 
 fn action_button(title: &str, width: f32) -> Button {
-    Button::new(title, width, 34.0).style(theme::button())
+    Button::new(title, width, theme::ACTION_HEIGHT)
+}
+
+fn control_glass(route: Route, settings: &Settings) -> bool {
+    match route {
+        Route::Reader(_) | Route::ManualReader(_) => false,
+        Route::Detail(_) => true,
+        _ => settings.onboarding_complete && settings.glass_home_page,
+    }
 }
 
 fn label(ui: &mut Ui, text: &str) {

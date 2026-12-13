@@ -451,6 +451,23 @@ impl View {
         self.nodes.contains_key(&page)
     }
 
+    pub(super) fn activity(&self, ui: &Ui) -> Option<bool> {
+        let scroll = ui.scroll_of(self.viewport).unwrap_or(Vec2::ZERO);
+        let bottom = scroll.y() + self.size.y();
+        let mut visible = false;
+        for page in self.visible.clone().filter(|&page| self.has(page)) {
+            let placement = self.placement(page);
+            let end = placement.at.y() + placement.size.y();
+            if placement.at.y() < bottom && end > scroll.y() {
+                visible = true;
+                if page + 1 == self.count && end <= bottom + 1.0 {
+                    return Some(true);
+                }
+            }
+        }
+        visible.then_some(false)
+    }
+
     pub(super) fn install(
         &mut self,
         ui: &mut Ui,

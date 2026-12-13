@@ -11,6 +11,47 @@ use zanui::backend::{
 
 use super::store::{OnlineResume, blocking};
 
+mod buffer;
+pub(super) use buffer::Buffer;
+
+pub(in crate::yoru_frontend) mod provider_preferences {
+    use std::cell::Cell;
+
+    // The single Yoru UI thread owns these session-only preferences.
+    thread_local! {
+        static ALL_AGES_ONLY: Cell<bool> = const { Cell::new(true) };
+        static DOWNLOAD_AHEAD: Cell<bool> = const { Cell::new(true) };
+    }
+
+    pub(in crate::yoru_frontend) fn all_ages_only() -> bool {
+        ALL_AGES_ONLY.get()
+    }
+
+    pub(in crate::yoru_frontend) fn set_all_ages_only(enabled: bool) {
+        ALL_AGES_ONLY.set(enabled);
+    }
+
+    pub(in crate::yoru_frontend) fn download_ahead() -> bool {
+        DOWNLOAD_AHEAD.get()
+    }
+
+    pub(in crate::yoru_frontend) fn set_download_ahead(enabled: bool) {
+        DOWNLOAD_AHEAD.set(enabled);
+    }
+
+    #[test]
+    fn provider_preferences_default_on_and_respect_session_changes() {
+        assert!(all_ages_only());
+        assert!(download_ahead());
+        set_all_ages_only(false);
+        set_download_ahead(false);
+        assert!(!all_ages_only());
+        assert!(!download_ahead());
+        set_all_ages_only(true);
+        set_download_ahead(true);
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Choice {
     pub(super) id: String,
@@ -74,9 +115,13 @@ async fn verified(id: &str) -> Result<MangaPlugin, String> {
     .await
 }
 
-pub(super) async fn search(provider: Choice, query: String) -> Result<Browse, String> {
+pub(super) async fn search(
+    provider: Choice,
+    query: String,
+    all_ages_only: bool,
+) -> Result<Browse, String> {
     let plugin = verified(&provider.id).await?;
-    let titles = titles(&plugin, &query).await?;
+    let titles = titles(&plugin, &query, all_ages_only).await?;
     Ok(Browse::Titles { provider, titles })
 }
 
@@ -100,15 +145,15 @@ pub(super) async fn resolve(
     resolve_with(&plugin, provider, title, chapters, chapter).await
 }
 
-pub(super) async fn resume(saved: OnlineResume) -> Result<Browse, String> {
+pub(super) async fn resume(saved: OnlineResume, all_ages_only: bool) -> Result<Browse, String> {
     let plugin = verified(&saved.provider_id).await?;
-    // A bookmark never bypasses current verification or the all-ages filter.
-    let title = titles(&plugin, &saved.title)
+    // A bookmark never bypasses current verification or the catalog filter.
+    let title = titles(&plugin, &saved.title, all_ages_only)
         .await?
         .iter()
         .find(|row| row.id == saved.title_id)
         .cloned()
-        .ok_or("The saved title is no longer available in all-ages results")?;
+        .ok_or("The saved title is no longer available with the current catalog filter")?;
     let chapters = chapters(&plugin, &title.id).await?;
     let chapter = chapters
         .iter()
@@ -122,9 +167,17 @@ pub(super) async fn resume(saved: OnlineResume) -> Result<Browse, String> {
     resolve_with(&plugin, provider, title, chapters, chapter).await
 }
 
-async fn titles(plugin: &MangaPlugin, query: &str) -> Result<Arc<[Choice]>, String> {
+async fn titles(
+    plugin: &MangaPlugin,
+    query: &str,
+    all_ages_only: bool,
+) -> Result<Arc<[Choice]>, String> {
     let titles = plugin
-        .search_online_filtered(query, plugin.manifest().catalog_host.as_deref(), true)
+        .search_online_filtered(
+            query,
+            plugin.manifest().catalog_host.as_deref(),
+            all_ages_only,
+        )
         .await?;
     choices(
         titles.into_iter().map(|row| Choice {

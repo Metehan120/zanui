@@ -1,0 +1,364 @@
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    time::Duration,
+};
+
+use anilist_moe::{
+    endpoints::media::FetchMediaOptions,
+    enums::media::{MediaSort, MediaType},
+};
+use xxhash_rust::const_xxh64::xxh64;
+use yoru::{NodeId, Ui, utils::Size};
+use zanui::backend::{
+    anilist::ANILIST_CLIENT,
+    cache::{AnimePage, MediaKind, recommendation_candidates, storage::now},
+    library::{Library, ListStatus},
+};
+
+use super::{Context, Update, action, cache_first, cards, label, media_id, replace, slot};
+use crate::yoru_frontend::theme;
+
+use super::{
+    feed::rail::{POSTER_GAP, POSTER_WIDTH, Rail},
+    home::space,
+};
+
+const INTERVAL: Duration = Duration::from_secs(600);
+const PICK_COUNT: usize = 10;
+const DISCOVERY_PAGES: i32 = 5;
+
+type Taste = BTreeMap<String, u64>;
+
+pub(super) fn mount(ui: &mut Ui, cx: &Context, root: NodeId, library: &Library) {
+    let profile = taste(library);
+    let Some((key, _)) = profile.iter().max_by_key(|(_, weight)| *weight) else {
+        return;
+    };
+    let Some(genre) = library
+        .entries
+        .iter()
+        .filter(|entry| !entry.is_manga())
+        .flat_map(|entry| &entry.genres)
+        .map(|genre| genre.trim())
+        .find(|genre| genre.eq_ignore_ascii_case(key))
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    replace(ui, root, |ui| {
+        let view = Picks {
+            cx: cx.clone(),
+            profile: Rc::new(profile),
+            genre,
+            saved: Rc::new(library.entries.iter().map(|entry| entry.media_id).collect()),
+            header: slot(ui),
+            status: slot(ui),
+            results: slot(ui),
+            state: Rc::default(),
+        };
+        view.load(ui, false);
+    });
+}
+
+#[derive(Clone)]
+struct Picks {
+    cx: Context,
+    profile: Rc<Taste>,
+    genre: String,
+    saved: Rc<BTreeSet<u32>>,
+    header: NodeId,
+    status: NodeId,
+    results: NodeId,
+    state: Rc<RefCell<State>>,
+}
+
+#[derive(Default)]
+struct State {
+    batch: i32,
+    busy: bool,
+    ids: Vec<usize>,
+    timer: Option<yoru::TaskId>,
+    offset: f32,
+}
+
+impl Picks {
+    fn load(&self, ui: &mut Ui, force: bool) {
+        let (page, previous, seed) = {
+            let mut state = self.state.borrow_mut();
+            if state.busy {
+                return;
+            }
+            if let Some(timer) = state.timer.take() {
+                ui.cancel(timer);
+            }
+            state.busy = true;
+            state.batch = state.batch % DISCOVERY_PAGES + 1;
+            let seed = xxh64(&state.batch.to_le_bytes(), now() / INTERVAL.as_secs());
+            (
+                state.batch,
+                state.ids.iter().copied().collect::<BTreeSet<_>>(),
+                seed,
+            )
+        };
+        self.header(ui);
+        replace(ui, self.status, |ui| {
+            label(ui, "Fetching anime from AniList…")
+        });
+
+        let genre = self.genre.clone();
+        let view = self.clone();
+        let mut cached = Vec::new();
+        cache_first(
+            ui,
+            &self.cx,
+            self.status,
+            async { recommendation_candidates().await.ok() },
+            async move {
+                let options = FetchMediaOptions {
+                    media_type: Some(MediaType::Anime),
+                    is_adult: Some(false),
+                    sort: Some(vec![MediaSort::TrendingDesc].into()),
+                    genre: Some(genre.into()),
+                    page: Some(page),
+                    per_page: Some(24),
+                    ..Default::default()
+                };
+                let response = if force {
+                    ANILIST_CLIENT.refresh_media(&options).await
+                } else {
+                    ANILIST_CLIENT.fetch_media(&options).await
+                };
+                response
+                    .map(|page| page.items)
+                    .map_err(|error| error.to_string())
+            },
+            move |ui, update| match update {
+                Update::Preview(pages) => {
+                    cached = pages;
+                    if view.state.borrow().ids.is_empty() {
+                        let picks =
+                            rank(cached.iter(), &view.profile, &view.saved, &previous, seed);
+                        view.install(ui, picks);
+                    }
+                }
+                Update::Finished(result) => {
+                    let failed = result.is_err();
+                    let fresh = result.unwrap_or_default();
+                    let picks = rank(
+                        fresh.iter().chain(cached.iter()),
+                        &view.profile,
+                        &view.saved,
+                        &previous,
+                        seed,
+                    );
+                    if !picks.is_empty() || !failed {
+                        view.install(ui, picks);
+                    }
+                    let empty = view.state.borrow().ids.is_empty();
+                    replace(ui, view.status, |ui| match (failed, empty) {
+                        (true, true) => {
+                            label(ui, "Couldn’t reach AniList and found no cached picks.")
+                        }
+                        (true, false) => {
+                            label(ui, "Couldn’t reach AniList. Showing available picks.")
+                        }
+                        (false, true) => label(ui, "No matching anime yet. Try Refresh picks."),
+                        _ => (),
+                    });
+                    view.state.borrow_mut().busy = false;
+                    view.header(ui);
+                    let reload = view.clone();
+                    let timer = ui.after(view.header, INTERVAL, move |ui, _| {
+                        reload.state.borrow_mut().timer = None;
+                        reload.load(ui, true);
+                    });
+                    view.state.borrow_mut().timer = Some(timer);
+                }
+            },
+        );
+    }
+
+    fn header(&self, ui: &mut Ui) {
+        replace(ui, self.header, |ui| {
+            super::row(ui, |ui| {
+                theme::text("Recommended for you")
+                    .font_size(23.0)
+                    .bold()
+                    .selectable(false)
+                    .build(ui);
+                if !self.state.borrow().busy {
+                    let view = self.clone();
+                    action(ui, "Refresh picks", 108.0, move |ui| view.load(ui, true));
+                }
+            });
+            label(
+                ui,
+                "Anime that match your favorite genres, refreshed every 10 minutes.",
+            );
+            space(ui, 18.0);
+        });
+    }
+
+    fn install(&self, ui: &mut Ui, picks: Vec<&AnimePage>) {
+        let ids: Vec<_> = picks.iter().map(|page| page.id).collect();
+        if ids == self.state.borrow().ids {
+            return;
+        }
+        self.state.borrow_mut().ids = ids;
+        replace(ui, self.results, |ui| {
+            if picks.is_empty() {
+                return;
+            }
+            let fades = !self.cx.settings.borrow().glass_home_page;
+            let rail = Rail::mount(ui, &self.cx, cards::height(POSTER_WIDTH), POSTER_GAP, fades);
+            let cx = rail.context(&self.cx);
+            rail.viewport.add(ui, |ui| {
+                for page in picks {
+                    cards::mount(ui, &cx, page, Size::Px(POSTER_WIDTH), POSTER_WIDTH);
+                }
+            });
+            rail.restore(ui, self.state.borrow().offset);
+            let state = self.state.clone();
+            ui.on_update(rail.viewport.root, move |ui, _| {
+                if let Some(g) = rail.metrics(ui)
+                    && g.extent > 0.0
+                {
+                    state.borrow_mut().offset = g.offset;
+                }
+            });
+            space(ui, 30.0);
+        });
+    }
+}
+
+fn genres(values: &[String]) -> BTreeSet<String> {
+    values
+        .iter()
+        .map(|genre| genre.trim().to_ascii_lowercase())
+        .filter(|genre| !genre.is_empty())
+        .collect()
+}
+
+fn taste(library: &Library) -> Taste {
+    let mut profile = Taste::new();
+    for entry in &library.entries {
+        let finished = matches!(entry.status, ListStatus::Completed | ListStatus::Repeating);
+        if entry.is_manga()
+            || entry.status == ListStatus::Dropped
+            || (!entry.favorite
+                && (!finished && entry.progress == 0 || (0.0 < entry.score && entry.score < 5.0)))
+        {
+            continue;
+        }
+        let weight = 1
+            + u64::from(finished)
+            + 2 * u64::from(entry.score >= 8.0)
+            + 4 * u64::from(entry.favorite);
+        for genre in genres(&entry.genres) {
+            *profile.entry(genre).or_default() += weight;
+        }
+    }
+    profile
+}
+
+fn rank<'a>(
+    pages: impl IntoIterator<Item = &'a AnimePage>,
+    profile: &Taste,
+    saved: &BTreeSet<u32>,
+    previous: &BTreeSet<usize>,
+    seed: u64,
+) -> Vec<&'a AnimePage> {
+    let mut seen = BTreeSet::new();
+    let mut ranked = Vec::new();
+    for page in pages {
+        let Some(id) = media_id(page.id) else {
+            continue;
+        };
+        if saved.contains(&id)
+            || page.media_type != Some(MediaKind::Anime)
+            || page.is_adult != Some(false)
+            || !seen.insert(id)
+        {
+            continue;
+        }
+        let mut matched: Vec<_> = genres(&page.genres)
+            .iter()
+            .filter_map(|genre| profile.get(genre).copied())
+            .collect();
+        matched.sort_unstable_by(|a, b| b.cmp(a));
+        let affinity: u64 = matched.into_iter().take(3).sum();
+        if affinity == 0 {
+            continue;
+        }
+        let jitter = xxh64(&id.to_le_bytes(), seed) % 51;
+        let multiplier = if previous.contains(&page.id) { 75 } else { 100 };
+        ranked.push((
+            u128::from(affinity) * u128::from(100 + jitter) * multiplier,
+            page,
+        ));
+    }
+    ranked.sort_unstable_by_key(|(weight, page)| (std::cmp::Reverse(*weight), page.id));
+    ranked
+        .into_iter()
+        .take(PICK_COUNT)
+        .map(|(_, page)| page)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zanui::backend::library::Entry;
+
+    fn item(id: usize, genre: &str) -> AnimePage {
+        AnimePage {
+            id,
+            media_type: Some(MediaKind::Anime),
+            is_adult: Some(false),
+            genres: vec![genre.into()],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn favorite_taste_counts_genres_once_and_dislikes_do_not_shape_it() {
+        let mut favorite = Entry::from_page(&item(1, " Action "));
+        favorite.favorite = true;
+        favorite.genres.push("ACTION".into());
+        let mut disliked = Entry::from_page(&item(2, "Drama"));
+        disliked.score = 4.0;
+        disliked.status = ListStatus::Completed;
+        let library = Library {
+            entries: vec![favorite, disliked],
+            ..Default::default()
+        };
+        assert_eq!(taste(&library), Taste::from([("action".into(), 5)]));
+    }
+
+    #[test]
+    fn picks_filter_saved_unrelated_and_unverified_adult_media_and_deduplicate() {
+        let mut unknown = item(2, "Action");
+        unknown.is_adult = None;
+        let mut manga = item(3, "Action");
+        manga.media_type = Some(MediaKind::Manga);
+        let pages = [
+            item(1, "Action"),
+            unknown,
+            manga,
+            item(4, "Comedy"),
+            item(5, "Action"),
+            item(5, "Action"),
+        ];
+        let picks = rank(
+            &pages,
+            &Taste::from([("action".into(), 2)]),
+            &BTreeSet::from([1]),
+            &BTreeSet::new(),
+            12,
+        );
+        assert_eq!(picks.iter().map(|page| page.id).collect::<Vec<_>>(), [5]);
+        assert!(std::ptr::eq(picks[0], &pages[4]));
+    }
+}

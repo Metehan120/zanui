@@ -13,7 +13,7 @@ use yoru::{
     layout::{Align, GridLayout, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Cursor, Size, Vec2},
-    widgets::{Button, ScrollArea, ScrollAreaHandle},
+    widgets::{ScrollArea, ScrollAreaHandle},
 };
 use zanui::backend::{
     cache::{ImageType, storage::now},
@@ -22,7 +22,9 @@ use zanui::backend::{
     week,
 };
 
-use super::{CLEAR, Context, Route, action, heading, label, row, theme};
+use crate::yoru_frontend::controls::Button;
+
+use super::{CLEAR, Context, Route, action, heading, label, motion, row, theme};
 
 const DAY_WIDTH: f32 = 108.0;
 const CELL_HEIGHT: f32 = 100.0;
@@ -135,6 +137,7 @@ impl Calendar {
                 .gap(8.0)
                 .scroll_bar(true)
                 .build(ui, |_| {});
+            crate::yoru_frontend::drag_scroll::vertical(area.root);
             let scope = self.selection.get().scope;
             let view = MonthView {
                 calendar: self.clone(),
@@ -282,21 +285,16 @@ impl MonthView {
             );
             row(ui, |ui| {
                 for scope in [Scope::Library, Scope::All] {
-                    if selection.scope == scope {
-                        Button::new(scope.label(), SCOPE_WIDTH, 34.0)
-                            .style(yoru::widgets::ButtonStyle {
-                                background: theme::surface().lerp(theme::accent(), 0.17),
-                                border_color: theme::accent(),
-                                ..theme::button()
-                            })
-                            .build(ui);
-                    } else {
-                        let calendar = self.calendar.clone();
-                        action(ui, scope.label(), SCOPE_WIDTH, move |ui| {
-                            calendar.selection.set(Selection { scope, ..selection });
-                            calendar.open(ui, false);
-                        });
-                    }
+                    let calendar = self.calendar.clone();
+                    Button::new(scope.label(), SCOPE_WIDTH, 34.0)
+                        .style(theme::segment(selection.scope == scope))
+                        .on_click(move |ui| {
+                            if selection.scope != scope {
+                                calendar.selection.set(Selection { scope, ..selection });
+                                calendar.open(ui, false);
+                            }
+                        })
+                        .build(ui);
                 }
                 if !data.loading {
                     let calendar = self.calendar.clone();
@@ -356,6 +354,7 @@ impl MonthView {
             .horizontal(true)
             .scroll_bar(true)
             .build(ui, |_| {});
+        crate::yoru_frontend::drag_scroll::horizontal(viewport.root, None);
         self.grid_viewport.set(Some(viewport));
         let cx = self
             .calendar
@@ -420,35 +419,63 @@ impl MonthView {
         if let Some(mut frame) = ui.frame_mut(cell) {
             frame.geometry.width = Size::Fill;
             frame.geometry.clip = true;
-            if date == selected {
-                frame.style.color = theme::surface().lerp(theme::accent(), 0.20);
+            frame.style.radius = 6_u32.into();
+            if art.is_none() {
+                frame.style.color = CLEAR;
             }
             if in_month {
                 let view = self.clone();
                 frame.cursor = Some(Cursor::Click);
-                frame.set_on_click(move |ui, _| view.select(ui, date));
+                frame.set_on_click(move |ui, _| {
+                    let view = view.clone();
+                    super::drag_scroll::click(ui, cell, move |ui| view.select(ui, date));
+                });
             }
         }
-        let (scrim, ink) = if art.is_some() {
-            (Color::rgba(0, 0, 0, 190), Color::rgb(255, 255, 255))
+        let (fill, ink, muted) = if art.is_some() {
+            (
+                Color::rgba(0, 0, 0, 188),
+                Color::rgb(255, 255, 255),
+                Color::rgb(198, 198, 198),
+            )
         } else {
-            (CLEAR, theme::foreground())
+            let fill = if date == selected {
+                theme::alpha(theme::accent(), 51)
+            } else if date == today {
+                theme::alpha(theme::accent(), 22)
+            } else {
+                theme::alpha(theme::foreground(), 10)
+            };
+            (fill, theme::foreground(), theme::muted())
         };
         let edge = if date == selected {
             2.0
         } else {
             f32::from(date == today)
         };
-        let mut overlay = Frame::new(Size::Fill, Size::Fill, scrim)
-            .radius(7)
+        let mut overlay = Frame::new(Size::Fill, Size::Fill, fill)
+            .radius(6)
             .border(edge, theme::accent());
         // A scrim on the image’s layer would be painted beneath the texture.
         overlay.geometry.layer = 1;
         ui.child_of(cell, |ui| {
             let overlay = ui.frame(overlay);
+            let date_ink = if date == today {
+                theme::accent()
+            } else if in_month {
+                muted
+            } else {
+                theme::alpha(muted, 115)
+            };
             ui.child_of(overlay, |ui| {
-                day_preview(ui, date, date == today, in_month, episodes, ink)
+                day_preview(ui, date, date == today, episodes, ink, date_ink)
             });
+            if in_month && edge == 0.0 {
+                let mut highlight = Frame::new(Size::Fill, Size::Fill, CLEAR).radius(6);
+                highlight.geometry.layer = 2;
+                let highlight = ui.frame(highlight);
+                motion::poster_hover(ui, highlight, &cx.settings);
+            }
         });
     }
 
@@ -488,9 +515,9 @@ fn day_preview(
     ui: &mut Ui,
     date: NaiveDate,
     today: bool,
-    in_month: bool,
     episodes: &[Episode],
     ink: Color,
+    date_ink: Color,
 ) {
     ui.stack(
         StackLayout::vertical(Size::Fill, Size::Auto)
@@ -502,20 +529,17 @@ fn day_preview(
             } else {
                 date.day().to_string()
             };
-            let date_ink = if in_month {
-                ink
-            } else {
-                theme::alpha(theme::muted(), 145)
-            };
             let small = |text: &str| {
                 theme::text(text)
-                    .font_size(11.0)
+                    .font_size(12.0)
+                    .max_lines(1)
+                    .ellipsis()
                     .color(ink)
                     .selectable(false)
             };
             small(&caption)
                 .bold()
-                .font_size(12.0)
+                .font_size(13.0)
                 .color(date_ink)
                 .build(ui);
             for episode in episodes.iter().take(2) {

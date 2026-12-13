@@ -4,6 +4,7 @@ use eframe::{egui, egui_wgpu};
 mod allocator;
 mod frontend;
 mod single_instance;
+mod title_matching;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let startup_started = Instant::now();
