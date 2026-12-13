@@ -6,6 +6,7 @@ use yoru::{
     layout::{Axis, StackLayout},
     raw_elements::frame::Frame,
     utils::{Area, Size, Vec2},
+    widgets::ScrollArea,
 };
 use zanui::backend::{
     anilist::ANILIST_CLIENT,
@@ -16,7 +17,7 @@ use super::super::{
     Context, Route, Update, action, cache_first,
     detail::{description, links},
     detail_hero::{metadata, status_name},
-    heading, media_id, replace, slot, styled_text_block, title, wrapped,
+    media_id, replace, slot, styled_text_block, title, wrapped,
 };
 use crate::yoru_frontend::theme;
 
@@ -102,7 +103,7 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
     let Some(id) = media_id(page.id) else {
         return;
     };
-    let dialog = cx.modals.show(ui, None, "Quick preview", 560.0);
+    let dialog = cx.modals.show_wide(ui, "Quick preview", 760.0, ui.window_size().y() * 0.92);
     let mut context = cx.clone();
     context.clips.clear();
     let context = context.clipped_to(dialog.body.root);
@@ -158,7 +159,7 @@ fn overview(ui: &mut Ui, cx: &Context, page: &AnimePage, width: f32) {
     }
     let name = title(page, cx.settings.borrow().title_language);
     let (axis, cover_width) = if width >= 440.0 {
-        (Axis::Horizontal, (width * 0.34).clamp(136.0, 240.0))
+        (Axis::Horizontal, (width * 0.3).clamp(136.0, 220.0))
     } else {
         (Axis::Vertical, width.clamp(1.0, 136.0))
     };
@@ -167,32 +168,65 @@ fn overview(ui: &mut Ui, cx: &Context, page: &AnimePage, width: f32) {
         |ui| {
             let art = super::cover(ui, cx, &page.image, name, cover_width, 10);
             super::adult_badge(ui, art, page);
+            // Side by side, the text column is capped at the cover's height; the synopsis scrolls.
+            let column = if axis == Axis::Horizontal {
+                Size::Px(cover_width * super::COVER_RATIO)
+            } else {
+                Size::Auto
+            };
             ui.stack(
-                StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
+                StackLayout::vertical(Size::Fill, column).gap(8.0),
                 |ui| {
-                    styled_text_block(ui, name, 28.0, |text| text.bold());
-                    status_badge(ui, status_name(page));
-                    if let Some(score) = page.average_score {
-                        styled_text_block(
-                            ui,
-                            &format!("{:.1} / 10", score as f32 / 10.0),
-                            13.0,
-                            |text| text.color(theme::gold()),
-                        );
-                    }
-                    styled_text_block(ui, &metadata(page).join(" "), 13.0, |text| {
+                    styled_text_block(ui, name, 26.0, |text| text.bold());
+                    ui.stack(
+                        StackLayout::horizontal(Size::Fill, Size::Auto)
+                            .align(yoru::layout::Align::Center)
+                            .gap(10.0),
+                        |ui| {
+                            status_badge(ui, status_name(page));
+                            if let Some(score) = page.average_score {
+                                theme::text(&format!("★ {:.1} / 10", score as f32 / 10.0))
+                                    .width(Size::Auto)
+                                    .selectable(false)
+                                    .font_size(14.0)
+                                    .bold()
+                                    .color(theme::gold())
+                                    .selectable(false)
+                                    .build(ui);
+                            }
+                        },
+                    );
+                    styled_text_block(ui, &metadata(page).join(" "), 14.0, |text| {
                         text.color(theme::muted())
                     });
                     if !page.genres.is_empty() {
-                        styled_text_block(ui, &page.genres.join(" · "), 12.0, |text| {
-                            text.color(theme::muted())
+                        styled_text_block(ui, &page.genres.join(" · "), 13.0, |text| {
+                            text.color(theme::accent())
                         });
+                    }
+                    if axis == Axis::Horizontal {
+                        ScrollArea::new(Size::Fill, Size::Fill)
+                            .gap(8.0)
+                            .scroll_bar(true)
+                            .build(ui, |ui| synopsis(ui, page));
                     }
                 },
             );
         },
     );
-    heading(ui, "Synopsis");
+    if axis == Axis::Vertical {
+        synopsis(ui, page);
+    }
+}
+
+fn synopsis(ui: &mut Ui, page: &AnimePage) {
+    ui.frame(Frame::new(Size::Fill, Size::Px(4.0), crate::yoru_frontend::CLEAR));
+    theme::text("SYNOPSIS")
+        .font_size(11.0)
+        .bold()
+        .color(theme::muted())
+        .selectable(false)
+        .build(ui);
     let synopsis = description(&page.description);
     wrapped(
         ui,

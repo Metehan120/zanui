@@ -16,6 +16,23 @@ use zanui::backend::settings::{MotionPreference, Settings};
 
 use super::{CLEAR, Context, Route, i18n::tr, modal, motion, notifications::Notifications, theme};
 
+thread_local! {
+    /// The signed-in AniList account shown on the sidebar's account row.
+    static PROFILE: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
+}
+
+/// Remember who is signed in (name and avatar URL), and show it on the account row.
+pub(super) fn set_profile(ui: &mut Ui, cx: &Context, profile: Option<(String, Option<String>)>) {
+    // Re-publishing the same account must not rebuild the avatar, which would fade in again.
+    if PROFILE.with(|slot| slot.replace(profile.clone())) == profile {
+        return;
+    }
+    let nav = cx.navigation.borrow();
+    if let Some(tab) = nav.tabs.iter().find(|tab| tab.route == Route::Account) {
+        tab.show_profile(ui, cx, profile.as_ref());
+    }
+}
+
 pub(super) fn route_label(route: Route) -> &'static str {
     tr(match route {
         Route::Home => "home",
@@ -25,12 +42,12 @@ pub(super) fn route_label(route: Route) -> &'static str {
         Route::Library => "my_library",
         Route::ManualLibrary => "manual_library",
         Route::Characters => "characters",
-        Route::Studios => "studios",
+        Route::Studios | Route::Studio(_) => "studios",
         Route::Statistics => "statistics",
         Route::Account => "account_sync",
         Route::Settings => "settings",
         Route::Detail(_) => "title_details",
-        Route::Reader(_) | Route::ManualReader(_) => return "Manga reader",
+        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => return "Manga reader",
     })
 }
 
@@ -86,12 +103,15 @@ pub(super) struct Tab {
     active: Rc<Cell<bool>>,
     hovered: Rc<Cell<bool>>,
     animation: Rc<Cell<Option<TaskId>>>,
+    mark_animation: Rc<Cell<Option<TaskId>>>,
+    avatar: Cell<Option<NodeId>>,
     settings: Rc<RefCell<Settings>>,
 }
 
 impl Tab {
     pub(super) fn build(ui: &mut Ui, cx: &Context, route: Route, width: f32) -> Self {
         let settings = cx.settings.clone();
+        let context = cx.clone();
         let cx = cx.clone();
         let title = route_label(route);
         let mut frame = rail_row(width);
@@ -100,16 +120,16 @@ impl Tab {
         let mut children = None;
         ui.child_of(root, |ui| {
             let account = route == Route::Account;
-            let label_x = if account { 31.0 } else { 43.0 };
+            let label_x = if account { 40.0 } else { 43.0 };
             let label = rail_label(title, width - label_x - 6.0)
-                .font_size(if account { 11.0 } else { 13.0 })
+                .font_size(if account { 12.0 } else { 13.0 })
                 .at(Vec2::new(label_x, 10.5))
                 .build(ui);
             let icon = rail_icon(ui, if account { 8.0 } else { 14.5 });
             draw_icon(ui, icon, route, theme::muted());
             let mark = ui.frame(
-                Frame::new(Size::Px(3.0), Size::Px(18.0), CLEAR)
-                    .at(Vec2::new(0.0, 10.5))
+                Frame::new(Size::Px(3.0), Size::Px(0.0), CLEAR)
+                    .at(Vec2::new(0.0, 19.5))
                     .radius(2),
             );
             children = Some((label, icon, mark));
@@ -146,7 +166,7 @@ impl Tab {
         {
             theme::tooltip(title).attach(ui, root);
         }
-        Self {
+        let tab = Self {
             route,
             root,
             label,
@@ -155,8 +175,69 @@ impl Tab {
             active,
             hovered,
             animation,
+            mark_animation: Rc::default(),
+            avatar: Cell::new(None),
             settings,
+        };
+        if route == Route::Account {
+            let profile = PROFILE.with(|slot| slot.borrow().clone());
+            tab.show_profile(ui, &context, profile.as_ref());
         }
+        tab
+    }
+
+    /// Swap the generic account icon and caption for the signed-in user's avatar and name.
+    fn show_profile(&self, ui: &mut Ui, cx: &Context, profile: Option<&(String, Option<String>)>) {
+        if let Some(old) = self.avatar.take() {
+            ui.remove_element(old);
+        }
+        if let Some(mut icon) = ui.frame_mut(self.icon) {
+            icon.visible = profile.is_none();
+        }
+        Text::set_text(
+            ui,
+            self.label,
+            profile.map_or_else(|| route_label(Route::Account), |(name, _)| name.as_str()),
+        );
+        let Some((name, avatar)) = profile else { return };
+        let mut node = None;
+        ui.child_of(self.root, |ui| {
+            node = Some(match avatar {
+                Some(url) => {
+                    let art = cx.artwork(ui, url.trim(), 24.0, 24.0);
+                    if let Some(mut frame) = ui.frame_mut(art) {
+                        frame.geometry.offset = Vec2::new(8.0, 7.0);
+                        frame.style.radius = 12_u32.into();
+                    }
+                    art
+                }
+                None => {
+                    let disc = ui.frame(
+                        Frame::new(Size::Px(24.0), Size::Px(24.0), theme::alpha(theme::accent(), 32))
+                            .at(Vec2::new(8.0, 7.0))
+                            .radius(12),
+                    );
+                    ui.child_of(disc, |ui| {
+                        let initial = name
+                            .chars()
+                            .next()
+                            .map(|c| c.to_uppercase().to_string())
+                            .unwrap_or_else(|| "?".into());
+                        theme::text(&initial)
+                            .font_size(13.0)
+                            .bold()
+                            .color(theme::accent())
+                            .width(Size::Px(24.0))
+                            .centered(true)
+                            .at(Vec2::new(0.0, 4.0))
+                            .selectable(false)
+                            .build(ui);
+                    });
+                    disc
+                }
+            });
+        });
+        self.avatar.set(node);
     }
 
     pub(super) fn select(&self, ui: &mut Ui, route: Route) {
@@ -173,7 +254,9 @@ impl Tab {
         {
             tab.style.color = to;
         }
-        if let Some(mut mark) = ui.frame_mut(self.mark) {
+        if !motion::rail_mark(ui, self.mark, &self.mark_animation, active, reduced)
+            && let Some(mut mark) = ui.frame_mut(self.mark)
+        {
             mark.style.color = if active { theme::accent() } else { CLEAR };
         }
         tab_content(ui, self.route, self.label, self.icon, active, hovered);
@@ -258,6 +341,55 @@ fn tab_content(ui: &mut Ui, route: Route, label: NodeId, icon: NodeId, active: b
 // once per theme/selection change instead of depending on Unicode glyphs.
 pub(super) fn draw_icon(ui: &mut Ui, node: NodeId, route: Route, color: Color) {
     draw_glyph(ui, node, color, |p| distance(route, p));
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DetailIcon {
+    Plus,
+    Library,
+    Characters,
+    Heart,
+    External,
+}
+
+impl DetailIcon {
+    pub(super) fn draw(self, ui: &mut Ui, node: NodeId, color: Color) {
+        match self {
+            Self::Library => draw_icon(ui, node, Route::Library, color),
+            Self::Characters => draw_icon(ui, node, Route::Characters, color),
+            _ => draw_glyph(ui, node, color, |p| {
+                let line = |path: &[(f32, f32)]| stroke(p, path);
+                match self {
+                    Self::Plus => {
+                        line(&[(0.5, 0.15), (0.5, 0.85)]).min(line(&[(0.15, 0.5), (0.85, 0.5)]))
+                    }
+                    Self::External => line(&[(0.55, 0.14), (0.88, 0.14), (0.88, 0.47)])
+                        .min(line(&[(0.88, 0.14), (0.38, 0.64)]))
+                        .min(line(&[
+                            (0.36, 0.17),
+                            (0.14, 0.17),
+                            (0.14, 0.87),
+                            (0.83, 0.87),
+                            (0.83, 0.64),
+                        ])),
+                    Self::Heart => line(&[
+                        (0.5, 0.88),
+                        (0.12, 0.49),
+                        (0.08, 0.29),
+                        (0.22, 0.15),
+                        (0.39, 0.15),
+                        (0.5, 0.3),
+                        (0.61, 0.15),
+                        (0.78, 0.15),
+                        (0.92, 0.29),
+                        (0.88, 0.49),
+                        (0.5, 0.88),
+                    ]),
+                    Self::Library | Self::Characters => unreachable!(),
+                }
+            }),
+        }
+    }
 }
 
 fn draw_glyph(ui: &mut Ui, node: NodeId, color: Color, distance: impl Fn(Vec2) -> f32) {

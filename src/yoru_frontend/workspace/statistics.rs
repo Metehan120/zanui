@@ -1,245 +1,576 @@
 use super::{
     Context, LIBRARY_IO, action, heading, label,
-    library::{Shelf, caption, indicator, panel, status_color},
-    row, screen, storage_task,
+    library::{
+        CARD_GAP, Shelf, caption, columns_for, entry_title, indicator, page_header, page_width,
+        page_width_for, panel, recorded, status_color, status_label, surface,
+    },
+    row, storage_task,
 };
-use crate::yoru_frontend::theme;
-use std::collections::{BTreeMap, BTreeSet};
+use crate::yoru_frontend::{catalog::styled_text_block, i18n::tr, theme};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 use yoru::{
     Ui,
-    layout::{GridLayout, Justify, StackLayout},
+    layout::{Align, GridLayout, Justify, StackLayout},
     raw_elements::frame::Frame,
-    utils::Size,
-    widgets::ScrollAreaHandle,
+    utils::{Color, Size, TextAlign, Vec2, Wrap},
+    widgets::{VirtualList, VirtualListStyle},
 };
-use zanui::backend::library::{Library, ListStatus};
+use zanui::backend::{
+    library::{Library, ListStatus},
+    settings::TitleLanguage,
+};
 
-pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
-    screen(ui, area, "Statistics", |ui| {
-        label(ui, "Reading your local libraries…")
+pub(super) fn mount(ui: &mut Ui, cx: &Context, area: super::ScrollAreaHandle) {
+    area.clear(ui);
+    area.scroll_to(ui, Vec2::ZERO);
+    area.add(ui, |ui| {
+        page_header(
+            ui,
+            tr("your_library_in_numbers"),
+            tr("a_snapshot_of_your_local_collection_based"),
+        );
     });
+    let root = {
+        let mut root = area.content;
+        area.add(ui, |ui| {
+            root = ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto).gap(CARD_GAP),
+                |ui| {
+                    label(ui, "Reading your local libraries…");
+                },
+            );
+        });
+        root
+    };
     let callback = cx.clone();
+    let language = cx.settings.borrow().title_language;
     storage_task(
         &LIBRARY_IO,
         ui,
         cx,
-        area.root,
-        || Ok((Shelf::Catalog.load(), Shelf::Manual.load())),
+        root,
+        move || {
+            Ok([Shelf::Catalog, Shelf::Manual].map(|shelf| {
+                shelf.load().map(|library| {
+                    let stats = Statistics::from_library(&library, language);
+                    (library, stats)
+                })
+            }))
+        },
         move |ui, result| {
-            screen(ui, area, "Statistics", |ui| {
-                heading(ui, "Your library in numbers");
-                caption(
-                    ui,
-                    "A snapshot of recorded local progress, not inferred watch or read history.",
-                );
+            ui.clear_children(root);
+            ui.child_of(root, |ui| {
                 action(ui, "Reload", 90.0, move |ui| mount(ui, &callback, area));
                 match result {
-                    Ok((catalog, manual)) => {
-                        for (shelf, library) in [(Shelf::Catalog, catalog), (Shelf::Manual, manual)]
+                    Ok(libraries) => {
+                        for (shelf, library) in
+                            [Shelf::Catalog, Shelf::Manual].into_iter().zip(libraries)
                         {
                             heading(ui, shelf.title());
                             match library {
-                                Ok(library) => summary(ui, &library, shelf),
-                                Err(error) => panel(ui, |ui| label(ui, &error)),
+                                Ok(data) => {
+                                    let data = Rc::new(data);
+                                    let mut layout = DashboardLayout::new(page_width(ui));
+                                    let dashboard = ui.stack(
+                                        StackLayout::vertical(Size::Fill, Size::Auto).gap(CARD_GAP),
+                                        |ui| {
+                                            summary(ui, &data, shelf, language, layout);
+                                        },
+                                    );
+                                    ui.on_update(dashboard, move |ui, node| {
+                                        let next = DashboardLayout::new(page_width(ui));
+                                        if next != layout {
+                                            layout = next;
+                                            ui.clear_children(node);
+                                            ui.child_of(node, |ui| {
+                                                summary(ui, &data, shelf, language, layout)
+                                            });
+                                        }
+                                    });
+                                }
+                                Err(error) => panel(ui, |ui| muted(ui, &error)),
                             }
                         }
                     }
-                    Err(error) => panel(ui, |ui| label(ui, &error)),
+                    Err(error) => panel(ui, |ui| muted(ui, &error)),
                 }
             });
         },
     );
 }
 
-fn summary(ui: &mut Ui, library: &Library, shelf: Shelf) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DashboardLayout {
+    metrics: usize,
+    charts: usize,
+}
+
+impl DashboardLayout {
+    fn new(width: f32) -> Self {
+        Self {
+            metrics: columns_for(width, 185.0, 3),
+            charts: if width >= 760.0 { 2 } else { 1 },
+        }
+    }
+}
+
+#[derive(Default)]
+struct Statistics {
+    anime: usize,
+    manga: usize,
+    completed_anime: usize,
+    completed_manga: usize,
+    favorites: usize,
+    pending: usize,
+    episodes: u64,
+    chapters: u64,
+    volumes: u64,
+    minutes: u64,
+    unknown: u64,
+    statuses: [[usize; 2]; ListStatus::ALL.len()],
+    genres: Vec<(String, usize)>,
+    scores: [usize; 10],
+    mean: Option<f64>,
+    highest: Vec<usize>,
+}
+
+impl Statistics {
+    fn from_library(library: &Library, language: TitleLanguage) -> Self {
+        let mut stats = Self::default();
+        let mut sum = 0.0;
+        let mut genres = BTreeMap::new();
+        for (i, entry) in library.entries.iter().enumerate() {
+            let progress = u64::from(recorded(entry.progress, entry.progress_total()));
+            if entry.is_manga() {
+                stats.manga += 1;
+                stats.chapters += progress;
+                stats.volumes += u64::from(recorded(entry.volume_progress, entry.volumes));
+                stats.completed_manga += usize::from(entry.status == ListStatus::Completed);
+            } else {
+                stats.anime += 1;
+                stats.episodes += progress;
+                stats.minutes = stats
+                    .minutes
+                    .saturating_add(progress * u64::from(entry.duration_minutes));
+                if entry.duration_minutes == 0 {
+                    stats.unknown += progress;
+                }
+                stats.completed_anime += usize::from(entry.status == ListStatus::Completed);
+            }
+            if let Some(i) = ListStatus::ALL
+                .iter()
+                .position(|status| *status == entry.status)
+            {
+                stats.statuses[i][usize::from(entry.is_manga())] += 1;
+            }
+            stats.favorites += usize::from(entry.favorite);
+            stats.pending += usize::from(entry.pending_sync());
+            if entry.score > 0.0 && entry.score <= 10.0 {
+                sum += f64::from(entry.score);
+                stats.scores[entry.score.ceil() as usize - 1] += 1;
+                stats.highest.push(i);
+            }
+            for genre in entry
+                .genres
+                .iter()
+                .map(|g| g.trim())
+                .filter(|g| !g.is_empty())
+                .collect::<BTreeSet<_>>()
+            {
+                *genres.entry(genre).or_insert(0usize) += 1;
+            }
+        }
+        let rated = stats.highest.len();
+        stats.mean = (rated > 0).then(|| sum / rated as f64);
+        stats.genres = genres
+            .into_iter()
+            .map(|(genre, count)| (genre.to_owned(), count))
+            .collect();
+        stats
+            .genres
+            .sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        stats.highest.sort_by_cached_key(|&i| {
+            let entry = &library.entries[i];
+            (
+                Reverse(entry.score.to_bits()),
+                entry_title(entry, language).to_lowercase(),
+                entry.media_id,
+            )
+        });
+        stats
+    }
+}
+
+fn summary(
+    ui: &mut Ui,
+    data: &Rc<(Library, Statistics)>,
+    shelf: Shelf,
+    language: TitleLanguage,
+    layout: DashboardLayout,
+) {
+    let (library, stats) = data.as_ref();
     let total = library.entries.len();
+    let rated = stats.highest.len();
+    ui.grid(
+        GridLayout::new(Size::Fill, Size::Auto)
+            .columns(layout.metrics)
+            .gap(CARD_GAP),
+        |ui| {
+            for (key, value, hint) in [
+                (
+                    "anime_titles",
+                    stats.anime.to_string(),
+                    format!("{} completed anime", stats.completed_anime),
+                ),
+                (
+                    "manga_titles",
+                    stats.manga.to_string(),
+                    format!("{} completed manga", stats.completed_manga),
+                ),
+                (
+                    "statistics_chapters_read",
+                    stats.chapters.to_string(),
+                    tr("recorded_manga_chapter_progress").into(),
+                ),
+                (
+                    "statistics_volumes_read",
+                    stats.volumes.to_string(),
+                    tr("independent_of_chapter_progress").into(),
+                ),
+                (
+                    "statistics_episodes_watched",
+                    stats.episodes.to_string(),
+                    tr("anime_episode_progress_only").into(),
+                ),
+                (
+                    "hours_watched",
+                    format!("{:.1}", stats.minutes as f64 / 60.0),
+                    tr("anime_only_known_episode_durations").into(),
+                ),
+                (
+                    "completed",
+                    (stats.completed_anime + stats.completed_manga).to_string(),
+                    tr("titles_marked_completed").into(),
+                ),
+                (
+                    "mean_score",
+                    stats
+                        .mean
+                        .map_or_else(|| "—".into(), |score| format!("{score:.1}")),
+                    format!("{rated} rated anime + manga · out of 10"),
+                ),
+                (
+                    "favorites",
+                    stats.favorites.to_string(),
+                    tr("personal_local_only_favorites").into(),
+                ),
+            ] {
+                metric(ui, key, &value, &hint);
+            }
+            if shelf == Shelf::Catalog {
+                metric(
+                    ui,
+                    "pending_sync",
+                    &stats.pending.to_string(),
+                    tr("entries_with_unsynced_list_edits"),
+                );
+            }
+        },
+    );
     if total == 0 {
         panel(ui, |ui| {
-            heading(ui, "No titles recorded yet");
-            caption(
-                ui,
-                "Add a title and record progress to see your statistics here.",
-            );
+            heading(ui, tr("your_story_is_still_unwritten"));
+            muted(ui, tr("add_anime_or_manga_and_record_episodes"));
         });
         return;
     }
-    let (mut anime, mut manga, mut favorites, mut pending) = (0, 0, 0, 0);
-    let (mut episodes, mut chapters, mut volumes, mut minutes) = (0u64, 0u64, 0u64, 0u64);
-    let mut score = 0.0;
-    let mut statuses = [[0usize; 2]; ListStatus::ALL.len()];
-    let mut genres = BTreeMap::new();
-    let mut scores = [0usize; 10];
-    let mut completed = 0;
-    let mut unknown = 0;
-    for entry in &library.entries {
-        let progress = u64::from(entry.progress);
-        if entry.is_manga() {
-            manga += 1;
-            chapters += progress;
-            volumes += u64::from(entry.volume_progress);
-        } else {
-            anime += 1;
-            episodes += progress;
-            minutes = minutes.saturating_add(progress * u64::from(entry.duration_minutes));
-            if entry.duration_minutes == 0 {
-                unknown += progress;
-            }
-        }
-        if let Some(i) = ListStatus::ALL
-            .iter()
-            .position(|status| *status == entry.status)
-        {
-            statuses[i][usize::from(entry.is_manga())] += 1;
-        }
-        favorites += usize::from(entry.favorite);
-        pending += usize::from(entry.pending_sync());
-        completed += usize::from(entry.status == ListStatus::Completed);
-        if entry.score > 0.0 && entry.score <= 10.0 {
-            score += f64::from(entry.score);
-            scores[entry.score.ceil() as usize - 1] += 1;
-        }
-        for genre in entry
-            .genres
-            .iter()
-            .map(|g| g.trim())
-            .filter(|g| !g.is_empty())
-            .collect::<BTreeSet<_>>()
-        {
-            *genres.entry(genre).or_insert(0usize) += 1;
-        }
-    }
-    let rated: usize = scores.iter().sum();
-    let mean = if rated == 0 {
-        "—".into()
-    } else {
-        format!("{:.1} / 10", score / rated as f64)
-    };
-    ui.grid(
-        GridLayout::new(Size::Fill, Size::Auto)
-            .min_cell(166.0)
-            .gap(10.0),
-        |ui| {
-            for (name, value) in [
-                ("Anime titles", anime.to_string()),
-                ("Manga titles", manga.to_string()),
-                ("Episodes watched", episodes.to_string()),
-                ("Hours watched", format!("{:.1}", minutes as f64 / 60.0)),
-                ("Chapters read", chapters.to_string()),
-                ("Volumes read", volumes.to_string()),
-                ("Completed", completed.to_string()),
-                ("Mean score", mean),
-                ("Favorites", favorites.to_string()),
-            ] {
-                metric(ui, name, &value);
-            }
-            if shelf == Shelf::Catalog {
-                metric(ui, "Pending AniList edits", &pending.to_string());
-            }
-        },
-    );
-    caption(
+    muted(
         ui,
-        &format!("Watch time excludes {unknown} episodes with unknown duration."),
+        &format!(
+            "Watch hours are anime-only and exclude {} episodes with unknown duration. Chapters and volumes are tracked separately; rewatch/reread history is not inferred.",
+            stats.unknown
+        ),
     );
-
-    let mut genres: Vec<_> = genres.into_iter().collect();
-    genres.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-
     ui.grid(
         GridLayout::new(Size::Fill, Size::Auto)
-            .min_cell(310.0)
-            .gap(10.0),
+            .columns(layout.charts)
+            .gap(CARD_GAP),
         |ui| {
-            panel(ui, |ui| {
-                heading(ui, "Where you are now");
-                caption(ui, "Titles by list status");
-                for (status, [anime, manga]) in ListStatus::ALL.into_iter().zip(statuses) {
-                    let name = match status {
-                        ListStatus::Watching => "Watching / reading",
-                        ListStatus::Repeating => "Rewatching / rereading",
-                        _ => status.label(),
-                    };
-                    caption(ui, &format!("{name} · {anime} anime · {manga} manga"));
-                    indicator(
+            surface(ui, Size::Px(332.0), 16.0, |ui| {
+                panel_heading(ui, "where_you_are_now", "titles_by_list_status");
+                for (status, [anime, manga]) in ListStatus::ALL.into_iter().zip(stats.statuses) {
+                    labeled_bar(
                         ui,
-                        (anime + manga) as f32 / total as f32,
+                        status_label(status, None),
+                        anime + manga,
+                        total,
                         status_color(status),
+                        Some(&format!("{anime} anime · {manga} manga")),
                     );
                 }
             });
-            panel(ui, |ui| {
-                heading(ui, "Your favorite worlds");
-                caption(ui, "Most represented genres · a title can have several");
-                if genres.is_empty() {
-                    label(ui, "No genre metadata yet.");
+            surface(ui, Size::Px(332.0), 16.0, |ui| {
+                panel_heading(
+                    ui,
+                    "your_favorite_worlds",
+                    "most_represented_genres_titles_can_have_several",
+                );
+                if stats.genres.is_empty() {
+                    muted(ui, tr("no_genre_metadata_yet_genres_appear_when"));
                 }
-                for (genre, count) in genres.into_iter().take(6) {
-                    caption(ui, &format!("{genre} · {count}"));
-                    indicator(ui, count as f32 / total as f32, theme::accent());
+                for (genre, count) in stats.genres.iter().take(6) {
+                    labeled_bar(ui, genre, *count, total, theme::accent(), None);
                 }
             });
-            panel(ui, |ui| {
-                heading(ui, "How you rate");
-                caption(ui, &format!("{rated} rated · {} unrated", total - rated));
-                if let Some(max) = scores.into_iter().max().filter(|&max| max > 0) {
-                    histogram(ui, scores, max);
+            surface(ui, Size::Px(300.0), 16.0, |ui| {
+                panel_heading(ui, "how_you_rate", "score_distribution_zero_is_unrated");
+                if let Some(max) = stats.scores.into_iter().max().filter(|&max| max > 0) {
+                    histogram(ui, stats.scores, max);
                 } else {
-                    label(ui, "Give a title a score to start your distribution.");
+                    muted(ui, tr("give_a_title_a_score_in_its"));
+                }
+                caption(ui, &format!("{rated} rated · {} unrated", total - rated));
+            });
+            surface(ui, Size::Px(300.0), 16.0, |ui| {
+                panel_heading(
+                    ui,
+                    "the_ones_that_stayed_with_you",
+                    "your_rated_titles_highest_first",
+                );
+                if stats.highest.is_empty() {
+                    muted(ui, tr("no_scores_yet_your_personal_standouts_will"));
+                } else {
+                    highest(ui, data.clone(), language);
                 }
             });
         },
     );
 }
 
-fn metric(ui: &mut Ui, name: &str, value: &str) {
-    panel(ui, |ui| {
-        caption(ui, name);
-        let color = if name == "Mean score" {
-            theme::gold()
-        } else {
-            theme::foreground()
-        };
-        theme::text(value)
-            .font_size(26.0)
-            .bold()
-            .color(color)
-            .build(ui);
+fn muted(ui: &mut Ui, value: &str) {
+    styled_text_block(ui, value, 12.0, |text| {
+        text.color(theme::muted()).selectable(false)
     });
 }
 
-fn histogram(ui: &mut Ui, scores: [usize; 10], max: usize) {
-    caption(
-        ui,
-        "Score distribution · rounded up to the next whole score",
+fn panel_heading(ui: &mut Ui, title: &'static str, subtitle: &'static str) {
+    ui.stack(
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(3.0),
+        |ui| {
+            styled_text_block(ui, tr(title), 18.0, |text| text.bold().selectable(false));
+            muted(ui, tr(subtitle));
+        },
     );
-    row(ui, |ui| {
-        for (i, count) in scores.into_iter().enumerate() {
+}
+
+fn metric(ui: &mut Ui, key: &'static str, value: &str, hint: &str) {
+    surface(ui, Size::Px(114.0), 12.0, |ui| {
+        theme::text(tr(key))
+            .font_size(10.0)
+            .bold()
+            .color(theme::muted())
+            .selectable(false)
+            .build(ui);
+        theme::text(value)
+            .font_size(32.0)
+            .bold()
+            .color(if key == "mean_score" {
+                theme::gold()
+            } else {
+                theme::foreground()
+            })
+            .selectable(false)
+            .build(ui);
+        muted(ui, hint);
+    });
+}
+
+fn labeled_bar(
+    ui: &mut Ui,
+    label: &str,
+    count: usize,
+    total: usize,
+    color: Color,
+    hint: Option<&str>,
+) {
+    ui.stack(
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+        |ui| {
             ui.stack(
-                StackLayout::vertical(Size::Fill, Size::Auto).gap(3.0),
+                StackLayout::horizontal(Size::Fill, Size::Px(24.0))
+                    .align(Align::Center)
+                    .gap(6.0),
                 |ui| {
-                    ui.stack(
-                        StackLayout::vertical(Size::Fill, Size::Px(82.0)).justify(Justify::End),
-                        |ui| {
-                            if count > 0 {
-                                theme::text(&count.to_string())
-                                    .font_size(10.0)
-                                    .centered(true)
-                                    .build(ui);
-                                let height = (62.0 * count as f32 / max as f32).max(2.0);
-                                ui.frame(
-                                    Frame::new(Size::Fill, Size::Px(height), theme::gold())
-                                        .radius(3),
-                                );
-                            }
-                        },
-                    );
-                    theme::text(&(i + 1).to_string())
-                        .font_size(11.0)
-                        .color(theme::muted())
-                        .centered(true)
+                    let text = theme::text(label)
+                        .width(Size::Fill)
+                        .wrap(Wrap::None)
+                        .selectable(false)
+                        .build(ui);
+                    theme::tooltip(hint.unwrap_or(label)).attach(ui, text);
+                    theme::text(&count.to_string())
+                        .width(Size::Px(44.0))
+                        .align(TextAlign::Right)
+                        .color(color)
+                        .selectable(false)
                         .build(ui);
                 },
             );
+            indicator(ui, count as f32 / total as f32, color);
+        },
+    );
+}
+
+fn histogram(ui: &mut Ui, scores: [usize; 10], max: usize) {
+    row(ui, |ui| {
+        for (i, count) in scores.into_iter().enumerate() {
+            let bin = ui.frame(Frame::new(
+                Size::Fill,
+                Size::Auto,
+                crate::yoru_frontend::CLEAR,
+            ));
+            ui.child_of(bin, |ui| {
+                ui.stack(
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(3.0),
+                    |ui| {
+                        ui.stack(
+                            StackLayout::vertical(Size::Fill, Size::Px(130.0))
+                                .justify(Justify::End),
+                            |ui| {
+                                if count > 0 {
+                                    theme::text(&count.to_string())
+                                        .font_size(10.0)
+                                        .centered(true)
+                                        .selectable(false)
+                                        .build(ui);
+                                    let height = (110.0 * count as f32 / max as f32).max(2.0);
+                                    ui.frame(
+                                        Frame::new(Size::Fill, Size::Px(height), theme::gold())
+                                            .radius(3),
+                                    );
+                                }
+                            },
+                        );
+                        theme::text(&(i + 1).to_string())
+                            .font_size(10.0)
+                            .color(theme::muted())
+                            .centered(true)
+                            .selectable(false)
+                            .build(ui);
+                    },
+                );
+            });
+            theme::tooltip(&format!("Above {i} to {} / 10: {count} titles", i + 1)).attach(ui, bin);
         }
     });
+}
+
+fn highest(ui: &mut Ui, data: Rc<(Library, Statistics)>, language: TitleLanguage) {
+    let size = |window: Vec2| {
+        let width = page_width_for(window.x());
+        let columns = DashboardLayout::new(width).charts;
+        let panel_width = (width - CARD_GAP * (columns - 1) as f32) / columns as f32;
+        Vec2::new((panel_width - 32.0).max(1.0), 200.0)
+    };
+    let viewport = size(ui.window_size());
+    VirtualList::new(viewport.x(), viewport.y())
+        .fit(size)
+        .style(VirtualListStyle {
+            gap: 2.0,
+            ..VirtualListStyle::default()
+        })
+        .count(data.1.highest.len())
+        .row(move |ui, rank, _| {
+            let entry = &data.0.entries[data.1.highest[rank]];
+            ui.stack(
+                StackLayout::horizontal(Size::Fill, Size::Px(24.0))
+                    .align(Align::Center)
+                    .gap(8.0),
+                |ui| {
+                    theme::text(&format!("{:02}", rank + 1))
+                        .width(Size::Px(36.0))
+                        .font_size(12.0)
+                        .color(theme::muted())
+                        .selectable(false)
+                        .build(ui);
+                    let title = entry_title(entry, language);
+                    let text = theme::text(title)
+                        .width(Size::Fill)
+                        .wrap(Wrap::None)
+                        .bold()
+                        .selectable(false)
+                        .build(ui);
+                    theme::tooltip(title).attach(ui, text);
+                    theme::text(&format!("{:.1}", entry.score))
+                        .width(Size::Px(40.0))
+                        .bold()
+                        .color(theme::gold())
+                        .selectable(false)
+                        .build(ui);
+                },
+            );
+        })
+        .build(ui);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zanui::backend::{
+        cache::{AnimePage, MediaKind},
+        library::Entry,
+    };
+
+    #[test]
+    fn dashboard_uses_egui_column_thresholds() {
+        assert_eq!(DashboardLayout::new(383.0).metrics, 1);
+        assert_eq!(DashboardLayout::new(384.0).metrics, 2);
+        assert_eq!(DashboardLayout::new(759.0).metrics, 3);
+        assert_eq!(DashboardLayout::new(759.0).charts, 1);
+        assert_eq!(DashboardLayout::new(760.0).charts, 2);
+        assert_eq!(DashboardLayout::new(2000.0).metrics, 3);
+    }
+
+    #[test]
+    fn stats_use_recorded_media_totals_and_rank_all_valid_scores() {
+        let entry = |id, title: &str, english: &str, kind| {
+            Entry::from_page(&AnimePage {
+                id,
+                title: title.into(),
+                title_english: Some(english.into()),
+                media_type: Some(kind),
+                ..Default::default()
+            })
+        };
+        let mut anime = entry(1, "Alpha", "Zulu", MediaKind::Anime);
+        anime.progress = 4;
+        anime.episodes = Some(2);
+        anime.duration_minutes = 24;
+        anime.status = ListStatus::Completed;
+        anime.score = 8.2;
+        anime.genres = vec!["Adventure".into(), " Adventure ".into()];
+        let mut manga = entry(2, "Zulu", "Alpha", MediaKind::Manga);
+        manga.progress = 30;
+        manga.chapters = Some(25);
+        manga.volume_progress = 5;
+        manga.volumes = Some(4);
+        manga.duration_minutes = 500;
+        manga.score = 8.2;
+        let mut unknown = entry(3, "Unknown", "Unknown", MediaKind::Anime);
+        unknown.progress = 3;
+        unknown.duration_minutes = 0;
+        unknown.score = f32::NAN;
+        let mut library = Library::default();
+        library.entries = vec![anime, manga, unknown];
+        let stats = Statistics::from_library(&library, TitleLanguage::English);
+        assert_eq!((stats.episodes, stats.minutes, stats.unknown), (5, 48, 3));
+        assert_eq!((stats.chapters, stats.volumes), (25, 4));
+        assert_eq!((stats.completed_anime, stats.completed_manga), (1, 0));
+        assert_eq!(stats.genres, [("Adventure".into(), 1)]);
+        assert_eq!(stats.highest, [1, 0]);
+        assert_eq!(stats.scores[8], 2);
+    }
 }

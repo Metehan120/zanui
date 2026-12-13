@@ -3,12 +3,12 @@ use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use yoru::{
     NodeId, Ui,
-    layout::{GridLayout, StackLayout},
+    layout::{Align, GridLayout, StackLayout},
     raw_elements::frame::Frame,
     utils::Size,
 };
@@ -21,7 +21,14 @@ use zanui::backend::{
 };
 
 use super::{Context, Route, Update, cache_first, label, poster, replace, slot};
-use crate::yoru_frontend::theme;
+use crate::yoru_frontend::{
+    jumps::{self, Anchor, Jump},
+    theme,
+    workspace::{completed, submit_library},
+};
+
+mod progress;
+use progress::{Edit, Outcome, Release, Snapshot, Undo};
 
 use super::{
     feed::rail::Rail,
@@ -30,7 +37,7 @@ use super::{
 
 const BATCH: usize = 10;
 const GAP: f32 = 14.0;
-const CARD_HEIGHT: f32 = 210.0;
+const CARD_HEIGHT: f32 = 196.0;
 const RECENT_AIRING: u64 = 7 * 86_400;
 type Metadata = BTreeMap<u32, WatchingMetadata>;
 
@@ -40,22 +47,13 @@ pub(super) fn load(
     root: NodeId,
     done: impl FnOnce(&mut Ui, Result<Library, String>) + 'static,
 ) {
-    cx.task(
-        ui,
-        root,
-        async {
-            tokio::task::spawn_blocking(|| LibraryStore::open()?.load())
-                .await
-                .map_err(|error| error.to_string())?
-        },
-        done,
-    );
+    let read = submit_library(cx.runtime.handle(), || LibraryStore::open()?.load());
+    cx.task(ui, root, completed(read), done);
 }
 
 #[derive(Clone)]
 struct View {
     cx: Context,
-    library: Rc<Library>,
     media: MediaKind,
     queue: NodeId,
     cards: NodeId,
@@ -64,6 +62,10 @@ struct View {
 }
 
 struct State {
+    library: Rc<Library>,
+    undo: Option<Undo>,
+    saving_progress: bool,
+    progress_error: Option<String>,
     sort: ContinueWatchingSort,
     metadata: Metadata,
     ranking_error: bool,
@@ -80,6 +82,7 @@ pub(super) fn mount(
     root: NodeId,
     media: MediaKind,
     library: Rc<Library>,
+    anchor: Anchor,
 ) {
     replace(ui, root, |ui| {
         if library.entries.is_empty() {
@@ -99,6 +102,10 @@ pub(super) fn mount(
             .filter(|(configured, _)| *configured == configured_sort)
             .map_or(configured_sort, |(_, chosen)| chosen);
         let state = Rc::new(RefCell::new(State {
+            library: Rc::clone(&library),
+            undo: None,
+            saving_progress: false,
+            progress_error: None,
             sort,
             metadata: Metadata::new(),
             ranking_error: false,
@@ -112,12 +119,24 @@ pub(super) fn mount(
         let mut toggle = None;
         let has_continue = library.entries.iter().any(|entry| active(entry, media));
         let manga = media == MediaKind::Manga;
-        space(ui, 24.0);
-        ui.stack(
+        let mut sections = anchor.sections(8.0);
+        sections.track(space(ui, 24.0));
+        if has_continue {
+            sections.mark(
+                ui,
+                cx,
+                if manga {
+                    Jump::ContinueReading
+                } else {
+                    Jump::ContinueWatching
+                },
+            );
+        }
+        sections.track(ui.stack(
             StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
             |ui| {
                 ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Auto).gap(5.0),
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(6.0),
                     |ui| {
                         if has_continue {
                             eyebrow(
@@ -150,31 +169,45 @@ pub(super) fn mount(
                 );
                 toggle = Some(super::super::action_button("Up Next", 90.0).build(ui));
             },
-        );
+        ));
         if has_continue && !manga {
-            super::row(ui, |ui| {
-                super::super::quiet(ui, "Sort by");
-                picker = Some(
-                    theme::dropdown(
-                        ContinueWatchingSort::ALL.map(ContinueWatchingSort::label),
-                        190.0,
-                    )
-                    .selected(
-                        ContinueWatchingSort::ALL
-                            .iter()
-                            .position(|sort| *sort == state.borrow().sort)
-                            .unwrap_or(1),
-                    )
-                    .build(ui),
-                );
+            sections.block(ui, 0.0, |ui| {
+                ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Auto)
+                        .gap(10.0)
+                        .align(Align::Center),
+                    |ui| {
+                        theme::text("Sort by")
+                            .font_size(11.0)
+                            .color(theme::muted())
+                            .width(Size::Auto)
+                            .selectable(false)
+                            .build(ui);
+                        picker = Some(
+                            theme::dropdown(
+                                ContinueWatchingSort::ALL.map(ContinueWatchingSort::label),
+                                190.0,
+                            )
+                            .selected(
+                                ContinueWatchingSort::ALL
+                                    .iter()
+                                    .position(|sort| *sort == state.borrow().sort)
+                                    .unwrap_or(1),
+                            )
+                            .build(ui),
+                        );
+                    },
+                )
             });
         }
-        let ranking = slot(ui);
-        let cards = slot(ui);
+        let ranking = sections.track(slot(ui));
+        if has_continue {
+            sections.track(space(ui, 4.0));
+        }
+        let cards = sections.track(slot(ui));
         let queue = slot(ui);
         let view = View {
             cx: cx.clone(),
-            library,
             media,
             queue,
             cards,
@@ -203,41 +236,25 @@ pub(super) fn mount(
             let view = view.clone();
             toggle.set_on_click(ui, move |ui| {
                 let open = !view.state.borrow().queue_open;
-                view.state.borrow_mut().queue_open = open;
-                view.draw_queue(ui);
-                if open && view.library.entries.iter().any(resume_eligible) {
-                    let view = view.clone();
-                    let cx = view.cx.clone();
-                    // The Reader route restores the exact chapter/page itself. Here
-                    // we only need to know which titles actually have local chapters.
-                    cx.task(
-                        ui,
-                        view.queue,
-                        async {
-                            tokio::task::spawn_blocking(|| {
-                                Ok::<_, String>(
-                                    ChapterStore::open()?
-                                        .load()?
-                                        .entries
-                                        .into_iter()
-                                        .filter(|(_, manga)| !manga.chapters.is_empty())
-                                        .map(|(id, _)| id as u32)
-                                        .collect::<BTreeSet<_>>(),
-                                )
-                            })
-                            .await
-                            .ok()
-                            .and_then(Result::ok)
-                            .unwrap_or_default()
-                        },
-                        move |ui, linked| {
-                            view.state.borrow_mut().linked_manga = linked;
-                            view.draw_queue(ui);
-                        },
-                    );
-                }
+                view.set_queue_open(ui, open);
             });
         }
+        let queue_anchor = sections.next();
+        let queue_state = Rc::downgrade(&view.state);
+        jumps::register(ui, cx, Jump::UpNext, queue, move |ui, cx| {
+            if let Some(state) = queue_state.upgrade() {
+                let view = View {
+                    cx: cx.clipped_to(queue_anchor.viewport()),
+                    media,
+                    queue,
+                    cards,
+                    ranking,
+                    state,
+                };
+                view.set_queue_open(ui, true);
+                queue_anchor.reveal(ui);
+            }
+        });
         view.draw_continue(ui);
         if !anime_ids.is_empty() {
             let cached_ids = anime_ids.clone();
@@ -282,8 +299,10 @@ impl View {
         } else {
             state.sort
         };
-        let entries = sorted(&self.library, self.media, sort, &state.metadata);
+        let entries = sorted(&state.library, self.media, sort, &state.metadata);
         if entries.is_empty() {
+            ui.clear_children(self.ranking);
+            ui.clear_children(self.cards);
             return;
         }
         replace(ui, self.ranking, |ui| {
@@ -351,14 +370,83 @@ impl View {
         });
     }
 
+    fn set_queue_open(&self, ui: &mut Ui, open: bool) {
+        if self.state.borrow().queue_open == open {
+            return;
+        }
+        self.state.borrow_mut().queue_open = open;
+        self.draw_queue(ui);
+        if open
+            && self
+                .state
+                .borrow()
+                .library
+                .entries
+                .iter()
+                .any(resume_eligible)
+        {
+            let view = self.clone();
+            let cx = self.cx.clone();
+            // The Reader route restores the exact chapter/page itself. Here
+            // we only need to know which titles actually have local chapters.
+            cx.task(
+                ui,
+                self.queue,
+                async {
+                    tokio::task::spawn_blocking(|| {
+                        Ok::<_, String>(
+                            ChapterStore::open()?
+                                .load()?
+                                .entries
+                                .into_iter()
+                                .filter(|(_, manga)| !manga.chapters.is_empty())
+                                .map(|(id, _)| id as u32)
+                                .collect::<BTreeSet<_>>(),
+                        )
+                    })
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default()
+                },
+                move |ui, linked| {
+                    view.state.borrow_mut().linked_manga = linked;
+                    view.draw_queue(ui);
+                },
+            );
+        }
+    }
+
     fn draw_queue(&self, ui: &mut Ui) {
-        let state = self.state.borrow();
+        let mut state = self.state.borrow_mut();
+        if state
+            .undo
+            .is_some_and(|undo| !undo.available(&state.library, Instant::now()))
+        {
+            state.undo = None;
+        }
         replace(ui, self.queue, |ui| {
             if !state.queue_open {
                 return;
             }
             space(ui, 10.0);
-            let picks = up_next(&self.library, &state.metadata, &state.linked_manga, now());
+            super::super::heading(ui, crate::yoru_frontend::i18n::tr("up_next"));
+            if let Some(error) = &state.progress_error {
+                super::wrapped(ui, error);
+            }
+            if state.saving_progress {
+                label(ui, "Saving progress…");
+            } else if let Some(undo) = state.undo {
+                super::row(ui, |ui| {
+                    label(ui, &format!("Episode {} logged", undo.episode()));
+                    let button = super::super::action_button("Undo", 74.0).build(ui);
+                    let view = self.clone();
+                    button.set_on_click(ui, move |ui| {
+                        view.edit_progress(ui, Edit::Undo(undo, Instant::now()));
+                    });
+                });
+            }
+            let picks = up_next(&state.library, &state.metadata, &state.linked_manga, now());
             if picks.is_empty() {
                 label(
                     ui,
@@ -382,11 +470,89 @@ impl View {
                     .gap(GAP),
                 |ui| {
                     for (entry, reason) in picks {
-                        queue_card(ui, &self.cx, entry, reason);
+                        queue_card(ui, self, &state, entry, reason);
                     }
                 },
             );
         });
+    }
+
+    fn edit_progress(&self, ui: &mut Ui, edit: Edit) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.saving_progress {
+                return;
+            }
+            let undo = state
+                .undo
+                .filter(|undo| undo.available(&state.library, Instant::now()));
+            match edit {
+                Edit::Log(..) if undo.is_some() => return,
+                Edit::Undo(requested, _)
+                    if undo.is_none_or(|undo| undo.deadline != requested.deadline) =>
+                {
+                    drop(state);
+                    self.draw_queue(ui);
+                    return;
+                }
+                _ => {}
+            }
+            state.saving_progress = true;
+            state.progress_error = None;
+        }
+        let write = submit_library(self.cx.runtime.handle(), move || edit.save());
+        let view = self.clone();
+        self.cx
+            .task(ui, self.queue, completed(write), move |ui, result| {
+                let mut state = view.state.borrow_mut();
+                state.saving_progress = false;
+                let refresh = match result {
+                    Ok((library, outcome)) => {
+                        state.library = Rc::new(library);
+                        state.undo = match outcome {
+                            Outcome::Logged(undo) => Some(undo),
+                            Outcome::Undone => None,
+                            Outcome::Unchanged(reason) => {
+                                state.progress_error = Some(reason.into());
+                                None
+                            }
+                        };
+                        true
+                    }
+                    Err(error) => {
+                        state.progress_error = Some(format!("Could not save progress: {error}"));
+                        false
+                    }
+                };
+                let undo = state.undo;
+                drop(state);
+                if refresh && view.media == MediaKind::Anime {
+                    view.draw_continue(ui);
+                }
+                view.draw_queue(ui);
+                if refresh && let Some(undo) = undo {
+                    view.expire_undo(ui, undo.deadline);
+                }
+            });
+        self.draw_queue(ui);
+    }
+
+    fn expire_undo(&self, ui: &mut Ui, deadline: Instant) {
+        let view = self.clone();
+        ui.after(
+            self.queue,
+            deadline.saturating_duration_since(Instant::now()),
+            move |ui, _| {
+                if view
+                    .state
+                    .borrow()
+                    .undo
+                    .is_some_and(|undo| undo.deadline == deadline)
+                {
+                    view.draw_queue(ui);
+                }
+            },
+        );
     }
 }
 
@@ -455,7 +621,17 @@ fn total(entry: &Entry) -> Option<u32> {
 }
 
 fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId {
-    let card = ui.frame(panel(Size::Px(width), Size::Px(CARD_HEIGHT), panel_fill(cx)).clip(true));
+    let glass = cx.settings.borrow().glass_home_page;
+    let (fill, border) = if glass {
+        (panel_fill(cx), theme::border())
+    } else {
+        (theme::surface(), theme::border())
+    };
+    let card = ui.frame(
+        panel(Size::Px(width), Size::Px(CARD_HEIGHT), fill)
+            .border(1.0, border)
+            .clip(true),
+    );
     open_on_click(ui, card, cx, entry.media_id);
     super::super::motion::poster_hover(ui, card, &cx.settings);
     let name = entry_title(entry, cx.settings.borrow().title_language);
@@ -618,9 +794,9 @@ fn refresh_countdown(ui: &mut Ui, caption: NodeId, target: i64) {
     });
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reason {
-    Release(u32),
+    Release(Release),
     Resume,
     Backlog,
 }
@@ -643,20 +819,11 @@ fn up_next<'a>(
     let release = library
         .entries
         .iter()
-        .filter(|entry| active(entry, MediaKind::Anime))
         .filter_map(|entry| {
             let item = metadata.get(&entry.media_id)?;
-            let aired = item.latest_episode_at.filter(|aired| {
-                *aired > 0
-                    && timestamp
-                        .checked_sub(*aired)
-                        .is_some_and(|age| age < RECENT_AIRING)
-            })?;
-            let next = entry.progress.checked_add(1)?;
-            (next <= item.latest_episode? && next <= total(entry).unwrap_or(u32::MAX))
-                .then_some((aired, entry, next))
+            Some((entry, Release::for_entry(entry, item, timestamp)?))
         })
-        .max_by_key(|(aired, entry, _)| (*aired, Reverse(entry.media_id)));
+        .max_by_key(|(entry, release)| (release.aired_at, Reverse(entry.media_id)));
     let resume = library
         .entries
         .iter()
@@ -673,8 +840,8 @@ fn up_next<'a>(
         .collect();
     planned.sort_unstable_by_key(|entry| entry.media_id);
     let mut picks = Vec::new();
-    if let Some((_, entry, next)) = release {
-        picks.push((entry, Reason::Release(next)));
+    if let Some((entry, release)) = release {
+        picks.push((entry, Reason::Release(release)));
     }
     if let Some(entry) = resume {
         picks.push((entry, Reason::Resume));
@@ -688,9 +855,13 @@ fn up_next<'a>(
     picks
 }
 
-fn queue_card(ui: &mut Ui, cx: &Context, entry: &Entry, reason: Reason) {
+fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Reason) {
+    let cx = &view.cx;
     let (tag, caption) = match reason {
-        Reason::Release(next) => ("RECENTLY AIRED", format!("Episode {next} is available")),
+        Reason::Release(release) => (
+            "RECENTLY AIRED",
+            format!("Episode {} confirmed aired", release.confirmed),
+        ),
         Reason::Resume => ("CONTINUE READING", "Resume your saved position".into()),
         Reason::Backlog => (
             "FROM YOUR BACKLOG",
@@ -698,39 +869,80 @@ fn queue_card(ui: &mut Ui, cx: &Context, entry: &Entry, reason: Reason) {
         ),
     };
     let card = ui.frame(panel(Size::Fill, Size::Px(160.0), panel_fill(cx)).clip(true));
-    open_on_click(ui, card, cx, entry.media_id);
+    if !matches!(reason, Reason::Release(_)) {
+        open_on_click(ui, card, cx, entry.media_id);
+    }
     super::super::motion::poster_hover(ui, card, &cx.settings);
     ui.child_of(card, |ui| {
         ui.stack(
-            StackLayout::horizontal(Size::Fill, Size::Fill)
-                .gap(12.0)
-                .padding(12.0),
+            StackLayout::vertical(Size::Fill, Size::Fill)
+                .padding(12.0)
+                .gap(5.0),
             |ui| {
-                poster(ui, cx, &cover(entry), 60.0, 85.0);
-                ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+                let body = ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Auto).gap(12.0),
                     |ui| {
-                        eyebrow(ui, tag);
-                        theme::text(entry_title(entry, cx.settings.borrow().title_language))
-                            .bold()
-                            .max_lines(2)
-                            .height(Size::Px(36.0))
-                            .selectable(false)
-                            .build(ui);
-                        theme::text(&caption)
-                            .font_size(12.0)
-                            .max_lines(1)
-                            .color(theme::muted())
-                            .selectable(false)
-                            .build(ui);
-                        let (label, route) = if reason == Reason::Resume {
-                            ("Resume", Route::Reader(entry.media_id))
-                        } else {
-                            ("Details", Route::Detail(entry.media_id))
-                        };
-                        super::link(ui, cx, label, 74.0, route);
+                        poster(ui, cx, &cover(entry), 60.0, 85.0);
+                        ui.stack(
+                            StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+                            |ui| {
+                                eyebrow(ui, tag);
+                                theme::text(entry_title(
+                                    entry,
+                                    cx.settings.borrow().title_language,
+                                ))
+                                .bold()
+                                .max_lines(2)
+                                .height(Size::Px(36.0))
+                                .selectable(false)
+                                .build(ui);
+                                theme::text(&caption)
+                                    .font_size(12.0)
+                                    .max_lines(1)
+                                    .color(theme::muted())
+                                    .selectable(false)
+                                    .build(ui);
+                                match reason {
+                                    Reason::Resume => super::link(
+                                        ui,
+                                        cx,
+                                        "Resume",
+                                        74.0,
+                                        Route::Reader(entry.media_id),
+                                    ),
+                                    Reason::Backlog => super::link(
+                                        ui,
+                                        cx,
+                                        "Details",
+                                        74.0,
+                                        Route::Detail(entry.media_id),
+                                    ),
+                                    Reason::Release(_) => {}
+                                }
+                            },
+                        );
                     },
                 );
+                if let Reason::Release(release) = reason {
+                    // Keep the log button outside the card's details click target.
+                    open_on_click(ui, body, cx, entry.media_id);
+                    super::row(ui, |ui| {
+                        let button = super::super::action_button(
+                            &format!("Log episode {}", release.episode),
+                            140.0,
+                        );
+                        if state.saving_progress || state.undo.is_some() {
+                            button.disabled().build(ui);
+                        } else {
+                            let previous = Snapshot::capture(&state.library, entry);
+                            let view = view.clone();
+                            button.build(ui).set_on_click(ui, move |ui| {
+                                view.edit_progress(ui, Edit::Log(previous, release));
+                            });
+                        }
+                        super::link(ui, cx, "Details", 74.0, Route::Detail(entry.media_id));
+                    });
+                }
             },
         );
     });
@@ -840,21 +1052,18 @@ mod tests {
                 .map(|(entry, reason)| (entry.media_id, reason))
                 .collect::<Vec<_>>()
         };
+        let release = Reason::Release(Release {
+            episode: 5,
+            confirmed: 6,
+            aired_at: now - 49,
+        });
         assert_eq!(
             picks(now),
-            [
-                (1, Reason::Release(5)),
-                (3, Reason::Resume),
-                (4, Reason::Backlog)
-            ]
+            [(1, release), (3, Reason::Resume), (4, Reason::Backlog)]
         );
         assert_eq!(
             picks(now + 86_400),
-            [
-                (1, Reason::Release(5)),
-                (3, Reason::Resume),
-                (5, Reason::Backlog)
-            ]
+            [(1, release), (3, Reason::Resume), (5, Reason::Backlog)]
         );
         assert!(
             picks(now + RECENT_AIRING - 50)

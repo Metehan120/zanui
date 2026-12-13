@@ -21,12 +21,19 @@ use super::{CLEAR, accent, motion};
 const WIDTH: f32 = 460.0;
 const MARGIN: f32 = 12.0;
 const DANGER: Color = Color::rgb(245, 115, 115);
+/// Where a fitted panel waits, laid out but out of sight, until it has been measured.
+const PARKED: Vec2 = Vec2::new(-20000.0, -20000.0);
 const SCRIM: Color = Color::rgba(0, 0, 0, 96);
 
 #[derive(Clone, Copy)]
 enum Presentation {
     Standard,
+    /// A standard dialog whose height follows its content, up to the requested size.
+    Fitted,
+    Menu,
     CommandPalette,
+    /// A full-page panel with its own header, used by the welcome flow.
+    Page,
 }
 
 impl Presentation {
@@ -51,7 +58,7 @@ pub(super) struct Dialog {
     root: NodeId,
     pub(super) body: ScrollAreaHandle,
     pub(super) footer: NodeId,
-    leading: Option<NodeId>,
+    pub(super) leading: Option<NodeId>,
     pub(super) field_width: f32,
     pub(super) busy: Rc<Cell<bool>>,
     dropdown: Rc<RefCell<Option<DropdownHandle>>>,
@@ -106,6 +113,23 @@ impl Host {
         }
     }
 
+    /// A standard dialog with its own width, for content that needs side-by-side layout.
+    pub(super) fn show_wide(
+        &self,
+        ui: &mut Ui,
+        title: &str,
+        width: f32,
+        preferred_height: f32,
+    ) -> Dialog {
+        self.present(
+            ui,
+            None,
+            title,
+            Vec2::new(width, preferred_height),
+            Presentation::Fitted,
+        )
+    }
+
     pub(super) fn show(
         &self,
         ui: &mut Ui,
@@ -122,8 +146,17 @@ impl Host {
         )
     }
 
+    /// A large, borderless-chrome panel over the whole window. Its header goes in `leading`.
+    pub(super) fn page(&self, ui: &mut Ui, width: f32, height: f32) -> Dialog {
+        self.present(ui, None, "", Vec2::new(width, height), Presentation::Page)
+    }
+
     pub(super) fn popover(&self, ui: &mut Ui, anchor: Area, title: &str, size: Vec2) -> Dialog {
         self.present(ui, Some(anchor), title, size, Presentation::Standard)
+    }
+
+    pub(super) fn menu(&self, ui: &mut Ui, anchor: Area, size: Vec2) -> Dialog {
+        self.present(ui, Some(anchor), "", size, Presentation::Menu)
     }
 
     pub(super) fn command_palette(&self, ui: &mut Ui, title: &str) -> (Dialog, NodeId) {
@@ -150,14 +183,29 @@ impl Host {
     ) -> Dialog {
         self.close(ui);
         ui.blur();
-        let window = ui.window_size();
+        let mut window = ui.window_size();
+        // Before the first frame there is no window size yet; lay out for a typical desktop.
+        if window.x() < 1.0 || window.y() < 1.0 {
+            window = Vec2::new(1280.0, 800.0);
+        }
         let area = presentation.position(window, anchor, size);
         let palette = matches!(presentation, Presentation::CommandPalette);
-        let animate = !self
+        let menu = matches!(presentation, Presentation::Menu);
+        let page = matches!(presentation, Presentation::Page);
+        let fit = !palette && !page;
+        // The setup page swaps steps in place, so it never fades or slides in.
+        let animate = !page
+            && !self
             .settings
             .as_ref()
             .is_some_and(|settings| settings.borrow().motion == MotionPreference::Reduced);
-        let scrim = if anchor.is_some() { CLEAR } else { SCRIM };
+        let scrim = if page {
+            theme::background()
+        } else if anchor.is_some() {
+            CLEAR
+        } else {
+            SCRIM
+        };
         let progress = Rc::new(Cell::new(if animate { 0.0 } else { 1.0 }));
         let mut dialog = None;
         ui.child_of(self.root, |ui| {
@@ -176,8 +224,20 @@ impl Host {
                         Size::Px(area.size.y()),
                         opaque_surface(),
                     )
-                    .at(entrance_position(area, window, progress.get()))
-                    .radius(if anchor.is_some() { 12 } else { 16 })
+                    .at(if fit {
+                        PARKED
+                    } else {
+                        entrance_position(area, window, progress.get())
+                    })
+                    .radius(if menu {
+                        8
+                    } else if page {
+                        24
+                    } else if anchor.is_some() {
+                        12
+                    } else {
+                        16
+                    })
                     .border(1.0, theme::border())
                     .shadow(Vec2::new(0.0, 6.0), 20.0, Color::rgba(0, 0, 0, 48))
                     .block_input(true),
@@ -185,53 +245,71 @@ impl Host {
                 ui.child_of(panel, |ui| {
                     ui.stack(
                         StackLayout::vertical(Size::Fill, Size::Fill)
-                            .padding(16.0)
-                            .gap(10.0),
+                            .padding(if menu {
+                                8.0
+                            } else if page {
+                                28.0
+                            } else {
+                                16.0
+                            })
+                            .gap(if menu { 0.0 } else { 10.0 }),
                         |ui| {
-                            ui.stack(
-                                StackLayout::horizontal(Size::Fill, Size::Auto)
-                                    .align(Align::Center)
-                                    .gap(12.0),
-                                |ui| {
-                                    theme::text(title)
-                                        .font_size(19.0)
-                                        .width(Size::Fill)
-                                        .max_lines(1)
-                                        .ellipsis()
-                                        .selectable(false)
+                            if !menu && !page {
+                                ui.stack(
+                                    StackLayout::horizontal(Size::Fill, Size::Auto)
+                                        .align(Align::Center)
+                                        .gap(12.0),
+                                    |ui| {
+                                        theme::text(title)
+                                            .font_size(19.0)
+                                            .width(Size::Fill)
+                                            .max_lines(1)
+                                            .ellipsis()
+                                            .selectable(false)
+                                            .build(ui);
+                                        let host = self.clone();
+                                        Button::new(
+                                            if palette { "Esc" } else { "×" },
+                                            if palette { 40.0 } else { 28.0 },
+                                            30.0,
+                                        )
+                                        .style(if palette {
+                                            theme::button()
+                                        } else {
+                                            close_style()
+                                        })
+                                        .on_click(move |ui| host.cancel(ui))
                                         .build(ui);
-                                    let host = self.clone();
-                                    Button::new(
-                                        if palette { "Esc" } else { "×" },
-                                        if palette { 40.0 } else { 28.0 },
-                                        30.0,
-                                    )
-                                    .style(if palette {
-                                        theme::button()
-                                    } else {
-                                        close_style()
-                                    })
-                                    .on_click(move |ui| host.cancel(ui))
-                                    .build(ui);
-                                },
-                            );
-                            let leading = if palette {
+                                    },
+                                );
+                            }
+                            let leading = if palette || page {
                                 Some(
                                     ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {}),
                                 )
                             } else {
-                                divider(ui);
+                                if !menu {
+                                    divider(ui);
+                                }
                                 None
                             };
                             let body = ScrollArea::new(Size::Fill, Size::Fill)
                                 .padding(Padding {
-                                    right: if palette { 4.0 } else { 12.0 },
+                                    right: if palette {
+                                        4.0
+                                    } else if menu || fit {
+                                        0.0
+                                    } else {
+                                        12.0
+                                    },
                                     ..Padding::ZERO
                                 })
-                                .gap(if palette { 4.0 } else { 8.0 })
+                                .gap(if palette || menu { 4.0 } else { 8.0 })
                                 .scroll_bar(true)
                                 .build(ui, |_| {});
-                            divider(ui);
+                            if !menu {
+                                divider(ui);
+                            }
                             let footer = ui.stack(
                                 StackLayout::vertical(Size::Fill, Size::Auto).gap(7.0),
                                 |_| {},
@@ -241,7 +319,14 @@ impl Host {
                                 body,
                                 footer,
                                 leading,
-                                field_width: (area.size.x() - if palette { 32.0 } else { 44.0 })
+                                field_width: (area.size.x()
+                                    - if page {
+                                        68.0
+                                    } else if palette {
+                                        32.0
+                                    } else {
+                                        44.0
+                                    })
                                     .max(1.0),
                                 busy: Rc::default(),
                                 dropdown: Rc::default(),
@@ -250,6 +335,11 @@ impl Host {
                     );
                 });
                 let mut last = (window, progress.get());
+                let fitted = Rc::new(Cell::new(size.y()));
+                let mut settled = !fit;
+                let mut placed = !fit;
+                let mut frames = 0_u8;
+                let body_node = dialog.as_ref().map(|dialog: &Dialog| dialog.body.root);
                 if animate {
                     motion::modal(
                         ui,
@@ -261,13 +351,44 @@ impl Host {
                     );
                 }
                 ui.on_update(panel, move |ui, id| {
+                    if fit
+                        && let Some(body) = body_node
+                        && let Some(frame) = ui.frame_mut(body)
+                    {
+                        let geometry = frame.geometry;
+                        drop(frame);
+                        let viewport = geometry.size.y();
+                        if viewport > 0.0 && geometry.content.y() > 0.0 {
+                            let want = (fitted.get() - viewport + geometry.content.y())
+                                .clamp(1.0, if menu { ui.window_size().y() * 0.9 } else { size.y() });
+                            if (want - fitted.get()).abs() > 0.5 {
+                                fitted.set(want);
+                                last.0 = Vec2::ZERO;
+                            } else {
+                                settled = true;
+                            }
+                        }
+                    }
+                    // Stay hidden until the first measurement so the panel never flashes at full size.
+                    frames = frames.saturating_add(1);
+                    if !settled && frames > 4 {
+                        settled = true;
+                    }
+                    // A hidden frame is never laid out, so the panel waits off-screen instead.
+                    if settled && !placed {
+                        placed = true;
+                        last.0 = Vec2::ZERO;
+                    }
+                    if !placed {
+                        return;
+                    }
                     let next = (ui.window_size(), progress.get());
                     if last == next {
                         return;
                     }
                     last = next;
                     let (window, progress) = next;
-                    let area = presentation.position(window, anchor, size);
+                    let area = presentation.position(window, anchor, Vec2::new(size.x(), fitted.get()));
                     if let Some(mut panel) = ui.frame_mut(id) {
                         panel.geometry.offset = entrance_position(area, window, progress);
                         panel.geometry.set_px(area.size.x(), area.size.y());

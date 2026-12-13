@@ -1,24 +1,26 @@
-use crate::yoru_frontend::theme;
+use crate::yoru_frontend::{
+    i18n::tr,
+    jumps::{Anchor, Jump, Sections},
+    theme,
+};
 use std::{cell::Cell, rc::Rc, sync::LazyLock};
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use regex::Regex;
-use yoru::{
-    NodeId, Ui, layout::StackLayout, raw_elements::frame::Frame, utils::Size, widgets::ScrollArea,
-};
+use yoru::{NodeId, Ui, utils::Size, widgets::ScrollArea};
 use zanui::backend::{
-    anilist::{ANILIST_CLIENT, RelationKind},
+    anilist::ANILIST_CLIENT,
     cache::{AnimePage, MediaKind},
-    settings::TitleLanguage,
 };
 
 use super::{
-    Context, Listing, PageTarget, Route, Update, action, cache_first, detail_hero, feed,
-    format_name, image_url, kind_name, label, link, media_id, poster, replace, show_page, slot,
-    styled_text_block, title, wrapped,
+    Context, PageTarget, Route, Update, action, cache_first, detail_hero, feed, image_url, label,
+    link, media_id, replace, slot, styled_text_block, wrapped,
 };
 
 pub(super) mod links;
+mod relations;
+pub(super) mod story;
 
 #[derive(Clone)]
 struct Detail {
@@ -75,16 +77,12 @@ impl Detail {
         if self.loading.replace(true) {
             return;
         }
-        replace(ui, self.notice, |ui| {
-            label(
-                ui,
-                if self.rendered.get().is_some() {
-                    "Checking AniList…"
-                } else {
-                    "Loading title…"
-                },
-            );
-        });
+        // Only announce a blank page; cached details replace this as soon as they arrive.
+        if self.rendered.get().is_none() {
+            replace(ui, self.notice, |ui| label(ui, "Loading title…"));
+        } else {
+            ui.clear_children(self.notice);
+        }
         replace(ui, self.request, |ui| {
             let request = slot(ui);
             let id = self.id;
@@ -105,9 +103,7 @@ impl Detail {
                 move |ui, update| match update {
                     Update::Preview(page) => {
                         view.show(ui, &page, false);
-                        replace(ui, view.notice, |ui| {
-                            label(ui, "Showing cached details while checking AniList…")
-                        });
+                        ui.clear_children(view.notice);
                     }
                     Update::Finished(Ok(page)) => {
                         view.loading.set(false);
@@ -147,28 +143,39 @@ impl Detail {
         }
         self.has_banner
             .set(page.banner.as_ref().and_then(image_url).is_some());
+        let mut sections = Sections::new(self.scroll, 0.0, detail_hero::PAGE_TOP - 12.0);
+        sections.track(self.request);
+        let overview_anchor = sections.next();
+        sections.track(self.overview);
+        sections.track(self.notice);
         replace(ui, self.overview, |ui| {
             if blocked {
                 wrapped(ui, "This title is hidden by your adult-content setting.");
                 link(ui, &self.context, "Settings", 108.0, Route::Settings);
             } else {
-                detail_hero::mount(
-                    ui,
-                    &self.context,
-                    self.id,
-                    page,
-                    &description(&page.description),
-                );
+                let hero = detail_hero::mount(ui, &self.context, self.id, page);
+                // The synopsis is the second child of `overview` (an 8 px gap).
+                let mut overview = overview_anchor.sections(8.0);
+                overview.track(hero);
+                overview.mark(ui, &self.context, Jump::DetailStory);
             }
         });
         if blocked {
+            let mut jumps = self.context.jumps.borrow_mut();
+            for jump in [
+                Jump::DetailStory,
+                Jump::DetailRelations,
+                Jump::DetailRecommendations,
+            ] {
+                jumps.remove(jump);
+            }
             ui.clear_children(self.related);
         } else if previous.is_none_or(|(_, was_blocked)| was_blocked) {
             replace(ui, self.related, |ui| {
                 related(
                     ui,
                     &self.context,
-                    self.scroll,
+                    sections.next(),
                     self.id,
                     allow_adult,
                     page.media_type,
@@ -182,49 +189,32 @@ impl Detail {
 fn related(
     ui: &mut Ui,
     cx: &Context,
-    scroll: NodeId,
+    anchor: Anchor,
     id: u32,
     include_adult: bool,
     media_type: Option<MediaKind>,
     has_banner: Rc<Cell<bool>>,
 ) {
+    let banner = has_banner.clone();
     detail_hero::section(
         ui,
-        move || has_banner.get(),
+        move || banner.get(),
         |ui| {
-            detail_hero::spacer(ui, 10.0);
-            detail_hero::divider(ui);
-            detail_hero::spacer(ui, 6.0);
-            detail_hero::section_heading(ui, "Prequels & sequels");
-            section_note(ui, "Direct story connections from AniList");
-            detail_hero::spacer(ui, 12.0);
-            for (kind, name) in [
-                (RelationKind::Prequel, "prequels"),
-                (RelationKind::Sequel, "sequels"),
-            ] {
-                let results = slot(ui);
-                show_page(
-                    ui,
-                    cx,
-                    results,
-                    PageTarget::Related {
-                        id,
-                        kind,
-                        include_adult,
-                    },
-                    Listing::Connections(name),
-                    false,
-                );
-            }
+            let scroll = anchor.viewport();
+            let mut sections = anchor.sections(0.0);
+            let anchor = sections.next();
+            let connections = sections.track(slot(ui));
+            relations::mount(ui, cx, connections, anchor, id, include_adult, has_banner);
 
-            detail_hero::spacer(ui, 28.0);
-            detail_hero::section_heading(ui, "You might also like");
+            sections.track(detail_hero::spacer(ui, 28.0));
+            sections.mark(ui, cx, Jump::DetailRecommendations);
+            detail_hero::section_heading(ui, tr("you_might_also_like"));
             section_note(
                 ui,
                 if media_type == Some(MediaKind::Manga) {
-                    "Community picks for your next read, ranked by AniList"
+                    tr("community_picks_for_your_next_read_ranked")
                 } else {
-                    "Community picks for your next watch, ranked by AniList"
+                    tr("community_picks_for_your_next_watch_ranked")
                 },
             );
             detail_hero::spacer(ui, 16.0);
@@ -245,68 +235,30 @@ fn section_note(ui: &mut Ui, note: &str) {
     styled_text_block(ui, note, 13.0, |text| text.color(theme::muted()));
 }
 
-pub(super) fn connection_card(
-    ui: &mut Ui,
-    cx: &Context,
-    page: &AnimePage,
-    language: TitleLanguage,
-    kind: &str,
-) {
-    let panel = ui.frame(
-        Frame::new(Size::Fill, Size::Auto, theme::surface())
-            .border(1.0, theme::border())
-            .radius(10),
-    );
-    if let Some(id) = media_id(page.id) {
-        super::home::open_on_click(ui, panel, cx, id);
-        super::super::motion::poster_hover(ui, panel, &cx.settings);
-        super::cards::install_context_menu(ui, cx, panel, page);
-    }
-    ui.child_of(panel, |ui| {
-        ui.stack(
-            StackLayout::horizontal(Size::Fill, Size::Auto)
-                .padding(12.0)
-                .gap(12.0),
-            |ui| {
-                let art = poster(ui, cx, &page.image, 72.0, 103.0);
-                super::cards::adult_badge(ui, art, page);
-                ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
-                    |ui| {
-                        label(
-                            ui,
-                            if kind == "prequels" {
-                                "Prequel"
-                            } else {
-                                "Sequel"
-                            },
-                        );
-                        styled_text_block(ui, title(page, language), 16.0, |text| text.bold());
-                        label(ui, page.format.map_or_else(|| kind_name(page), format_name));
-                        if let Some(id) = media_id(page.id) {
-                            link(ui, cx, "View details", 112.0, Route::Detail(id));
-                        }
-                    },
-                );
-            },
-        );
-    });
-}
-
-pub(super) fn description(raw: &str) -> String {
+fn description_source(raw: &str, rich: bool) -> std::borrow::Cow<'_, str> {
     static MARKUP: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?is)(?P<break><\s*br\s*/?\s*>|</\s*(?:p|div|li)\s*>)|</?[a-z][^<>]*>|(?P<spoiler>~!.*?!~)")
             .expect("AniList description markup pattern")
     });
-    let plain = MARKUP.replace_all(raw, |caps: &regex::Captures<'_>| {
+    MARKUP.replace_all(raw, |caps: &regex::Captures<'_>| {
         if caps.name("break").is_some() {
             "\n\n"
         } else if caps.name("spoiler").is_some() {
             "[Spoiler hidden]"
+        } else if rich {
+            match caps[0].to_ascii_lowercase().as_str() {
+                "<b>" | "</b>" | "<strong>" | "</strong>" => "**",
+                "<i>" | "</i>" | "<em>" | "</em>" => "*",
+                _ => "",
+            }
         } else {
             ""
         }
-    });
+    })
+}
+
+pub(super) fn description(raw: &str) -> String {
+    let plain = description_source(raw, false);
     let mut output = String::new();
     let mut lists = Vec::new();
     for event in Parser::new(&plain) {

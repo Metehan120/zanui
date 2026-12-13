@@ -43,13 +43,14 @@ const FITS: [Fit; 3] = [Fit::Page, Fit::Width, Fit::Zoom];
 const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
-    let (id, manual) = match route {
-        Route::Reader(id) => (*id, false),
-        Route::ManualReader(id) => (*id, true),
+    let (id, manual, online) = match route {
+        Route::Reader(id) => (*id, false, false),
+        Route::OnlineReader(id) => (*id, false, true),
+        Route::ManualReader(id) => (*id, true, false),
         _ => return,
     };
     ui.child_of(parent, |ui| match Media::new(id, manual) {
-        Ok(media) => Reader::mount(ui, cx, media, id),
+        Ok(media) => Reader::mount(ui, cx, media, id, online),
         Err(error) => {
             heading(ui, tr("read_manga"));
             label(ui, &error);
@@ -172,7 +173,7 @@ struct LinkEdit {
 }
 
 impl Reader {
-    fn mount(ui: &mut Ui, cx: &Context, media: Media, id: u32) {
+    fn mount(ui: &mut Ui, cx: &Context, media: Media, id: u32, online: bool) {
         let reader = Self(Rc::new(RefCell::new(State {
             cx: cx.clone(),
             media,
@@ -354,12 +355,16 @@ impl Reader {
             }
         });
         handle.set(Some(hook));
-        reader.open(ui);
+        reader.open_from(ui, online);
     }
 
     fn button(&self, ui: &mut Ui, title: &str, width: f32, f: impl Fn(&Self, &mut Ui) + 'static) {
         let r = self.clone();
-        action(ui, title, width, move |ui| f(&r, ui));
+        // Never clip a caption, whatever language it is in.
+        let fitted = ui
+            .text_width(title, 13.0, yoru::utils::Font::Default)
+            .map_or(width, |text| width.max(text.ceil() + 30.0));
+        action(ui, title, fitted, move |ui| f(&r, ui));
     }
 
     fn task<T: Send + 'static>(
@@ -413,6 +418,10 @@ impl Reader {
     }
 
     fn open(&self, ui: &mut Ui) {
+        self.open_from(ui, false);
+    }
+
+    fn open_from(&self, ui: &mut Ui, online: bool) {
         let (media, id) = {
             let s = self.0.borrow();
             (s.media, s.id)
@@ -421,7 +430,7 @@ impl Reader {
             ui,
             tr("waiting_to_open_this_title"),
             store::open(media, id),
-            |r, ui, (manga, preferences)| {
+            move |r, ui, (manga, preferences)| {
                 let wanted = {
                     let mut s = r.0.borrow_mut();
                     match preferences {
@@ -435,7 +444,16 @@ impl Reader {
                     }
                     s.preferences.last_chapters.get(&s.media.key).copied()
                 };
-                r.set_local(ui, manga, wanted);
+                if online {
+                    let mut s = r.0.borrow_mut();
+                    s.manga = Some(manga);
+                    s.source_panel = true;
+                    drop(s);
+                    r.panel(ui);
+                    r.browse_task(ui, online::providers());
+                } else {
+                    r.set_local(ui, manga, wanted);
+                }
             },
         );
     }
@@ -725,6 +743,14 @@ impl Reader {
         if caption != s.caption {
             Text::set_text(ui, caption_id, &caption);
             s.caption = caption;
+        }
+        // Empty lines must not reserve a row in the toolbar.
+        for (id, empty) in [(status_id, s.status.is_empty()), (caption_id, s.caption.is_empty())] {
+            if let Some(mut text) = ui.text_mut(id)
+                && text.visible == empty
+            {
+                text.visible = !empty;
+            }
         }
     }
 
@@ -1055,6 +1081,18 @@ impl Reader {
             return;
         }
         ui.child_of(panel, |ui| {
+            toolbar(ui, |ui| self.panel_body(ui, confirm, browser, discovery));
+        });
+    }
+
+    fn panel_body(
+        &self,
+        ui: &mut Ui,
+        confirm: Option<LinkEdit>,
+        browser: Option<Browse>,
+        discovery: Option<Arc<ChapterDiscovery>>,
+    ) {
+        {
             if let Some(edit) = confirm {
                 heading(
                     ui,
@@ -1087,7 +1125,7 @@ impl Reader {
             } else {
                 self.local_panel(ui);
             }
-        });
+        }
     }
 
     fn local_panel(&self, ui: &mut Ui) {
@@ -1134,8 +1172,16 @@ impl Reader {
             .build(ui);
             self.0.borrow().transients.borrow_mut().sources = Some(dropdown);
         }
-        row(ui, |ui| {
-            label(ui, tr("chapter"));
+        ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .align(yoru::layout::Align::Center)
+                .gap(8.0),
+            |ui| {
+            theme::text(tr("chapter"))
+                .width(Size::Auto)
+                .selectable(false)
+                .color(theme::muted())
+                .build(ui);
             let r = self.clone();
             let input = theme::input(84.0)
                 .on_change(move |_, value| r.0.borrow_mut().link_number = value.into())
@@ -1147,26 +1193,22 @@ impl Reader {
             self.button(ui, tr("associate_cbz_zip"), 117.0, |r, ui| {
                 r.pick_link(ui, SourceKind::Cbz)
             });
-        });
+            },
+        );
         row(ui, |ui| {
             self.button(ui, tr("remove_selected_chapter"), 80.0, Self::unlink);
             self.button(ui, tr("reload_chapters"), 112.0, Self::reload);
         });
-        heading(ui, tr("read_online_manga"));
-        row(ui, |ui| {
-            self.button(ui, tr("online_reader_pick_provider"), 154.0, |r, ui| {
-                r.browse_task(ui, online::providers())
-            });
-            if let Some(saved) = resume {
+        if let Some(saved) = resume {
+            row(ui, |ui| {
                 self.button(ui, tr("resume_reading"), 134.0, move |r, ui| {
                     r.browse_task(
                         ui,
                         online::resume(saved.clone(), provider_preferences::all_ages_only()),
                     )
                 });
-            }
-        });
-        label(ui, tr("online_reader_verify_provider"));
+            });
+        }
     }
 
     fn link_target(&self, ui: &mut Ui) -> Option<(u32, Option<LocalManga>)> {

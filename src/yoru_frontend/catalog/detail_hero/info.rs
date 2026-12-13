@@ -1,23 +1,22 @@
+use crate::yoru_frontend::{Route, i18n::tr, theme};
 use std::{rc::Rc, time::Duration};
 
 use yoru::{
     Ui,
-    input::MouseButton,
     utils::{Cursor, Vec2},
     widgets::Text,
 };
 use zanui::backend::cache::{AnimePage, MediaKind, NextAiring, Status, storage::now};
 
-use super::super::{Context, detail::links::released_inside, title, wrapped};
+use super::super::{Context, detail::links::on_text_click, media_id, title};
 use super::{Inline, accent, inline_text, styled_text_block, text_width};
 
 fn alternate_titles<'a>(page: &'a AnimePage, primary: &str) -> Vec<&'a str> {
     let mut titles = Vec::new();
     for candidate in [
-        Some(page.title.as_str()),
-        page.title_english.as_deref(),
         page.title_romaji.as_deref(),
         page.title_native.as_deref(),
+        page.title_english.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -57,9 +56,6 @@ fn fields(page: &AnimePage) -> Vec<String> {
             fields.push(format!("{label}: {value}"));
         }
     }
-    if !manga && !page.studios.is_empty() {
-        fields.push(format!("Studios: {}", page.studios.join(", ")));
-    }
     if let Some(count) = page.popularity {
         fields.push(format!("Tracking on AniList: {count}"));
     }
@@ -67,6 +63,12 @@ fn fields(page: &AnimePage) -> Vec<String> {
         fields.push(format!("AniList favorites: {count}"));
     }
     fields
+}
+
+pub(super) fn inline_with_title(page: &AnimePage, title: &str) -> bool {
+    alternate_titles(page, title)
+        .first()
+        .is_none_or(|title| title.split_whitespace().count() > 12)
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, page: &AnimePage) -> Option<Inline> {
@@ -79,14 +81,29 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, page: &AnimePage) -> Option<Inlin
     let titles =
         (!alternatives.is_empty()).then(|| alternatives.into_iter().map(str::to_owned).collect());
     let fields = fields(page);
+    let mut studios: Vec<_> = if page.media_type == Some(MediaKind::Manga) {
+        Vec::new()
+    } else {
+        page.studios.clone()
+    };
+    let links = if page.media_type == Some(MediaKind::Manga) {
+        Vec::new()
+    } else {
+        page.studio_links.clone()
+    };
+    for studio in &links {
+        if !studios.contains(&studio.name) && !studio.name.trim().is_empty() {
+            studios.push(studio.name.clone());
+        }
+    }
     let mut inline_subtitle = subtitle;
     if let Some(value) = subtitle.filter(|value| text_width(ui, value, 14.0) > 240.0) {
         styled_text_block(ui, value, 14.0, |text| {
-            text.color(super::muted()).selectable(false)
+            text.color(super::muted()).selectable(true)
         });
         inline_subtitle = None;
     }
-    if inline_subtitle.is_none() && titles.is_none() && fields.is_empty() {
+    if inline_subtitle.is_none() && titles.is_none() && fields.is_empty() && studios.is_empty() {
         return None;
     }
     Some(Inline::new(ui, 20.0, 6.0, 3.0, |ui, items| {
@@ -94,48 +111,82 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, page: &AnimePage) -> Option<Inlin
             items.push(inline_text(ui, subtitle, 14.0, |text| text));
         }
         if let Some(titles) = titles {
-            items.push(disclosure(ui, cx, "More titles", "› More titles", titles));
-        }
-        if !fields.is_empty() {
+            let titles: Vec<String> = titles;
             items.push(disclosure(
                 ui,
                 cx,
-                "More information",
-                "› More info",
-                fields,
+                tr("more_titles"),
+                360.0,
+                titles.len(),
+                move |ui, _| {
+                    for title in &titles {
+                        popup_text(ui, title);
+                    }
+                },
+            ));
+        }
+        if !fields.is_empty() || !studios.is_empty() {
+            items.push(disclosure(
+                ui,
+                cx,
+                tr("more_information"),
+                300.0,
+                fields.len() + studios.len(),
+                move |ui, cx| {
+                    for name in &studios {
+                        let caption = format!("{} · {name}", tr("studio"));
+                        if let Some(studio) = links.iter().find(|studio| {
+                            studio.name == *name && media_id(studio.id as usize).is_some()
+                        }) {
+                            let id = studio.id;
+                            let cx = cx.clone();
+                            theme::text(&caption)
+                                .font_size(12.0)
+                                .color(accent())
+                                .selectable(false)
+                                .change_cursor(Cursor::Click)
+                                .on_click(move |ui| cx.navigate(ui, Route::Studio(id)))
+                                .build(ui);
+                        } else {
+                            popup_text(ui, &caption);
+                        }
+                    }
+                    for value in &fields {
+                        popup_text(ui, value);
+                    }
+                },
             ));
         }
     }))
 }
 
+fn popup_text(ui: &mut Ui, value: &str) {
+    styled_text_block(ui, value, 12.0, |text| {
+        text.color(super::muted()).selectable(true)
+    });
+}
+
 fn disclosure(
     ui: &mut Ui,
     cx: &Context,
-    title: &'static str,
     label: &str,
-    values: Vec<String>,
+    width: f32,
+    rows: usize,
+    content: impl Fn(&mut Ui, &Context) + 'static,
 ) -> super::InlineItem {
     let cx = cx.clone();
-    inline_text(ui, label, 12.0, |text| {
-        text.change_cursor(Cursor::Click)
-            .on_mouse(move |ui, node, event| {
-                if !released_inside(event, MouseButton::Left) {
-                    return;
-                }
-                let Some(anchor) = ui.text_mut(node).map(|text| text.geometry.area()) else {
-                    return;
-                };
-                let height = (112.0 + values.len() as f32 * 40.0).min(400.0);
-                let dialog = cx
-                    .modals
-                    .popover(ui, anchor, title, Vec2::new(400.0, height));
-                dialog.body.add(ui, |ui| {
-                    for value in &values {
-                        wrapped(ui, value);
-                    }
-                });
-            })
-    })
+    let item = inline_text(ui, label, 12.0, |text| text.change_cursor(Cursor::Click));
+    on_text_click(ui, item.node, move |ui, node| {
+        let Some(anchor) = ui.text_mut(node).map(|text| text.geometry.area()) else {
+            return;
+        };
+        let height = (16.0 + rows as f32 * 23.0).min(400.0);
+        cx.modals
+            .menu(ui, anchor, Vec2::new(width, height))
+            .body
+            .add(ui, |ui| content(ui, &cx));
+    });
+    item
 }
 
 fn countdown(seconds: i64) -> String {

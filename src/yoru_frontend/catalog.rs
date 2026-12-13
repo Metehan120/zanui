@@ -3,7 +3,7 @@ use std::{future::Future, time::Duration};
 
 use yoru::{
     NodeId, Ui,
-    layout::{GridLayout, StackLayout},
+    layout::StackLayout,
     raw_elements::frame::Frame,
     utils::{Color, Font, Size, TextAlign},
     widgets::Text,
@@ -26,6 +26,7 @@ mod home_library;
 mod home_picks;
 
 pub(super) use home::{HomeState, media_buttons as home_media_buttons};
+pub(super) use home_picks::has_home_picks;
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
     ui.child_of(parent, |ui| match route {
@@ -78,6 +79,15 @@ pub(super) fn styled_text_block(
     font_size: f32,
     style: impl FnOnce(Text) -> Text,
 ) {
+    measured_text_block(
+        ui,
+        text,
+        font_size,
+        style(theme::text(text).font_size(font_size)),
+    );
+}
+
+fn measured_text_block(ui: &mut Ui, text: &str, font_size: f32, widget: Text) {
     // Auto height in this Yoru revision measures children, not text. Size the
     // frame from the shaped lines after Yoru has assigned the available width.
     let line_height = (font_size * 1.25).ceil() + 2.0;
@@ -87,7 +97,7 @@ pub(super) fn styled_text_block(
         Color::rgba(0, 0, 0, 0),
     ));
     ui.child_of(root, |ui| {
-        style(theme::text(text).font_size(font_size).height(Size::Fill)).build(ui);
+        widget.height(Size::Fill).build(ui);
     });
     let text = text.to_owned();
     let mut last_viewport = None;
@@ -267,100 +277,4 @@ impl PageTarget {
         }
         .map_err(|error| error.to_string())
     }
-}
-
-#[derive(Clone, Copy)]
-enum Listing {
-    Connections(&'static str),
-}
-
-fn show_page(
-    ui: &mut Ui,
-    cx: &Context,
-    root: NodeId,
-    target: PageTarget,
-    listing: Listing,
-    refresh: bool,
-) {
-    replace(ui, root, |ui| {
-        // Replacing the per-request nodes also invalidates their async callbacks.
-        let status = slot(ui);
-        let results = slot(ui);
-        let loading = match listing {
-            Listing::Connections(kind) => format!("Loading {kind}…"),
-        };
-        ui.child_of(status, |ui| label(ui, &loading));
-
-        let context = cx.clone();
-        let mut preview_at = None;
-        cache_first(
-            ui,
-            cx,
-            status,
-            target.clone().cached(1),
-            target.clone().fetch(1, refresh),
-            move |ui, update| {
-                let (data, notice) = match update {
-                    Update::Preview(data) => {
-                        preview_at = Some(data.fetched_at);
-                        (
-                            Some(data),
-                            Some("Showing cached results while checking AniList…".to_owned()),
-                        )
-                    }
-                    Update::Finished(Ok(data)) => {
-                        let unchanged = !refresh && preview_at == Some(data.fetched_at);
-                        ((!unchanged).then_some(data), None)
-                    }
-                    Update::Finished(Err(error)) => {
-                        let message = if preview_at.is_some() {
-                            format!("Could not update cached results: {error}")
-                        } else {
-                            format!("Could not load results: {error}")
-                        };
-                        (None, Some(message))
-                    }
-                };
-                let failed = notice.is_some() && data.is_none();
-                replace(ui, status, |ui| {
-                    if let Some(notice) = notice {
-                        wrapped(ui, &notice);
-                    }
-                    if failed {
-                        let context = context.clone();
-                        let target = target.clone();
-                        action(ui, "Retry", 84.0, move |ui| {
-                            show_page(ui, &context, root, target.clone(), listing, refresh);
-                        });
-                    }
-                });
-                if let Some(data) = data {
-                    replace(ui, results, |ui| cards(ui, &context, &data, &listing));
-                }
-            },
-        );
-    });
-}
-
-fn cards(ui: &mut Ui, cx: &Context, data: &SearchPage, listing: &Listing) {
-    let settings = cx.settings.borrow();
-    let language = settings.title_language;
-    let visible = |page: &&AnimePage| settings.enable_hentai || page.is_adult != Some(true);
-    let mut items = data.items.iter().filter(visible).peekable();
-    if items.peek().is_none() {
-        let Listing::Connections(kind) = listing;
-        label(ui, &format!("No {kind} found."));
-        return;
-    }
-    let Listing::Connections(kind) = *listing;
-    ui.grid(
-        GridLayout::new(Size::Fill, Size::Auto)
-            .min_cell(340.0)
-            .gap(12.0),
-        |ui| {
-            for page in items {
-                detail::connection_card(ui, cx, page, language, kind);
-            }
-        },
-    );
 }

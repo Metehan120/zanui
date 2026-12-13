@@ -9,7 +9,7 @@ use yoru::{
     NodeId, TaskId, Ui,
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Color, Cursor, Ease, Size, Vec2},
+    utils::{Color, Cursor, Ease, Font, Size, Vec2},
     widgets::{ButtonStyle, ScrollArea},
 };
 use zanui::backend::{
@@ -23,7 +23,11 @@ use super::{
     Context, PageTarget, Route, Update, browser, cache_first, detail, format_name, home_library,
     home_picks, image_url, kind_name, label, media_id, poster, replace, slot, title, wrapped,
 };
-use crate::yoru_frontend::{CLEAR, calendar, modal, motion, rail_width, theme};
+use crate::yoru_frontend::{
+    CLEAR, calendar,
+    jumps::{Jump, Sections},
+    modal, motion, rail_width, theme, topbar,
+};
 
 use super::feed::rail::{POSTER_GAP, POSTER_WIDTH as CARD_WIDTH, Rail};
 
@@ -36,6 +40,7 @@ const HOME_BOTTOM: f32 = 28.0;
 const CALENDAR_HEIGHT: f32 = 860.0;
 const ARROW_GAP: f32 = 16.0;
 const CARD_HEIGHT: f32 = super::cards::height(CARD_WIDTH);
+const SECTION_GAP: f32 = 52.0;
 
 pub(in crate::yoru_frontend) struct HomeState {
     media: MediaKind,
@@ -64,6 +69,10 @@ impl Default for HomeState {
 impl HomeState {
     pub(in crate::yoru_frontend) fn media(&self) -> MediaKind {
         self.media
+    }
+
+    pub(in crate::yoru_frontend) fn set_media(&mut self, media: MediaKind) -> bool {
+        std::mem::replace(&mut self.media, media) != media
     }
 
     fn track_spotlight(ui: &mut Ui, cx: &Context, root: NodeId) {
@@ -115,11 +124,10 @@ pub(in crate::yoru_frontend) fn media_buttons(ui: &mut Ui, cx: &Context) {
     for (name, media) in [("Anime", MediaKind::Anime), ("Manga", MediaKind::Manga)] {
         let active = current == media;
         let cx = cx.clone();
-        Button::new(name, 56.0, 34.0)
+        Button::new(name, topbar::HOME_MEDIA_BUTTON_WIDTH, 34.0)
             .style(theme::segment(active))
             .on_click(move |ui| {
-                if cx.home.borrow().media != media {
-                    cx.home.borrow_mut().media = media;
+                if cx.home.borrow_mut().set_media(media) {
                     cx.mount(ui);
                 }
             })
@@ -136,11 +144,10 @@ pub(super) fn home_width(window: f32) -> f32 {
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context) {
-    let (glass, tint, artwork, include_adult) = {
+    let (glass, artwork, include_adult) = {
         let settings = cx.settings.borrow();
         (
             settings.glass_home_page,
-            settings.show_glass_background_accent_tint,
             settings.use_spotlight_banner_for_home_background,
             settings.enable_hentai,
         )
@@ -148,13 +155,20 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
     let width = ui.window_size().x();
     let pad = inset(width);
     let kind = cx.home.borrow().media;
-    let mut backdrop = Frame::new(Size::Fill, Size::Fill, theme::background());
-    if glass && tint {
-        backdrop = backdrop.gradient(theme::background().lerp(theme::accent(), 0.06), 36.0);
+    let background = theme::background();
+    let mut backdrop = Frame::new(Size::Fill, Size::Fill, background);
+    if let Some(edge) = topbar::home_accent_edge(&cx.settings.borrow()) {
+        backdrop = backdrop.gradient(edge, 90.0);
     }
     let backdrop = ui.frame(backdrop);
     ui.child_of(backdrop, |ui| {
-        let background = (glass && artwork)
+        if glass {
+            ui.frame(
+                Frame::new(Size::Fill, Size::Fill, theme::alpha(background, 0))
+                    .gradient(background.lerp(theme::surface(), 0.45), 180.0),
+            );
+        }
+        let artwork = (glass && artwork)
             .then(|| ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR).clip(true)));
         let scroll = ScrollArea::new(Size::Fill, Size::Fill)
             .padding(Padding {
@@ -167,9 +181,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
             .scroll_bar(true)
             .build(ui, |_| {});
         crate::yoru_frontend::drag_scroll::vertical(scroll.root);
-        if background.is_some()
-            && let Some(mut frame) = ui.frame_mut(scroll.root)
-        {
+        if glass && let Some(mut frame) = ui.frame_mut(scroll.root) {
             frame.geometry.layer = 1;
         }
         ui.on_update(scroll.root, move |ui, _| {
@@ -184,15 +196,14 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
         let base = cx.clone();
         let cx = cx.clipped_to(scroll.root);
         scroll.add(ui, |ui| {
-            let spotlight = Spotlight::mount(
-                ui,
-                &cx,
-                scroll.root,
-                kind,
-                background.map(|node| (base, node, tint)),
-            );
-            let activity = slot(ui);
-            space(ui, 30.0);
+            let mut sections = Sections::new(scroll.root, 0.0, 0.0);
+            sections.mark(ui, &cx, Jump::Spotlight);
+            let spotlight = sections.block(ui, 0.0, |ui| {
+                Spotlight::mount(ui, &cx, scroll.root, kind, artwork.map(|node| (base, node)))
+            });
+            let activity_anchor = sections.next();
+            let activity = sections.track(slot(ui));
+            sections.track(space(ui, SECTION_GAP));
             let shelves = [
                 (
                     browser::Order::Trending,
@@ -219,34 +230,52 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
             .map(|(index, (order, heading, subtitle))| {
                 let target = PageTarget::Media(browser::Criteria::feed(kind, order, include_adult));
                 let featured = (index == 0).then(|| spotlight.clone());
-                let shelf = Shelf::mount(
+                sections.mark(
                     ui,
                     &cx,
-                    (usize::from(kind == MediaKind::Manga), index),
-                    heading,
-                    subtitle,
-                    target,
-                    featured,
-                    move |ui, cx| {
-                        browser::open_discover(ui, cx, kind, order);
-                    },
+                    [Jump::Trending, Jump::Popular, Jump::Upcoming][index],
                 );
-                space(ui, 30.0);
+                let shelf = sections.block(ui, 0.0, |ui| {
+                    Shelf::mount(
+                        ui,
+                        &cx,
+                        (usize::from(kind == MediaKind::Manga), index),
+                        heading,
+                        subtitle,
+                        target,
+                        featured,
+                        move |ui, cx| {
+                            browser::open_discover(ui, cx, kind, order);
+                        },
+                    )
+                });
+                sections.track(space(ui, SECTION_GAP));
                 shelf.load(ui, false);
                 shelf
             })
             .collect::<Vec<_>>();
-            let recommendations = slot(ui);
-            let request = slot(ui);
+            if kind == MediaKind::Anime {
+                sections.mark(ui, &cx, Jump::HomeRecommendations);
+            }
+            let recommendations = sections.track(slot(ui));
+            let request = sections.track(slot(ui));
             let context = cx.clone();
             let reload_library = move |ui: &mut Ui| {
                 replace(ui, request, |ui| {
                     let generation = slot(ui);
                     let cx = context.clone();
+                    let activity_anchor = activity_anchor.clone();
                     home_library::load(ui, &context, generation, move |ui, result| match result {
                         Ok(library) => {
                             let library = Rc::new(library);
-                            home_library::mount(ui, &cx, activity, kind, Rc::clone(&library));
+                            home_library::mount(
+                                ui,
+                                &cx,
+                                activity,
+                                kind,
+                                Rc::clone(&library),
+                                activity_anchor,
+                            );
                             if kind == MediaKind::Anime {
                                 ui.clear_children(recommendations);
                                 home_picks::mount(ui, &cx, recommendations, &library);
@@ -263,7 +292,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                 });
             };
             reload_library(ui);
-            space(ui, 24.0);
+            sections.track(space(ui, 24.0));
+            sections.mark(ui, &cx, Jump::AiringCalendar);
             let month =
                 ui.frame(panel(Size::Fill, Size::Px(CALENDAR_HEIGHT), panel_fill(&cx)).clip(true));
             let calendar_context = cx.clipped_to(month);
@@ -319,18 +349,18 @@ impl Shelf {
     ) -> Self {
         let mut arrows = None;
         ui.stack(
-            StackLayout::horizontal(Size::Fill, Size::Auto)
-                .gap(8.0)
-                .align(Align::Center),
+            StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
             |ui| {
                 ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Auto).gap(5.0),
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(6.0),
                     |ui| {
-                        theme::text(title)
-                            .font_size(23.0)
+                        section_title(ui, title, Size::Fill);
+                        theme::text(subtitle)
+                            .color(theme::muted())
+                            .max_lines(1)
+                            .ellipsis()
                             .selectable(false)
                             .build(ui);
-                        label(ui, subtitle);
                     },
                 );
                 arrows = Some([shelf_button(ui, "‹"), shelf_button(ui, "›")]);
@@ -635,7 +665,7 @@ struct Spotlight {
     root: NodeId,
     scroll: NodeId,
     media: MediaKind,
-    background: Option<(Context, NodeId, bool)>,
+    background: Option<(Context, NodeId)>,
     state: Rc<RefCell<Slides>>,
 }
 
@@ -653,9 +683,9 @@ impl Spotlight {
         cx: &Context,
         scroll: NodeId,
         media: MediaKind,
-        background: Option<(Context, NodeId, bool)>,
+        background: Option<(Context, NodeId)>,
     ) -> Self {
-        let root = ui.frame(panel(Size::Fill, Size::Auto, panel_fill(cx)).clip(true));
+        let root = ui.frame(spotlight_panel(cx));
         let view = Self {
             cx: cx.clone(),
             root,
@@ -695,7 +725,7 @@ impl Spotlight {
     }
 
     fn paint_background(&self, ui: &mut Ui) {
-        let Some((cx, root, tint)) = &self.background else {
+        let Some((cx, root)) = &self.background else {
             return;
         };
         let mut state = self.state.borrow_mut();
@@ -725,13 +755,15 @@ impl Spotlight {
                 frame.geometry.height = Size::Fill;
                 frame.style.radius = yoru::utils::Corners::all(0.0);
             }
-            let wash = theme::alpha(theme::background(), 218);
-            let edge = if *tint {
-                theme::background().lerp(theme::accent(), 0.05)
+            let background = theme::background();
+            let opacity = if theme::on_color(background) == Color::rgb(255, 255, 255) {
+                250
             } else {
-                theme::background()
+                235
             };
-            let mut overlay = Frame::new(Size::Fill, Size::Fill, wash).gradient(edge, 90.0);
+            let wash = theme::alpha(background, opacity);
+            let edge = theme::alpha(background.lerp(theme::surface(), 0.45), opacity);
+            let mut overlay = Frame::new(Size::Fill, Size::Fill, wash).gradient(edge, 135.0);
             overlay.geometry.layer = 1;
             ui.frame(overlay);
         });
@@ -807,16 +839,18 @@ impl Spotlight {
             replace(ui, self.root, |ui| welcome(ui, &self.cx, self.media));
             return;
         };
-        let width = (home_width(ui.window_size().x()) - 32.0).max(1.0);
+        let width = (home_width(ui.window_size().x()) - 34.0).max(1.0);
         let cover = (width * 0.20).clamp(120.0, 160.0);
         let wide = width >= 560.0;
+        let available = if wide { width - cover - 20.0 } else { width };
+        let copy_width = available.min(920.0);
         let direction =
             direction.filter(|_| self.cx.settings.borrow().motion != MotionPreference::Reduced);
 
         replace(ui, self.root, |ui| {
             ui.stack(
                 StackLayout::horizontal(Size::Fill, Size::Auto)
-                    .padding(16.0)
+                    .padding(17.0)
                     .gap(20.0),
                 |ui| {
                     if wide {
@@ -826,6 +860,8 @@ impl Spotlight {
                             let art = poster(ui, &self.cx, &page.image, cover, cover * 1.42);
                             if let Some(mut frame) = ui.frame_mut(art) {
                                 frame.style.radius = yoru::utils::Corners::all(10.0);
+                                frame.style.border = 1.0;
+                                frame.style.border_color = theme::border();
                             }
                             motion::poster_hover(ui, art, &self.cx.settings);
                             if let Some(id) = media_id(page.id) {
@@ -837,21 +873,17 @@ impl Spotlight {
                         });
                     }
                     ui.stack(
-                        StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+                        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
                         |ui| {
-                            self.header(ui, state.active, state.items.len());
-                            let available = if wide { width - cover - 20.0 } else { width };
-                            let copy = Size::Px(available.min(920.0));
+                            self.header(ui, available, state.active, state.items.len());
+                            let copy = Size::Px(copy_width);
                             let body_slot = ui.frame(Frame::new(copy, Size::Auto, CLEAR));
                             ui.child_of(body_slot, |ui| {
                                 let body = ui.frame(Frame::new(copy, Size::Auto, CLEAR));
                                 ui.child_of(body, |ui| {
-                                    ui.stack(
-                                        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
-                                        |ui| {
-                                            spotlight_copy(ui, &self.cx, page, self.media);
-                                        },
-                                    );
+                                    ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |ui| {
+                                        spotlight_copy(ui, &self.cx, page, self.media, copy_width)
+                                    });
                                 });
                                 if let Some(direction) = direction {
                                     self.slide_in(ui, body, direction);
@@ -899,18 +931,23 @@ impl Spotlight {
         });
     }
 
-    fn header(&self, ui: &mut Ui, active: usize, count: usize) {
+    fn header(&self, ui: &mut Ui, width: f32, active: usize, count: usize) {
         ui.stack(
             StackLayout::horizontal(Size::Fill, Size::Px(28.0))
                 .align(Align::Center)
                 .gap(2.0),
             |ui| {
-                eyebrow(ui, "IN THE SPOTLIGHT");
+                if count < 2 || width >= 360.0 {
+                    eyebrow(ui, "IN THE SPOTLIGHT");
+                } else {
+                    space(ui, 0.0);
+                }
                 if count < 2 {
                     return;
                 }
                 let style = ButtonStyle {
-                    font_size: 20.0,
+                    font_size: 22.0,
+                    text: theme::muted(),
                     ..link_style()
                 };
                 let view = self.clone();
@@ -961,16 +998,25 @@ fn remaining(progress: f32) -> f32 {
     1.0 - progress * progress * (3.0 - 2.0 * progress)
 }
 
-fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind) {
+fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind, width: f32) {
     let name = title(page, cx.settings.borrow().title_language);
+    let measured = ui
+        .text_width(name, 28.0, Font::Default)
+        .unwrap_or_else(|| name.chars().count() as f32 * 16.0);
+    // Yoru reserves every requested line, even when a heading fits on one.
     theme::text(name)
         .font_size(28.0)
-        .max_lines(2)
+        .max_lines(if measured.ceil() <= width && !name.contains('\n') {
+            1
+        } else {
+            2
+        })
         .selectable(false)
         .build(ui);
+    space(ui, 12.0);
     ui.stack(
         StackLayout::horizontal(Size::Fill, Size::Px(32.0))
-            .gap(14.0)
+            .gap(20.0)
             .align(Align::Center),
         |ui| {
             if let Some(score) = page.average_score {
@@ -1011,6 +1057,7 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
             label(ui, &meta.join("  ·  "));
         },
     );
+    space(ui, 14.0);
     let summary = detail::description(&page.description);
     let summary = if summary.is_empty() {
         "A new world is waiting. Find your next favorite."
@@ -1024,6 +1071,7 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
         .selectable(false)
         .build(ui);
     if let Some(id) = media_id(page.id) {
+        space(ui, 14.0);
         let cx = cx.clone();
         modal::primary(
             if page.media_type.unwrap_or(media) == MediaKind::Manga {
@@ -1040,28 +1088,50 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
 
 fn welcome(ui: &mut Ui, cx: &Context, media: MediaKind) {
     ui.stack(
-        StackLayout::vertical(Size::Fill, Size::Auto)
-            .padding(28.0)
-            .gap(14.0),
+        StackLayout::vertical(Size::Fill, Size::Auto).padding(29.0),
         |ui| {
             eyebrow(ui, "WELCOME TO YOUR NEXT OBSESSION");
+            space(ui, 14.0);
             theme::text("Great stories start here.")
                 .font_size(36.0)
-                .bold()
                 .selectable(false)
                 .build(ui);
+            space(ui, 8.0);
             label(
                 ui,
                 "Discover what’s trending, find an old favorite, or fall into something new.",
             );
+            space(ui, 20.0);
             let cx = cx.clone();
             modal::primary("Explore the catalog", 162.0)
                 .on_click(move |ui| {
                     browser::open_discover(ui, &cx, media, browser::Order::Trending)
                 })
                 .build(ui);
+            space(ui, 10.0);
         },
     );
+}
+
+pub(super) fn section_title(ui: &mut Ui, text: &str, width: Size) {
+    theme::text(text)
+        .font_size(23.0)
+        .width(width)
+        .max_lines(1)
+        .ellipsis()
+        .selectable(false)
+        .build(ui);
+}
+
+fn spotlight_panel(cx: &Context) -> Frame {
+    let glass = cx.settings.borrow().glass_home_page;
+    panel(Size::Fill, Size::Auto, panel_fill(cx))
+        .radius(if glass { 12 } else { 16 })
+        .border(
+            1.0,
+            theme::border(),
+        )
+        .clip(true)
 }
 
 pub(super) fn eyebrow(ui: &mut Ui, text: &str) {
@@ -1090,8 +1160,8 @@ pub(super) fn panel(width: Size, height: Size, fill: Color) -> Frame {
         .border(1.0, theme::border())
 }
 
-pub(super) fn space(ui: &mut Ui, height: f32) {
-    ui.frame(Frame::new(Size::Fill, Size::Px(height), CLEAR));
+pub(super) fn space(ui: &mut Ui, height: f32) -> NodeId {
+    ui.frame(Frame::new(Size::Fill, Size::Px(height), CLEAR))
 }
 
 pub(super) fn open_on_click(ui: &mut Ui, node: NodeId, cx: &Context, id: u32) {

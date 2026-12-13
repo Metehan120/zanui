@@ -1,13 +1,14 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use yoru::{
-    NodeId, Ui,
+    NodeId, TaskId, Ui,
     input::{MouseButton, MouseEvent, MouseKind},
     layout::Axis,
-    utils::{Bounds, Vec2},
+    utils::{Bounds, Ease, Vec2},
 };
 
 const SLOP: f32 = 4.0;
@@ -75,6 +76,8 @@ impl Gesture {
 }
 
 struct Press {
+    velocity: f32,
+    last_move: Instant,
     targets: Targets,
     gesture: Gesture,
     click: Option<Click>,
@@ -83,6 +86,7 @@ struct Press {
 thread_local! {
     static VIEWPORTS: RefCell<Vec<Viewport>> = const { RefCell::new(Vec::new()) };
     static PRESS: RefCell<Option<Press>> = const { RefCell::new(None) };
+    static COAST: Cell<Option<TaskId>> = const { Cell::new(None) };
 }
 
 pub(super) fn vertical(node: NodeId) {
@@ -116,6 +120,12 @@ pub(super) fn install(ui: &mut Ui, modal_open: impl Fn() -> bool + 'static) {
     });
 }
 
+fn stop_coasting(ui: &mut Ui) {
+    if let Some(task) = COAST.take() {
+        ui.cancel(task);
+    }
+}
+
 fn cancel() {
     PRESS.with_borrow_mut(|p| *p = None);
 }
@@ -123,9 +133,12 @@ fn cancel() {
 fn mouse(ui: &mut Ui, event: &MouseEvent) {
     match event.kind {
         MouseKind::Press(MouseButton::Left) => {
+            stop_coasting(ui);
             let targets = targets_at(ui, event.cursor);
             PRESS.with_borrow_mut(|press| {
                 *press = targets.map(|targets| Press {
+                    velocity: 0.0,
+                    last_move: Instant::now(),
                     targets,
                     gesture: Gesture::Pending(event.cursor),
                     click: None,
@@ -137,6 +150,10 @@ fn mouse(ui: &mut Ui, event: &MouseEvent) {
                 let press = p.as_mut()?;
                 let (axis, delta) = press.gesture.step(event.cursor)?;
                 press.click = None;
+                let now = Instant::now();
+                let seconds = now.duration_since(press.last_move).as_secs_f32().max(0.001);
+                press.last_move = now;
+                press.velocity = 0.65 * (delta / seconds) + 0.35 * press.velocity;
                 let target = match axis {
                     Axis::Horizontal => press.targets.horizontal,
                     Axis::Vertical => press.targets.vertical,
@@ -161,6 +178,17 @@ fn mouse(ui: &mut Ui, event: &MouseEvent) {
         }
         MouseKind::Release(MouseButton::Left) => {
             let press = PRESS.with_borrow_mut(Option::take);
+            if let Some(press) = &press
+                && let Gesture::Dragging(axis, _) = press.gesture
+                && press.last_move.elapsed() < Duration::from_millis(90)
+                && press.velocity.abs() > 120.0
+                && let Some(target) = match axis {
+                    Axis::Horizontal => press.targets.horizontal,
+                    Axis::Vertical => press.targets.vertical,
+                }
+            {
+                coast(ui, target.node, axis, press.velocity);
+            }
             if let Some(press) = press
                 && press.gesture.is_click(event.cursor)
                 && press.targets.covers(event.cursor)
@@ -170,9 +198,36 @@ fn mouse(ui: &mut Ui, event: &MouseEvent) {
                 click(ui);
             }
         }
-        MouseKind::Press(_) | MouseKind::Wheel { .. } => cancel(),
+        MouseKind::Press(_) | MouseKind::Wheel { .. } => {
+            stop_coasting(ui);
+            cancel();
+        }
         _ => (),
     }
+}
+
+/// Keep scrolling after release, slowing down smoothly like a touch screen fling.
+fn coast(ui: &mut Ui, node: NodeId, axis: Axis, velocity: f32) {
+    const TAU: f32 = 0.32;
+    const DURATION: f32 = 1.4;
+    let Some(start) = ui.scroll_of(node) else {
+        return;
+    };
+    let velocity = velocity.clamp(-6000.0, 6000.0);
+    let task = ui.animate(
+        node,
+        Duration::from_secs_f32(DURATION),
+        Ease::Linear,
+        move |ui, node, t| {
+            let distance = velocity * TAU * (1.0 - (-(t * DURATION) / TAU).exp());
+            let offset = match axis {
+                Axis::Horizontal => start - Vec2::new(distance, 0.0),
+                Axis::Vertical => start - Vec2::new(0.0, distance),
+            };
+            ui.set_scroll(node, offset);
+        },
+    );
+    COAST.set(Some(task));
 }
 
 fn delta_for(axis: Axis, point: Vec2) -> f32 {

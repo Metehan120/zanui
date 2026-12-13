@@ -10,19 +10,23 @@ use anilist_moe::{
     enums::media::{MediaSort, MediaType},
 };
 use xxhash_rust::const_xxh64::xxh64;
-use yoru::{NodeId, Ui, utils::Size};
+use yoru::{
+    NodeId, Ui,
+    layout::{Align, StackLayout},
+    utils::Size,
+};
 use zanui::backend::{
     anilist::ANILIST_CLIENT,
     cache::{AnimePage, MediaKind, recommendation_candidates, storage::now},
     library::{Library, ListStatus},
 };
 
-use super::{Context, Update, action, cache_first, cards, label, media_id, replace, slot};
-use crate::yoru_frontend::theme;
+use super::{Context, Update, cache_first, cards, label, media_id, replace, slot};
+use crate::yoru_frontend::{controls::Button, theme};
 
 use super::{
     feed::rail::{POSTER_GAP, POSTER_WIDTH, Rail},
-    home::space,
+    home::{section_title, space},
 };
 
 const INTERVAL: Duration = Duration::from_secs(600);
@@ -182,17 +186,21 @@ impl Picks {
 
     fn header(&self, ui: &mut Ui) {
         replace(ui, self.header, |ui| {
-            super::row(ui, |ui| {
-                theme::text("Recommended for you")
-                    .font_size(23.0)
-                    .bold()
-                    .selectable(false)
-                    .build(ui);
-                if !self.state.borrow().busy {
-                    let view = self.clone();
-                    action(ui, "Refresh picks", 108.0, move |ui| view.load(ui, true));
-                }
-            });
+            ui.stack(
+                StackLayout::horizontal(Size::Fill, Size::Auto)
+                    .gap(10.0)
+                    .align(Align::Center),
+                |ui| {
+                    section_title(ui, "Recommended for you", Size::Auto);
+                    let refresh = Button::new("Refresh picks", 108.0, theme::ACTION_HEIGHT);
+                    if self.state.borrow().busy {
+                        refresh.disabled().build(ui);
+                    } else {
+                        let view = self.clone();
+                        refresh.on_click(move |ui| view.load(ui, true)).build(ui);
+                    }
+                },
+            );
             label(
                 ui,
                 "Anime that match your favorite genres, refreshed every 10 minutes.",
@@ -239,6 +247,10 @@ fn genres(values: &[String]) -> BTreeSet<String> {
         .map(|genre| genre.trim().to_ascii_lowercase())
         .filter(|genre| !genre.is_empty())
         .collect()
+}
+
+pub(in crate::yoru_frontend) fn has_home_picks(library: &Library) -> bool {
+    !taste(library).is_empty()
 }
 
 fn taste(library: &Library) -> Taste {

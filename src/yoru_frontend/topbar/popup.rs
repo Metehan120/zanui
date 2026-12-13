@@ -134,7 +134,7 @@ impl Popup {
             || cx.modals.is_open()
             || matches!(
                 cx.navigation.borrow().current(),
-                Route::Reader(_) | Route::ManualReader(_)
+                Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_)
             )
         {
             self.dismiss(ui);

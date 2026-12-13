@@ -5,6 +5,7 @@ use zanui::backend::library::{CustomList, Entry, Library};
 
 use super::{
     Screen as LibraryScreen, Shelf, caption, editor, entry_title, panel, search::TitleQuery,
+    surface,
 };
 use crate::yoru_frontend::{
     Route, action,
@@ -98,13 +99,15 @@ impl Screen {
                 })
         };
         self.parent.show(ui, |ui| {
+            surface(ui, yoru::utils::Size::Auto, 16.0, |ui| {
+                let view = self.view.clone();
+                self.parent
+                    .list_tabs(ui, &library, move || view.borrow().saving);
+            });
             styled_text_block(ui, "My Lists", 21.0, |text| text.bold());
             caption(ui, "Organize titles from this library into local lists.");
-            row(ui, |ui| {
-                self.back_button(ui);
-                let screen = self.clone();
-                action(ui, "New list", 94.0, move |ui| screen.name_dialog(ui, None));
-            });
+            let screen = self.clone();
+            action(ui, "New list", 94.0, move |ui| screen.name_dialog(ui, None));
             let status = editor::status_slot(ui);
             if !notice.is_empty() {
                 editor::message(ui, status, notice);

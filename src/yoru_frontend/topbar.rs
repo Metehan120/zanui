@@ -6,10 +6,11 @@ use std::cell::RefCell;
 use yoru::{
     NodeId, Ui,
     layout::{Align, Padding, StackLayout},
-    utils::{Cursor, Direction, Font, Size, Wrap},
+    raw_elements::frame::Gradient,
+    utils::{Color, Cursor, Direction, Font, Size, Wrap},
     widgets::{ButtonStyle, Text, TextInputHandle, TextInputStyle, TooltipHandle},
 };
-use zanui::backend::cache::MediaKind;
+use zanui::backend::{cache::MediaKind, settings::Settings};
 
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
@@ -17,8 +18,10 @@ use super::{Context, Navigation, Route, catalog, chrome, i18n::tr, rail_width, t
 use theme::{accent, muted};
 
 pub(super) const HEIGHT: f32 = 72.0;
+pub(super) const HOME_MEDIA_BUTTON_WIDTH: f32 = 61.0;
 const CONTROL_HEIGHT: f32 = theme::ACTION_HEIGHT;
 const GAP: f32 = 8.0;
+const HOME_GAP: f32 = 10.0;
 
 pub(super) struct TopBar {
     root: NodeId,
@@ -38,6 +41,11 @@ pub(super) struct TopBar {
 }
 
 impl TopBar {
+    pub(super) fn show_recent(&self, ui: &mut Ui) {
+        self.popup.dismiss(ui);
+        self.popup.recent(ui);
+    }
+
     pub(super) fn build(ui: &mut Ui, cx: &Context, root: NodeId) -> Self {
         if let Some(mut frame) = ui.frame_mut(root) {
             frame.style.color = theme::background();
@@ -78,7 +86,7 @@ impl TopBar {
                     let (path, current) = trail.expect("breadcrumb contents exist");
                     let home_media = ui.stack(
                         StackLayout::horizontal(Size::Auto, Size::Auto)
-                            .gap(4.0)
+                            .gap(HOME_GAP)
                             .align(Align::Center),
                         |_| {},
                     );
@@ -86,11 +94,7 @@ impl TopBar {
                     let (keys, keys_context) = (popup.clone(), cx.clone());
                     let nav = cx.clone();
                     let search = theme::input(164.0)
-                        .style(TextInputStyle {
-                            height: 36.0,
-                            font_size: 13.0,
-                            ..theme::input_style()
-                        })
+                        .style(search_style(false))
                         .on_key(move |ui, _, event| keys.key(ui, &keys_context, event))
                         .on_submit(move |ui, query| catalog::search(ui, &nav, query))
                         .build(ui);
@@ -128,6 +132,7 @@ impl TopBar {
                 },
             );
             bar.as_mut().expect("top bar contents exist").row = row;
+            super::motion::loading_bar(ui, cx);
         });
         bar.expect("top bar frame exists")
     }
@@ -135,9 +140,12 @@ impl TopBar {
     // Resize in place so layout changes do not reset the search field or popup.
     pub(super) fn resize(&self, ui: &mut Ui, window: f32, nav: &Navigation) {
         let compact = window < 1100.0;
+        let home = nav.current() == Route::Home;
+        let gap = if home { HOME_GAP } else { GAP };
         let inset = chrome::page_inset(window);
         if let Some(mut row) = ui.stack_mut(self.row) {
             row.padding = Padding::symmetric(inset, 0.0);
+            row.gap = gap;
         }
         let mut hints = self.hints.borrow_mut();
         for tooltip in hints.drain(..) {
@@ -161,14 +169,21 @@ impl TopBar {
             let (label, width) = if compact {
                 (arrow, CONTROL_HEIGHT)
             } else {
-                (label.as_str(), control_width(ui, &label))
+                (
+                    label.as_str(),
+                    control_width(ui, &label) + if home { 8.0 } else { 0.0 },
+                )
             };
             let style = ButtonStyle {
                 font_size: if compact { 20.0 } else { 13.0 },
                 ..history_style(enabled)
             };
+            let width = if compact { 0.0 } else { width };
             button.set_size(ui, width, CONTROL_HEIGHT, style);
             button.set_text(ui, label);
+            if let Some(mut frame) = ui.frame_mut(button.root) {
+                frame.visible = !compact;
+            }
             button.change_cursor(
                 ui,
                 if enabled {
@@ -202,13 +217,16 @@ impl TopBar {
             );
         }
 
-        let media_width = if nav.current() == Route::Home {
-            116.0
+        let media_width = if home {
+            2.0 * HOME_MEDIA_BUTTON_WIDTH + HOME_GAP
         } else {
             0.0
         };
         // These routes may mount a refresh action after `update` runs.
-        let refresh_width = if matches!(
+        if let Some(mut refresh) = ui.stack_mut(self.refresh) {
+            refresh.visible = !compact;
+        }
+        let refresh_width = if !compact && matches!(
             nav.current(),
             Route::Home | Route::Search | Route::Discover | Route::Detail(_)
         ) {
@@ -219,14 +237,15 @@ impl TopBar {
         let available = window
             - rail_width(window)
             - 2.0 * inset
-            - 7.0 * GAP
+            - 7.0 * gap
             - history_width
             - media_width
             - CONTROL_HEIGHT
             - self.submit_width
             - refresh_width;
-        let search_width = (available - if compact { 68.0 } else { 130.0 })
-            .clamp(48.0, if compact { 240.0 } else { 340.0 });
+        let breadcrumb_width = if home || compact { 68.0 } else { 130.0 };
+        let search_width =
+            (available - breadcrumb_width).clamp(48.0, if compact { 240.0 } else { 340.0 });
         self.search.set_width(ui, search_width);
         if let Some(mut path) = ui.stack_mut(self.path) {
             let show = available - search_width > 210.0;
@@ -238,17 +257,35 @@ impl TopBar {
     pub(super) fn update(&self, ui: &mut Ui, cx: &Context, nav: &Navigation) {
         self.popup.dismiss(ui);
         let route = nav.current();
-        let visible = !matches!(route, Route::Reader(_) | Route::ManualReader(_));
+        let visible = !matches!(
+            route,
+            Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_)
+        );
+        let home = route == Route::Home;
+        let (glass_home, home_edge) = if home {
+            let settings = cx.settings.borrow();
+            (settings.glass_home_page, home_accent_edge(&settings))
+        } else {
+            (false, None)
+        };
         if let Some(mut frame) = ui.frame_mut(self.root) {
             frame.visible = visible;
             frame.geometry.height = Size::Px(if visible { HEIGHT } else { 0.0 });
+            let style = frame.borrow_mut_style();
+            style.color = if home && !glass_home {
+                theme::rail()
+            } else {
+                theme::background()
+            };
+            style.gradient = home_edge.map(|to| Gradient { to, angle: 90.0 });
         }
         ui.clear_children(self.refresh);
         ui.clear_children(self.home_media);
         if !visible {
             return;
         }
-        let media = if route == Route::Home {
+        self.search.set_style(ui, search_style(glass_home));
+        let media = if home {
             ui.child_of(self.home_media, |ui| catalog::home_media_buttons(ui, cx));
             cx.home.borrow().media()
         } else {
@@ -276,6 +313,24 @@ impl TopBar {
         Text::set_text(ui, self.current, chrome::route_label(route));
         self.resize(ui, ui.window_size().x(), nav);
     }
+}
+
+// The two separately clipped Home regions use the same horizontal gradient at their seam.
+pub(super) fn home_accent_edge(settings: &Settings) -> Option<Color> {
+    (settings.glass_home_page
+        && settings.show_glass_background_accent_tint
+        && !settings.use_spotlight_banner_for_home_background)
+        .then(|| theme::background().lerp(theme::accent(), 0.09))
+}
+
+fn search_style(glass_home: bool) -> TextInputStyle {
+    let mut style = theme::input_style();
+    style.height = 36.0;
+    style.font_size = 13.0;
+    if glass_home {
+        style.background = theme::alpha(theme::rail(), 85);
+    }
+    style
 }
 
 fn search_placeholder(media: MediaKind) -> String {
@@ -349,6 +404,33 @@ mod tests {
     use super::*;
     use crate::yoru_frontend::i18n;
     use zanui::backend::settings::UiLanguage;
+
+    #[test]
+    fn home_accent_tint_yields_to_banner_art_and_solid_home() {
+        let mut settings = Settings {
+            glass_home_page: true,
+            show_glass_background_accent_tint: true,
+            use_spotlight_banner_for_home_background: false,
+            ..Settings::default()
+        };
+        assert_eq!(
+            home_accent_edge(&settings),
+            Some(theme::background().lerp(theme::accent(), 0.09))
+        );
+        assert_eq!(
+            search_style(true).background,
+            theme::alpha(theme::rail(), 85)
+        );
+        assert_eq!(search_style(false).background, theme::rail());
+        settings.use_spotlight_banner_for_home_background = true;
+        assert_eq!(home_accent_edge(&settings), None);
+        settings.use_spotlight_banner_for_home_background = false;
+        settings.glass_home_page = false;
+        assert_eq!(home_accent_edge(&settings), None);
+        settings.glass_home_page = true;
+        settings.show_glass_background_accent_tint = false;
+        assert_eq!(home_accent_edge(&settings), None);
+    }
 
     #[test]
     fn placeholder_uses_the_search_template_and_media_noun() {

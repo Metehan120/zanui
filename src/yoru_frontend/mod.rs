@@ -7,11 +7,13 @@ mod chrome;
 mod controls;
 mod drag_scroll;
 mod i18n;
+mod jumps;
 mod modal;
 mod motion;
 mod notifications;
 mod people;
 mod reader;
+mod shortcuts;
 mod switcher;
 mod theme;
 mod topbar;
@@ -34,7 +36,6 @@ use controls::Button;
 use tokio::{runtime::Runtime, sync::oneshot};
 use yoru::{
     App, NodeId, Ui, Waker,
-    input::{ElementState, Key, NamedKey},
     layout::StackLayout,
     raw_elements::frame::Frame,
     utils::{Color, Size},
@@ -59,11 +60,13 @@ enum Route {
     ManualLibrary,
     Characters,
     Studios,
+    Studio(u32),
     Statistics,
     Account,
     Settings,
     Detail(u32),
     Reader(u32),
+    OnlineReader(u32),
     ManualReader(u32),
 }
 
@@ -92,15 +95,20 @@ struct Context {
     artwork: Rc<RefCell<artwork::Artwork>>,
     modals: modal::Host,
     notifications: notifications::Notifications,
+    shortcut_capture: shortcuts::CaptureSlot,
+    jumps: Rc<RefCell<jumps::Mounted>>,
     recent: Rc<RefCell<Vec<zanui::backend::cache::AnimePage>>>,
     clips: Vec<NodeId>,
 }
+
+type Refresh = RefCell<dyn FnMut(&mut Ui)>;
 
 struct Navigation {
     parent: NodeId,
     rail: NodeId,
     tabs: Vec<chrome::Tab>,
     topbar: Option<topbar::TopBar>,
+    refresh: Option<Weak<Refresh>>,
     history: Vec<Route>,
     cursor: usize,
 }
@@ -178,17 +186,34 @@ impl Context {
             .as_ref()
             .map(|bar| bar.refresh);
         if let Some(refresh) = refresh {
+            let callback: Rc<Refresh> = Rc::new(RefCell::new(callback));
+            self.navigation.borrow_mut().refresh = Some(Rc::downgrade(&callback));
             ui.clear_children(refresh);
             ui.child_of(refresh, |ui| {
                 topbar::button(&format!("↻ {}", i18n::tr("refresh")), 100.0)
-                    .on_click(callback)
+                    .on_click(move |ui| callback.borrow_mut()(ui))
                     .build(ui);
             });
         }
     }
 
+    fn refresh(&self, ui: &mut Ui) {
+        let callback = self
+            .navigation
+            .borrow()
+            .refresh
+            .as_ref()
+            .and_then(Weak::upgrade);
+        if let Some(callback) = callback {
+            callback.borrow_mut()(ui);
+        }
+    }
+
     fn mount(&self, ui: &mut Ui) {
+        self.shortcut_capture.borrow_mut().take();
+        self.navigation.borrow_mut().refresh = None;
         self.modals.close(ui);
+        *self.jumps.borrow_mut() = Default::default();
         let (route, parent) = {
             let nav = self.navigation.borrow();
             let route = nav.current();
@@ -221,8 +246,10 @@ impl Context {
                 catalog::mount(ui, &cx, page, &route);
             }
             Route::Calendar => calendar::mount(ui, &cx, page),
-            Route::Characters | Route::Studios => people::mount(ui, &cx, page, &route),
-            Route::Reader(_) | Route::ManualReader(_) => {
+            Route::Characters | Route::Studios | Route::Studio(_) => {
+                people::mount(ui, &cx, page, &route)
+            }
+            Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => {
                 reader::mount(ui, &cx, page, &route);
                 return;
             }
@@ -241,6 +268,9 @@ impl Context {
                 .find(|route| !matches!(route, Route::Detail(_)))
         {
             route = *origin;
+        }
+        if matches!(route, Route::Studio(_)) {
+            route = Route::Studios;
         }
         for tab in &nav.tabs {
             tab.select(ui, route);
@@ -392,6 +422,8 @@ fn setup(
                 home: Default::default(),
                 modals: modal::Host::new(root).with_settings(settings.clone()),
                 notifications: notifications::Notifications::new(root, settings),
+                shortcut_capture: Default::default(),
+                jumps: Default::default(),
                 recent: Default::default(),
                 pending: Rc::downgrade(&pending),
                 clips: Vec::new(),
@@ -401,6 +433,7 @@ fn setup(
                     rail: rail_root,
                     tabs: Vec::new(),
                     topbar: None,
+                    refresh: None,
                     history: vec![Route::Home],
                     cursor: 0,
                 })),
@@ -414,6 +447,21 @@ fn setup(
             let bar = topbar::TopBar::build(ui, &cx, bar_root);
             cx.navigation.borrow_mut().topbar = Some(bar);
             build_rail(ui, &cx, rail_root, width);
+            let profile_context = cx.clone();
+            cx.task(
+                ui,
+                rail_root,
+                workspace::account_viewer(),
+                move |ui, viewer| {
+                    if let Some(viewer) = viewer {
+                        chrome::set_profile(
+                            ui,
+                            &profile_context,
+                            Some(workspace::account_profile(&viewer)),
+                        );
+                    }
+                },
+            );
             let resize = cx.clone();
             let mut last_width = width;
             ui.on_resize(move |ui, size| {
@@ -438,7 +486,10 @@ fn setup(
                 // Don't disrupt an open dialog or an active reader to follow a desktop change.
                 let route = theme_context.navigation.borrow().current();
                 if theme_context.modals.is_open()
-                    || matches!(route, Route::Reader(_) | Route::ManualReader(_))
+                    || matches!(
+                        route,
+                        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_)
+                    )
                 {
                     return;
                 }
@@ -478,43 +529,7 @@ fn setup(
                 theme_context.navigation.borrow_mut().topbar = Some(bar);
                 theme_context.mount(ui);
             });
-            let keys = cx.clone();
-            ui.on_keyboard_event(move |ui, event| {
-                if event.state != ElementState::Pressed {
-                    return;
-                }
-                if keys.modals.is_open() {
-                    if !event.repeat && event.logical_key == Key::Named(NamedKey::Escape) {
-                        keys.modals.cancel(ui);
-                    }
-                    return;
-                }
-                if !ui.shortcut() {
-                    return;
-                }
-                match &event.logical_key {
-                    Key::Character(key)
-                        if key.eq_ignore_ascii_case("k") && !event.repeat && !ui.shift() =>
-                    {
-                        let route = keys.navigation.borrow().current();
-                        if !matches!(route, Route::Reader(_) | Route::ManualReader(_)) {
-                            switcher::open(ui, &keys);
-                        }
-                    }
-                    Key::Character(key) if key.eq_ignore_ascii_case("k") && ui.shift() => {
-                        let route = keys.navigation.borrow().current();
-                        if matches!(route, Route::Reader(_) | Route::ManualReader(_)) {
-                            keys.navigate(ui, Route::Search);
-                        }
-                        if let Some(bar) = keys.navigation.borrow().topbar.as_ref() {
-                            ui.focus(bar.search.root);
-                        }
-                    }
-                    Key::Character(key) if key == "[" => keys.back(ui),
-                    Key::Character(key) if key == "]" => keys.forward(ui),
-                    _ => (),
-                }
-            });
+            shortcuts::install(ui, &cx);
             if !welcome::show(ui, &cx) {
                 cx.mount(ui);
             }
@@ -528,7 +543,10 @@ fn rail_width(window: f32) -> f32 {
 
 fn style_rail(ui: &mut Ui, rail: NodeId, route: Route, width: f32) {
     if let Some(mut frame) = ui.frame_mut(rail) {
-        let visible = !matches!(route, Route::Reader(_) | Route::ManualReader(_));
+        let visible = !matches!(
+            route,
+            Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_)
+        );
         frame.visible = visible;
         frame.geometry.width = Size::Px(if visible { width } else { 0.0 });
     }
@@ -602,7 +620,7 @@ fn action_button(title: &str, width: f32) -> Button {
 
 fn control_glass(route: Route, settings: &Settings) -> bool {
     match route {
-        Route::Reader(_) | Route::ManualReader(_) => false,
+        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => false,
         Route::Detail(_) => true,
         _ => settings.onboarding_complete && settings.glass_home_page,
     }

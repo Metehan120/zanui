@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use yoru::{
     NodeId, Ui,
-    utils::{Area, Cursor, Fit, Size, Vec2},
+    utils::{Fit, Size, Vec2},
 };
 use zanui::backend::cache::{
     AnimePage,
@@ -51,35 +51,23 @@ impl Kind {
         let url = url.to_owned();
         let filename = format!("anilist-{}-{}", page.id, self.suffix());
         if let Some(mut frame) = ui.frame_mut(node) {
-            let context = cx.clone();
-            let source = url.clone();
-            let file = filename.clone();
-            frame.set_on_click(move |ui, _| {
-                let (context, source, file) = (context.clone(), source.clone(), file.clone());
-                crate::yoru_frontend::drag_scroll::click(ui, node, move |ui| {
-                    self.preview(ui, &context, &source, &file)
-                });
-            });
             let cx = cx.clone();
             frame.set_on_mouse(move |ui, _, event| {
                 let Some(anchor) = context_anchor(event) else {
                     return;
                 };
-                let dialog = cx
-                    .modals
-                    .popover(ui, anchor, self.title(), Vec2::new(240.0, 242.0));
+                let dialog = cx.modals.menu(ui, anchor, Vec2::new(164.0, 90.0));
                 dialog.body.add(ui, |ui| {
                     let context = cx.clone();
                     let source = url.clone();
                     let file = filename.clone();
-                    action(ui, "View larger", 146.0, move |ui| {
+                    action(ui, "View larger", 148.0, move |ui| {
                         self.preview(ui, &context, &source, &file)
                     });
                     save_button(ui, &cx, &dialog, &url, &filename);
                 });
             });
         }
-        ui.change_cursor(node, Cursor::Click);
     }
 
     fn preview(self, ui: &mut Ui, cx: &Context, url: &str, filename: &str) {
@@ -91,16 +79,9 @@ impl Kind {
             }
             Self::Banner => {
                 let width = (window.x() * 0.92).min(1600.0);
-                let height = (width / 3.0 + 150.0).min(window.y() * 0.88);
-                // The sized popover opens 8 px below its anchor. Place the
-                // anchor just above the desired viewport-centered panel.
-                let anchor = Area::new(
-                    (window - Vec2::new(width, height)) * 0.5 - Vec2::new(0.0, 8.0),
-                    Vec2::ZERO,
-                );
+                let height = window.y() * 0.88;
                 (
-                    cx.modals
-                        .popover(ui, anchor, self.title(), Vec2::new(width, height)),
+                    cx.modals.show_wide(ui, self.title(), width, height),
                     height,
                 )
             }
@@ -110,7 +91,11 @@ impl Kind {
             let mut context = cx.clone();
             context.clips.clear();
             let context = context.clipped_to(dialog.body.root);
-            let art = context.artwork(ui, url, dialog.field_width, (height - 150.0).max(1.0));
+            let art_height = match self {
+                Self::Poster => (dialog.field_width * 1.42).min(height - 150.0).max(1.0),
+                Self::Banner => (dialog.field_width / 4.75).min(height - 150.0).max(1.0),
+            };
+            let art = context.artwork(ui, url, dialog.field_width, art_height);
             if let Some(mut frame) = ui.frame_mut(art) {
                 frame.geometry.width = Size::Fill;
             }
@@ -141,7 +126,7 @@ fn save_button(
     let cx = cx.clone();
     let url = url.to_owned();
     let filename = filename.to_owned();
-    action(ui, "Save as…", 112.0, move |ui| {
+    action(ui, "Save as…", 148.0, move |ui| {
         if busy.replace(true) {
             return;
         }

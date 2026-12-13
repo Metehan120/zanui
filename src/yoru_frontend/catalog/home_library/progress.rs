@@ -6,7 +6,7 @@ use zanui::backend::{
     watching::WatchingMetadata,
 };
 
-use super::{RECENT_AIRING, active, now, total};
+use super::{RECENT_AIRING, active, now};
 use crate::yoru_frontend::workspace::sync;
 
 const UNDO_WINDOW: Duration = Duration::from_secs(12);
@@ -42,7 +42,8 @@ impl Release {
                 .is_some_and(|age| age < RECENT_AIRING)
             && entry.progress.checked_add(1) == Some(self.episode)
             && self.episode <= self.confirmed
-            && self.episode <= total(entry).unwrap_or(i32::MAX as u32)
+            && self.episode <= i32::MAX as u32
+            && self.episode <= entry.progress_total().unwrap_or(u32::MAX)
     }
 }
 
@@ -105,7 +106,11 @@ impl Undo {
         self.receipt.logged.episode
     }
 
-    pub(super) fn unexpired(self, clock: Instant) -> bool {
+    pub(super) fn available(self, library: &Library, clock: Instant) -> bool {
+        self.unexpired(clock) && self.receipt.logged.current(library).is_some()
+    }
+
+    fn unexpired(self, clock: Instant) -> bool {
         clock < self.deadline
     }
 }
@@ -245,6 +250,43 @@ mod tests {
     }
 
     #[test]
+    fn logging_the_latest_release_removes_the_pick_until_undo_restores_it() {
+        use super::super::{Metadata, Reason, up_next};
+        use std::collections::BTreeSet;
+
+        let mut library = library();
+        let metadata = Metadata::from([(
+            42,
+            WatchingMetadata {
+                latest_episode: Some(3),
+                latest_episode_at: Some(RELEASE.aired_at),
+                ..Default::default()
+            },
+        )]);
+        let linked = BTreeSet::new();
+        let next_pick = |library: &Library| {
+            up_next(library, &metadata, &linked, TIMESTAMP)
+                .first()
+                .map(|(_, reason)| *reason)
+        };
+        let Some(Reason::Release(release)) = next_pick(&library) else {
+            panic!("the unwatched episode should be queued");
+        };
+        let previous = Snapshot::capture(&library, library.entry(42).unwrap());
+        let receipt = Edit::Log(previous, release)
+            .apply(&mut library, TIMESTAMP)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next_pick(&library), None);
+
+        let clock = Instant::now();
+        Edit::Undo(Undo::new(receipt, clock), clock)
+            .apply(&mut library, TIMESTAMP)
+            .unwrap();
+        assert_eq!(next_pick(&library), Some(Reason::Release(release)));
+    }
+
+    #[test]
     fn undo_is_pending_even_when_the_increment_was_acknowledged() {
         let mut library = library();
         let clock = Instant::now();
@@ -279,6 +321,8 @@ mod tests {
         let clock = Instant::now();
         let mut library = library();
         let undo = log(&mut library, clock);
+        assert!(undo.available(&library, clock + UNDO_WINDOW - Duration::from_millis(1)));
+        assert!(!undo.available(&library, clock + UNDO_WINDOW));
         assert!(
             Edit::Undo(undo, clock + UNDO_WINDOW)
                 .apply(&mut library, TIMESTAMP)
@@ -350,5 +394,19 @@ mod tests {
                 .is_err()
         );
         assert_eq!(library.entry(42).unwrap().progress, 3);
+    }
+
+    #[test]
+    fn release_does_not_offer_progress_outside_the_storage_range() {
+        let mut library = library();
+        let entry = library.entry_mut(42).unwrap();
+        entry.episodes = None;
+        entry.progress = i32::MAX as u32;
+        let metadata = WatchingMetadata {
+            latest_episode_at: Some(RELEASE.aired_at),
+            latest_episode: Some(entry.progress + 1),
+            ..Default::default()
+        };
+        assert_eq!(Release::for_entry(entry, &metadata, TIMESTAMP), None);
     }
 }

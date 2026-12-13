@@ -1,27 +1,27 @@
 use crate::yoru_frontend::theme;
+mod collection;
 mod custom_lists;
 mod editor;
 mod search;
 
-use crate::yoru_frontend::{action_button, motion};
-use search::TitleQuery;
+use crate::yoru_frontend::{action_button, i18n::tr};
 
-use crate::yoru_frontend::controls::Button;
-
-use super::{
-    Context, FIELD_WIDTH, LIBRARY_IO, Route, action, column, heading, input, label, row, screen,
-    storage_task,
+use crate::yoru_frontend::{
+    chrome::DetailIcon,
+    controls::{Button, detail_action},
 };
+
+use super::{Context, LIBRARY_IO, Route, action, label, row, storage_task};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 use yoru::{
     NodeId, Ui,
-    layout::{GridLayout, StackLayout},
+    layout::StackLayout,
     raw_elements::frame::Frame,
     utils::{Area, Color, Size, Vec2},
-    widgets::{ScrollAreaHandle, Text},
+    widgets::ScrollAreaHandle,
 };
 use zanui::backend::{
     cache::{AnimePage, MediaKind, storage::now},
@@ -38,8 +38,8 @@ pub(super) enum Shelf {
 impl Shelf {
     pub(super) fn title(self) -> &'static str {
         match self {
-            Self::Catalog => "Library",
-            Self::Manual => "Manual Library",
+            Self::Catalog => tr("my_library"),
+            Self::Manual => tr("manual_library"),
         }
     }
 
@@ -80,48 +80,12 @@ impl Shelf {
     }
 }
 
-#[derive(Default)]
-struct Filters {
-    query: String,
-    kind: Option<MediaKind>,
-    status: Option<ListStatus>,
-    view: View,
-    page: usize,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum View {
-    #[default]
-    Grid,
-    List,
-}
-
-struct Results {
-    root: NodeId,
-    notice: NodeId,
-    entries: RefCell<Vec<Entry>>,
-    language: TitleLanguage,
-    saving: Cell<bool>,
-}
-
-impl Results {
-    fn replace_entries(&self, mut entries: Vec<Entry>) {
-        entries.sort_by_cached_key(|entry| {
-            (
-                entry_title(entry, self.language).to_lowercase(),
-                entry.media_id,
-            )
-        });
-        self.entries.replace(entries);
-    }
-}
-
 #[derive(Clone)]
 struct Screen {
     cx: Context,
     area: ScrollAreaHandle,
     shelf: Shelf,
-    filters: Rc<RefCell<Filters>>,
+    filters: Rc<RefCell<collection::Filters>>,
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle, shelf: Shelf) {
@@ -136,7 +100,19 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle, shelf: Sh
 
 impl Screen {
     fn show(&self, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
-        screen(ui, self.area, self.shelf.title(), body);
+        self.area.clear(ui);
+        self.area.scroll_to(ui, Vec2::ZERO);
+        self.area.add(ui, |ui| {
+            let (title, subtitle) = match self.shelf {
+                Shelf::Catalog => (
+                    tr("my_collection"),
+                    tr("your_stories_at_your_own_pace_pick"),
+                ),
+                Shelf::Manual => (self.shelf.title(), tr("manual_library_description")),
+            };
+            page_header(ui, title, subtitle);
+            body(ui);
+        });
     }
 
     fn load(&self, ui: &mut Ui) {
@@ -150,7 +126,30 @@ impl Screen {
             self.area.root,
             move || shelf.load(),
             move |ui, result| match result {
-                Ok(library) => screen.list(ui, library, ""),
+                Ok(library) => {
+                    screen.list(ui, library, "");
+                    if shelf == Shelf::Catalog {
+                        let area = screen.area;
+                        let filters = Rc::downgrade(&screen.filters);
+                        crate::yoru_frontend::jumps::register(
+                            ui,
+                            &screen.cx,
+                            crate::yoru_frontend::jumps::Jump::MyLists,
+                            area.root,
+                            move |ui, cx| {
+                                if let Some(filters) = filters.upgrade() {
+                                    Screen {
+                                        cx: cx.clone(),
+                                        area,
+                                        shelf,
+                                        filters,
+                                    }
+                                    .open_my_lists(ui);
+                                }
+                            },
+                        );
+                    }
+                }
                 Err(error) => screen.show(ui, |ui| {
                     label(ui, &error);
                     label(ui, "No changes were made to your library.");
@@ -161,298 +160,16 @@ impl Screen {
         );
     }
 
-    fn list(&self, ui: &mut Ui, library: Library, notice: &str) {
-        let language = self.cx.settings.borrow().title_language;
-        self.show(ui, |ui| {
-            caption(
-                ui,
-                match self.shelf {
-                    Shelf::Catalog => "Your anime and manga collection, at your own pace.",
-                    Shelf::Manual => {
-                        "Track anime and manga locally, without linking to the catalog."
-                    }
-                },
-            );
-            let status = editor::status_slot(ui);
-            if !notice.is_empty() {
-                editor::message(ui, status, notice);
-            }
-            row(ui, |ui| {
-                let screen = self.clone();
-                action(ui, "Reload", 90.0, move |ui| screen.load(ui));
-                let screen = self.clone();
-                action(ui, "My Lists", 92.0, move |ui| screen.open_my_lists(ui));
-                if self.shelf == Shelf::Manual {
-                    let screen = self.clone();
-                    action(ui, "Add manual title", 154.0, move |ui| screen.create(ui));
-                } else {
-                    let cx = self.cx.clone();
-                    action(ui, "Discover titles", 138.0, move |ui| {
-                        cx.navigate(ui, Route::Discover)
-                    });
-                }
-            });
-            if library.entries.is_empty() {
-                panel(ui, |ui| {
-                    heading(ui, "A new collection starts here");
-                    caption(
-                        ui,
-                        if self.shelf == Shelf::Manual {
-                            "Add an anime or manga to start tracking it locally."
-                        } else {
-                            "Open an anime or manga and add it from its detail page."
-                        },
-                    );
-                });
-                return;
-            }
-
-            let (mut query, mut kinds, mut statuses, mut layout) = (None, None, None, None);
-            panel(ui, |ui| {
-                let filter = self.filters.borrow();
-                let field = theme::input(FIELD_WIDTH)
-                    .placeholder("Search titles or aliases")
-                    .build(ui);
-                field.set_text(ui, &filter.query);
-                query = Some(field);
-                row(ui, |ui| {
-                    let kind_index = match filter.kind {
-                        Some(MediaKind::Anime) => 1,
-                        Some(MediaKind::Manga) => 2,
-                        _ => 0,
-                    };
-                    kinds = Some(
-                        theme::dropdown(["All media", "Anime", "Manga"], 124.0)
-                            .selected(kind_index)
-                            .build(ui),
-                    );
-                    let status_index = ListStatus::ALL
-                        .iter()
-                        .position(|&status| Some(status) == filter.status);
-                    statuses = Some(
-                        theme::dropdown(
-                            std::iter::once("All statuses")
-                                .chain(ListStatus::ALL.map(ListStatus::label)),
-                            136.0,
-                        )
-                        .selected(status_index.map_or(0, |i| i + 1))
-                        .build(ui),
-                    );
-                });
-                layout = Some(
-                    theme::dropdown(["Grid view", "List view"], 124.0)
-                        .selected(usize::from(filter.view == View::List))
-                        .build(ui),
-                );
-            });
-            let results = Rc::new(Results {
-                root: ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Auto).gap(12.0),
-                    |_| {},
-                ),
-                notice: status,
-                entries: RefCell::default(),
-                language,
-                saving: Cell::default(),
-            });
-            results.replace_entries(library.entries);
-            let screen = self.clone();
-            let list = results.clone();
-            query.unwrap().set_on_change(move |ui, text| {
-                screen.filters.borrow_mut().query = text.to_owned();
-                screen.filter_changed(ui, &list);
-            });
-            let screen = self.clone();
-            let list = results.clone();
-            kinds.unwrap().set_on_change(move |ui, index| {
-                screen.filters.borrow_mut().kind =
-                    [None, Some(MediaKind::Anime), Some(MediaKind::Manga)][index];
-                screen.filter_changed(ui, &list);
-            });
-            let screen = self.clone();
-            let list = results.clone();
-            statuses.unwrap().set_on_change(move |ui, index| {
-                screen.filters.borrow_mut().status =
-                    index.checked_sub(1).map(|i| ListStatus::ALL[i]);
-                screen.filter_changed(ui, &list);
-            });
-            let screen = self.clone();
-            let list = results.clone();
-            layout.unwrap().set_on_change(move |ui, index| {
-                screen.filters.borrow_mut().view = [View::Grid, View::List][index];
-                screen.results(ui, &list);
-            });
-            self.results(ui, &results);
-        });
+    fn link(&self, ui: &mut Ui, title: &str, route: impl Fn() -> Route + 'static) {
+        let cx = self.cx.clone();
+        action(ui, title, 74.0, move |ui| cx.navigate(ui, route()));
     }
 
     fn open_my_lists(&self, ui: &mut Ui) {
         custom_lists::open(ui, self);
     }
 
-    fn filter_changed(&self, ui: &mut Ui, results: &Rc<Results>) {
-        self.filters.borrow_mut().page = 0;
-        self.results(ui, results);
-    }
-
-    fn results(&self, ui: &mut Ui, results: &Rc<Results>) {
-        const PAGE_SIZE: usize = 12;
-        let entries = results.entries.borrow();
-        let (matching, page, pages, view) = {
-            let mut filters = self.filters.borrow_mut();
-            let matching = TitleQuery::new(&filters.query).ranked(entries.iter().filter(|entry| {
-                filters.kind.is_none_or(|kind| kind == entry.media_kind)
-                    && filters.status.is_none_or(|status| status == entry.status)
-            }));
-            let pages = matching.len().div_ceil(PAGE_SIZE);
-            filters.page = filters.page.min(pages.saturating_sub(1));
-            (matching, filters.page, pages, filters.view)
-        };
-        ui.clear_children(results.root);
-        ui.child_of(results.root, |ui| {
-            if matching.is_empty() {
-                panel(ui, |ui| {
-                    heading(ui, "No titles match these filters");
-                    caption(ui, "Try another title, media type, or status.");
-                });
-                return;
-            }
-            caption(
-                ui,
-                &format!(
-                    "{} of {} titles · Page {} of {pages}",
-                    matching.len(),
-                    entries.len(),
-                    page + 1
-                ),
-            );
-            if pages > 1 {
-                row(ui, |ui| {
-                    for (target, title) in [
-                        (page.checked_sub(1), "Previous"),
-                        ((page + 1 < pages).then_some(page + 1), "Next"),
-                    ] {
-                        if let Some(target) = target {
-                            let screen = self.clone();
-                            let results = results.clone();
-                            action(ui, title, 94.0, move |ui| {
-                                screen.filters.borrow_mut().page = target;
-                                screen.area.scroll_to(ui, yoru::utils::Vec2::ZERO);
-                                screen.results(ui, &results);
-                            });
-                        }
-                    }
-                });
-            }
-            let cards = |ui: &mut Ui| {
-                for entry in matching.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
-                    self.card(ui, entry, view, results);
-                }
-            };
-            match view {
-                View::Grid => ui.grid(
-                    GridLayout::new(Size::Fill, Size::Auto)
-                        .min_cell(320.0)
-                        .gap(12.0),
-                    cards,
-                ),
-                View::List => ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
-                    cards,
-                ),
-            };
-        });
-    }
-
-    fn card(&self, ui: &mut Ui, entry: &Entry, view: View, results: &Rc<Results>) {
-        panel(ui, |ui| {
-            let color = status_color(entry.status);
-            row(ui, |ui| {
-                if self.shelf == Shelf::Catalog && view == View::Grid {
-                    if entry.image.starts_with("https://") {
-                        let art = self.cx.artwork(ui, &entry.image, 64.0, 90.0);
-                        motion::poster_hover(ui, art, &self.cx.settings);
-                    } else {
-                        let cover = Frame::new(Size::Px(64.0), Size::Px(90.0), theme::rail());
-                        ui.frame(cover.radius(7).border(1.0, theme::border()));
-                    }
-                }
-                column(ui, |ui| {
-                    theme::text(&format!(
-                        "{} · {}",
-                        if entry.is_manga() { "MANGA" } else { "ANIME" },
-                        entry.status.label_for(entry.media_kind),
-                    ))
-                    .font_size(12.0)
-                    .bold()
-                    .color(color)
-                    .selectable(false)
-                    .build(ui);
-                    crate::yoru_frontend::catalog::styled_text_block(
-                        ui,
-                        entry_title(entry, results.language),
-                        17.0,
-                        |text| text.bold(),
-                    );
-                });
-            });
-            let total = entry.progress_total().filter(|&total| total > 0);
-            let mut progress = format!("{} {}", count(entry.progress, total), progress_unit(entry));
-            if entry.is_manga() && (entry.volume_progress > 0 || entry.volumes.is_some()) {
-                progress.push_str(&format!(
-                    " · {} volumes read",
-                    count(entry.volume_progress, entry.volumes)
-                ));
-            }
-            caption(ui, &progress);
-            if let Some(total) = total {
-                indicator(ui, entry.progress as f32 / total as f32, color);
-            }
-            let mut badges = vec![if (0.0 < entry.score) && (entry.score <= 10.0) {
-                format!("{:.1} / 10", entry.score)
-            } else {
-                "Unrated".into()
-            }];
-            if entry.favorite {
-                badges.push("Favorite".into());
-            }
-            if self.shelf == Shelf::Catalog && entry.sync_disabled {
-                badges.push("Local only".into());
-            } else if entry.pending_sync() {
-                badges.push("Pending sync".into());
-            }
-            caption(ui, &badges.join(" · "));
-            self.progress_controls(ui, entry, results);
-            row(ui, |ui| {
-                let id = entry.media_id;
-                let shelf = self.shelf;
-                if shelf == Shelf::Catalog {
-                    self.link(ui, "Details", move || Route::Detail(id));
-                }
-                let editor = editor::Editor {
-                    cx: self.cx.clone(),
-                    shelf,
-                    saved: Rc::new({
-                        let screen = self.clone();
-                        move |ui, library, notice| {
-                            let position = screen.area.scroll(ui);
-                            screen.list(ui, library, notice);
-                            screen.area.scroll_to(ui, position);
-                        }
-                    }),
-                };
-                edit_button(ui, editor, entry, "Edit", 66.0);
-                if entry.is_manga() {
-                    self.link(ui, "Read", move || match shelf {
-                        Shelf::Catalog => Route::Reader(id),
-                        Shelf::Manual => Route::ManualReader(id),
-                    });
-                }
-            });
-        });
-    }
-
-    fn progress_controls(&self, ui: &mut Ui, entry: &Entry, results: &Rc<Results>) {
+    fn progress_controls(&self, ui: &mut Ui, entry: &Entry, results: &Rc<collection::Results>) {
         let unit = if entry.is_manga() { "ch." } else { "ep." };
         row(ui, |ui| {
             for (step, sign) in [(ProgressStep::Back, "−"), (ProgressStep::Forward, "+")] {
@@ -471,7 +188,13 @@ impl Screen {
         });
     }
 
-    fn save_progress(&self, ui: &mut Ui, results: &Rc<Results>, id: u32, step: ProgressStep) {
+    fn save_progress(
+        &self,
+        ui: &mut Ui,
+        results: &Rc<collection::Results>,
+        id: u32,
+        step: ProgressStep,
+    ) {
         if results.saving.replace(true) {
             return;
         }
@@ -498,108 +221,52 @@ impl Screen {
             },
         );
     }
+}
 
-    fn link(&self, ui: &mut Ui, title: &str, route: impl Fn() -> Route + 'static) {
-        let cx = self.cx.clone();
-        action(ui, title, 74.0, move |ui| cx.navigate(ui, route()));
-    }
-
-    fn create(&self, ui: &mut Ui) {
-        self.show(ui, |ui| {
-            heading(ui, "New manual title");
-            let name = input(ui, "Title", "", false);
-            label(ui, "Media type");
-            let kind = theme::dropdown(["Anime", "Manga"], FIELD_WIDTH)
-                .selected(0)
-                .build(ui);
-            let total = input(ui, "Total episodes or chapters (optional)", "", false);
-            let volumes = input(ui, "Total volumes (manga only, optional)", "", false);
-            let notice = theme::text("").build(ui);
-            let busy = Rc::new(Cell::new(false));
-            row(ui, |ui| {
-                let screen = self.clone();
-                let busy_save = busy.clone();
-                action(ui, "Add title", 100.0, move |ui| {
-                    if busy_save.get() {
-                        return;
-                    }
-                    let title = name.text();
-                    let kind = if kind.selected() == Some(1) {
-                        MediaKind::Manga
-                    } else {
-                        MediaKind::Anime
-                    };
-                    let totals = optional_total(&total.text(), "Episode or chapter total")
-                        .and_then(|total| {
-                            Ok((total, optional_total(&volumes.text(), "Volume total")?))
-                        });
-                    match totals {
-                        Ok((total, volumes)) => {
-                            screen.change(ui, notice, &busy_save, "Title added.", move |library| {
-                                library
-                                    .add_manual(&title, kind, total, volumes)
-                                    .map(|_| true)
-                            })
-                        }
-                        Err(error) => Text::set_text(ui, notice, &error),
-                    }
-                });
-                self.back(ui, busy);
+pub(super) fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
+    use crate::yoru_frontend::catalog::styled_text_block;
+    ui.stack(
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+        |ui| {
+            styled_text_block(ui, title, 30.0, |text| text.bold().selectable(false));
+            styled_text_block(ui, subtitle, 14.0, |text| {
+                text.color(theme::muted()).selectable(false)
             });
-        });
-    }
+        },
+    );
+}
 
-    fn back(&self, ui: &mut Ui, busy: Rc<Cell<bool>>) {
-        let screen = self.clone();
-        action(ui, "Back to list", 115.0, move |ui| {
-            if !busy.get() {
-                screen.load(ui);
-            }
-        });
-    }
+pub(super) fn page_width(ui: &Ui) -> f32 {
+    page_width_for(ui.window_size().x())
+}
 
-    fn change(
-        &self,
-        ui: &mut Ui,
-        notice: NodeId,
-        busy: &Rc<Cell<bool>>,
-        message: &'static str,
-        edit: impl FnOnce(&mut Library) -> Result<bool, String> + Send + 'static,
-    ) {
-        if busy.replace(true) {
-            return;
-        }
-        Text::set_text(ui, notice, "Saving…");
-        let screen = self.clone();
-        let shelf = self.shelf;
-        let busy = busy.clone();
-        storage_task(
-            &LIBRARY_IO,
-            ui,
-            &self.cx,
-            notice,
-            move || shelf.change(edit),
-            move |ui, result| {
-                busy.set(false);
-                match result {
-                    Ok(library) => screen.list(ui, library, message),
-                    Err(error) => Text::set_text(ui, notice, &error),
-                }
-            },
-        );
-    }
+pub(super) fn page_width_for(width: f32) -> f32 {
+    (width
+        - crate::yoru_frontend::rail_width(width)
+        - 2.0 * crate::yoru_frontend::chrome::page_inset(width))
+    .max(1.0)
+}
+
+pub(super) const CARD_GAP: f32 = 14.0;
+
+pub(super) fn columns_for(width: f32, min: f32, max: usize) -> usize {
+    (((width + CARD_GAP) / (min + CARD_GAP)) as usize).clamp(1, max)
 }
 
 pub(super) fn panel(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    surface(ui, Size::Auto, 12.0, body);
+}
+
+pub(super) fn surface(ui: &mut Ui, height: Size, padding: f32, body: impl FnOnce(&mut Ui)) {
     let surface = ui.frame(
-        Frame::new(Size::Fill, Size::Auto, theme::surface())
+        Frame::new(Size::Fill, height, theme::surface())
             .radius(10)
             .border(1.0, theme::border()),
     );
     ui.child_of(surface, |ui| {
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto)
-                .padding(12.0)
+                .padding(padding)
                 .gap(6.0),
             body,
         );
@@ -611,6 +278,27 @@ pub(super) fn caption(ui: &mut Ui, text: &str) {
         .font_size(12.0)
         .color(theme::muted())
         .build(ui);
+}
+
+pub(super) fn status_label(status: ListStatus, kind: Option<MediaKind>) -> &'static str {
+    use ListStatus::*;
+    tr(match (kind, status) {
+        (Some(MediaKind::Manga), Watching) => "library_reading",
+        (Some(MediaKind::Manga), Repeating) => "library_rereading",
+        (Some(MediaKind::Manga), Planned) => "plan_to_read",
+        (None, Watching) => "library_watching_reading",
+        (None, Repeating) => "library_repeating_rereading",
+        (_, Watching) => "library_watching",
+        (_, Repeating) => "library_repeating",
+        (_, Planned) => "library_planned",
+        (_, Completed) => "library_completed",
+        (_, Paused) => "library_paused",
+        (_, Dropped) => "library_dropped",
+    })
+}
+
+pub(super) fn recorded(count: u32, total: Option<u32>) -> u32 {
+    total.filter(|&n| n > 0).map_or(count, |n| count.min(n))
 }
 
 pub(super) fn status_color(status: ListStatus) -> Color {
@@ -640,26 +328,162 @@ fn edit_button(ui: &mut Ui, editor: editor::Editor, entry: &Entry, title: &str, 
     });
 }
 
-fn detail_edit(ui: &mut Ui, cx: &Context, controls: NodeId, page: &Rc<AnimePage>, entry: &Entry) {
+#[derive(Clone, Copy)]
+struct DetailControls {
+    actions: NodeId,
+    quick: NodeId,
+}
+
+fn detail_edit(
+    ui: &mut Ui,
+    cx: &Context,
+    controls: DetailControls,
+    page: &Rc<AnimePage>,
+    entry: &Entry,
+) {
     let id = entry.media_id;
     let view = cx.clone();
-    let page = page.clone();
-    edit_button(
-        ui,
-        editor::Editor {
-            cx: cx.clone(),
-            shelf: Shelf::Catalog,
-            saved: Rc::new(move |ui, _, _| {
-                if ui.root_of(controls).is_some() {
-                    check_detail(ui, &view, controls, page.clone(), id);
-                }
-            }),
+    let title = page.clone();
+    let editor = editor::Editor {
+        cx: cx.clone(),
+        shelf: Shelf::Catalog,
+        saved: Rc::new(move |ui, _, _| {
+            if ui.root_of(controls.actions).is_some() {
+                check_detail(ui, &view, controls, title.clone(), id);
+            }
+        }),
+    };
+    let manga = entry.is_manga();
+    ui.stack(
+        StackLayout::horizontal(Size::Auto, Size::Auto).gap(8.0),
+        |ui| {
+            let button = detail_action(
+                ui,
+                tr("editor_edit_library_entry"),
+                DetailIcon::Library,
+                !manga,
+                true,
+            );
+            let entry = entry.clone();
+            let selected = entry.clone();
+            button.set_on_click(ui, move |ui| {
+                let anchor = ui.frame_mut(button.root).map(|frame| frame.geometry.area());
+                editor.open(ui, anchor, &selected);
+            });
+            if !manga {
+                let label = if entry.favorite {
+                    tr("favorited")
+                } else {
+                    tr("favorite")
+                };
+                let change = detail_change(cx, controls, page, id);
+                detail_action(ui, label, DetailIcon::Heart, false, true)
+                    .set_on_click(ui, move |ui| change(ui, DetailEdit::Favorite));
+            }
         },
-        entry,
-        "Edit library entry",
-        150.0,
     );
-    label(ui, "In your library");
+    ui.child_of(controls.quick, |ui| {
+        ui.stack(StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0), |ui| {
+            theme::text(tr("your_rating"))
+                .font_size(12.0)
+                .color(theme::muted())
+                .build(ui);
+            let change = detail_change(cx, controls, page, id);
+            let cx_for_rating = cx.clone();
+            let rating = theme::input(68.0)
+                .on_submit(move |ui, value| {
+                    if let Ok(score) = value.trim().parse::<f32>()
+                        && (0.0..=10.0).contains(&score)
+                    {
+                        change(ui, DetailEdit::Score((score * 10.0).round() / 10.0));
+                    } else {
+                        cx_for_rating.notifications.push(
+                            ui,
+                            tr("your_rating"),
+                            "Enter a rating from 0 to 10.",
+                        );
+                    }
+                })
+                .build(ui);
+            rating.set_text(ui, &format!("{:.1}", entry.score));
+            let unit = if manga { "ch." } else { "ep." };
+            theme::text(&format!(
+                "{} {unit}",
+                count(entry.progress, entry.progress_total())
+            ))
+            .font_size(12.0)
+            .color(theme::muted())
+            .build(ui);
+            for (step, sign) in [(ProgressStep::Back, "−"), (ProgressStep::Forward, "+")] {
+                let label = format!("{sign}1 {unit}");
+                let button = action_button(&label, 62.0);
+                if step.next(entry).is_some() {
+                    let change = detail_change(cx, controls, page, id);
+                    button
+                        .on_click(move |ui| change(ui, DetailEdit::Progress(step)))
+                        .build(ui);
+                } else {
+                    button.disabled().build(ui);
+                }
+            }
+        });
+    });
+}
+
+#[derive(Clone, Copy)]
+enum DetailEdit {
+    Favorite,
+    Progress(ProgressStep),
+    Score(f32),
+}
+
+fn detail_change(
+    cx: &Context,
+    controls: DetailControls,
+    page: &Rc<AnimePage>,
+    id: u32,
+) -> impl Fn(&mut Ui, DetailEdit) + 'static {
+    let cx = cx.clone();
+    let page = page.clone();
+    move |ui, edit| {
+        let mut notice = controls.quick;
+        ui.child_of(controls.quick, |ui| notice = editor::status_slot(ui));
+        editor::message(ui, notice, "Saving…");
+        let view = cx.clone();
+        let page = page.clone();
+        storage_task(
+            &LIBRARY_IO,
+            ui,
+            &cx,
+            controls.actions,
+            move || {
+                Shelf::Catalog.change(|library| {
+                    let entry = library
+                        .entry_mut(id)
+                        .ok_or("This title is no longer in your library.")?;
+                    match edit {
+                        DetailEdit::Favorite => entry.favorite = !entry.favorite,
+                        DetailEdit::Score(score) => {
+                            if entry.score == score {
+                                return Ok(false);
+                            }
+                            entry.score = score;
+                            entry.mark_dirty(SyncFields::SCORE);
+                        }
+                        DetailEdit::Progress(step) => return step.apply(library, id),
+                    }
+                    Ok(true)
+                })
+            },
+            move |ui, result| {
+                ui.remove_element(notice);
+                if let Err(error) = result {
+                    view.notifications.push(ui, tr("my_library"), error);
+                }
+                check_detail(ui, &view, controls, page, id);
+            },
+        );
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -694,7 +518,7 @@ impl ProgressStep {
     }
 }
 
-fn entry_title(entry: &Entry, language: TitleLanguage) -> &str {
+pub(super) fn entry_title(entry: &Entry, language: TitleLanguage) -> &str {
     if entry.is_manual() && !entry.title.trim().is_empty() {
         return &entry.title;
     }
@@ -819,7 +643,13 @@ fn edit_entry(library: &mut Library, original: &Entry, edited: Entry) -> Result<
     Ok(local_change || !fields.is_empty())
 }
 
-pub(super) fn mount_detail_add(ui: &mut Ui, cx: &Context, parent: NodeId, page: &AnimePage) {
+pub(super) fn mount_detail_add(
+    ui: &mut Ui,
+    cx: &Context,
+    parent: NodeId,
+    quick: NodeId,
+    page: &AnimePage,
+) {
     let Ok(id) = u32::try_from(page.id) else {
         return;
     };
@@ -829,29 +659,33 @@ pub(super) fn mount_detail_add(ui: &mut Ui, cx: &Context, parent: NodeId, page: 
     let mut controls = None;
     ui.child_of(parent, |ui| {
         controls = Some(ui.stack(
-            StackLayout::vertical(Size::Fill, Size::Auto).gap(6.0),
+            StackLayout::vertical(Size::Auto, Size::Auto).gap(6.0),
             |ui| {
-                label(ui, "Checking your library…");
+                detail_action(ui, tr("add_to_my_library"), DetailIcon::Plus, false, false);
             },
         ));
     });
-    let controls = controls.unwrap();
+    let controls = DetailControls {
+        actions: controls.unwrap(),
+        quick,
+    };
     let cx = cx.clone();
     let page = Rc::new(page.clone());
     check_detail(ui, &cx, controls, page, id);
 }
 
-fn check_detail(ui: &mut Ui, cx: &Context, controls: NodeId, page: Rc<AnimePage>, id: u32) {
+fn check_detail(ui: &mut Ui, cx: &Context, controls: DetailControls, page: Rc<AnimePage>, id: u32) {
     let callback_cx = cx.clone();
     storage_task(
         &LIBRARY_IO,
         ui,
         cx,
-        controls,
+        controls.actions,
         move || Ok(Shelf::Catalog.load()?.entry(id).cloned()),
         move |ui, result| {
-            ui.clear_children(controls);
-            ui.child_of(controls, |ui| match result {
+            ui.clear_children(controls.actions);
+            ui.clear_children(controls.quick);
+            ui.child_of(controls.actions, |ui| match result {
                 Ok(Some(entry)) => detail_edit(ui, &callback_cx, controls, &page, &entry),
                 Ok(None) => detail_add(ui, &callback_cx, controls, &page, id),
                 Err(error) => {
@@ -865,26 +699,32 @@ fn check_detail(ui: &mut Ui, cx: &Context, controls: NodeId, page: Rc<AnimePage>
     );
 }
 
-fn detail_add(ui: &mut Ui, cx: &Context, controls: NodeId, page: &Rc<AnimePage>, id: u32) {
+fn detail_add(ui: &mut Ui, cx: &Context, controls: DetailControls, page: &Rc<AnimePage>, id: u32) {
     let mode = cx.settings.borrow().default_add_mode.without_sync();
     let busy = Rc::new(Cell::new(false));
     let mut primary = None;
     let mut alternatives = None;
-    row(ui, |ui| {
-        primary = Some(if mode.is_some() {
-            super::super::modal::primary("＋ Add to library", 120.0).build(ui)
-        } else {
-            super::super::modal::primary("＋ Add to my library", 156.0).build(ui)
-        });
-        if mode.is_some() {
-            alternatives = Some(
-                Button::new("▾", 28.0, 38.0)
-                    .style(theme::glass_button())
-                    .build(ui),
-            );
-        }
-    });
-    let notice = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
+    ui.stack(
+        StackLayout::horizontal(Size::Auto, Size::Auto).gap(8.0),
+        |ui| {
+            primary = Some(detail_action(
+                ui,
+                tr("add_to_my_library"),
+                DetailIcon::Plus,
+                page.media_type != Some(MediaKind::Manga),
+                true,
+            ));
+            if mode.is_some() {
+                alternatives = Some(
+                    Button::new("▾", 28.0, 38.0)
+                        .style(theme::glass_button())
+                        .build(ui),
+                );
+            }
+        },
+    );
+    let mut notice = controls.quick;
+    ui.child_of(controls.quick, |ui| notice = editor::status_slot(ui));
     let add = {
         let cx = cx.clone();
         let page = page.clone();
@@ -902,7 +742,7 @@ fn detail_add(ui: &mut Ui, cx: &Context, controls: NodeId, page: &Rc<AnimePage>,
                 &LIBRARY_IO,
                 ui,
                 &cx,
-                controls,
+                controls.actions,
                 move || {
                     Shelf::Catalog
                         .change(|library| {
@@ -939,14 +779,17 @@ fn detail_add(ui: &mut Ui, cx: &Context, controls: NodeId, page: &Rc<AnimePage>,
         else {
             return;
         };
-        let dialog = cx
-            .modals
-            .popover(ui, anchor, "Add to my library", Vec2::new(258.0, 184.0));
+        let width = ui
+            .frame_mut(primary.root)
+            .map_or(170.0, |frame| frame.geometry.size.x())
+            .max(150.0);
+        let dialog = cx.modals.menu(ui, anchor, Vec2::new(width, 96.0));
         dialog.body.add(ui, |ui| {
-            for (text, local_only) in [("Add (queue sync)", false), ("Add without sync", true)] {
+            for (text, local_only) in [(tr("add_with_sync"), false), (tr("add_without_sync"), true)]
+            {
                 let add = add.clone();
                 let host = cx.modals.clone();
-                action(ui, text, 210.0, move |ui| {
+                action(ui, text, width - 16.0, move |ui| {
                     host.close(ui);
                     add(ui, local_only);
                 });

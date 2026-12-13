@@ -10,13 +10,18 @@ use yoru::{
 };
 use zanui::backend::{
     cache::MediaKind,
-    library::{Entry, Library, LibraryStore},
+    library::{Entry, Library, LibraryStore, ListStatus},
     settings::TitleLanguage,
 };
 
 use crate::title_matching::{TypoQuery, literal_rank, title_aliases, typo_distance};
 
-use super::{CLEAR, Context, PAGES, Route, catalog, chrome, i18n::tr, theme};
+use super::{
+    CLEAR, Context, PAGES, Route, catalog, chrome,
+    i18n::tr,
+    jumps::{self, Jump},
+    theme,
+};
 
 const ROW_HEIGHT: f32 = 36.0;
 const ROW_GAP: f32 = 4.0;
@@ -25,6 +30,7 @@ const GROUP_HEIGHT: f32 = 20.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Destination {
     Page(Route),
+    Section(Jump),
     Recent(u32),
     Title(u32),
     Search(MediaKind),
@@ -33,7 +39,7 @@ enum Destination {
 impl Destination {
     fn group(self) -> &'static str {
         tr(match self {
-            Self::Page(_) => "navigate",
+            Self::Page(_) | Self::Section(_) => "navigate",
             Self::Recent(_) => "quick_switcher_recently_viewed",
             Self::Title(_) => "your_library",
             Self::Search(_) => "search_anilist",
@@ -43,6 +49,7 @@ impl Destination {
     fn icon(self) -> Route {
         match self {
             Self::Page(route) => route,
+            Self::Section(jump) => jump.icon(),
             Self::Recent(_) | Self::Title(_) => Route::Library,
             Self::Search(_) => Route::Search,
         }
@@ -98,11 +105,15 @@ pub(super) fn open(ui: &mut Ui, cx: &Context) {
                 } else {
                     "Ctrl+Enter"
                 };
-                for (key, caption, width) in [
-                    ("↑ ↓", tr("select"), 36.0),
-                    ("Enter", tr("open"), 42.0),
-                    (shortcut, tr("search"), 66.0),
+                for (key, caption) in [
+                    ("↑ ↓", tr("select")),
+                    ("Enter", tr("open")),
+                    (shortcut, tr("search")),
                 ] {
+                    let width = ui
+                        .text_width(key, 11.0, yoru::utils::Font::Default)
+                        .unwrap_or(40.0)
+                        + 18.0;
                     let chip = ui.frame(
                         Frame::new(Size::Px(width), Size::Px(28.0), theme::background())
                             .radius(5)
@@ -111,7 +122,7 @@ pub(super) fn open(ui: &mut Ui, cx: &Context) {
                     ui.child_of(chip, |ui| {
                         theme::text(key)
                             .font_size(11.0)
-                            .height(Size::Fill)
+                            .at(Vec2::new(0.0, 7.0))
                             .centered(true)
                             .selectable(false)
                             .build(ui);
@@ -230,6 +241,25 @@ impl Screen {
             }
         }
         if !query.is_empty() {
+            let active = |kind| {
+                model.library.entries.iter().any(|entry| {
+                    entry.media_kind == kind
+                        && (1..=i32::MAX as u32).contains(&entry.media_id)
+                        && matches!(entry.status, ListStatus::Watching | ListStatus::Repeating)
+                })
+            };
+            rows.extend(
+                jumps::matching(
+                    &self.cx,
+                    &query,
+                    active(MediaKind::Anime),
+                    active(MediaKind::Manga),
+                    !model.library.entries.is_empty(),
+                    catalog::has_home_picks(&model.library),
+                )
+                .into_iter()
+                .map(|(jump, label)| (label, Destination::Section(jump))),
+            );
             rows.extend(titles(&model.library, language, &query));
             rows.push((
                 format!("Search anime for ‘{}’", model.query),
@@ -324,6 +354,7 @@ impl Screen {
         self.cx.modals.close(ui);
         match destination {
             Destination::Page(route) => self.cx.navigate(ui, route),
+            Destination::Section(jump) => jump.activate(ui, &self.cx),
             Destination::Recent(id) | Destination::Title(id) => {
                 self.cx.navigate(ui, Route::Detail(id))
             }

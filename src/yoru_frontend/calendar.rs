@@ -392,8 +392,14 @@ impl MonthView {
                 },
             );
         });
+        let viewport_node = viewport.root;
         ui.on_update(grid, move |ui, id| {
-            let next = grid_width(ui);
+            // Fit the month to the viewport the layout actually gave us.
+            let measured = ui
+                .frame_mut(viewport_node)
+                .map(|frame| frame.geometry.size.x())
+                .filter(|width| *width > 0.0);
+            let next = measured.map_or_else(|| grid_width(ui), fit_width);
             if width != next
                 && let Some(mut grid) = ui.grid_mut(id)
             {
@@ -552,9 +558,14 @@ fn day_preview(
     );
 }
 
+/// Narrow windows still scroll sideways rather than crushing the day cells.
+fn fit_width(available: f32) -> f32 {
+    available.max(7.0 * DAY_WIDTH + 6.0 * CELL_GAP)
+}
+
 fn grid_width(ui: &Ui) -> f32 {
     let window = ui.window_size().x();
-    (window - super::rail_width(window) - 2.0 * PAGE_INSET).max(7.0 * DAY_WIDTH + 6.0 * CELL_GAP)
+    fit_width(window - super::rail_width(window) - 2.0 * PAGE_INSET - 24.0)
 }
 
 fn month_weeks(first: NaiveDate, end: NaiveDate) -> u64 {

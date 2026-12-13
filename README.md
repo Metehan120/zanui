@@ -8,7 +8,9 @@ ZanUI is a desktop app for discovery, local library tracking, and manga reading.
 
 **Desktop platforms: Linux, Windows, and macOS.** ZanUI targets all three; builds have been validated on x86-64 Linux. See [platform build notes](BUILDING.md).
 
-ZanUI uses a **native desktop UI** built in Rust and rendered through `wgpu`. The default frontend is `egui`; a [work-in-progress Yoru frontend](BUILDING.md#optional-yoru-frontend) is also available. Neither uses a WebView or bundles a browser engine.
+ZanUI uses a **native desktop UI** built in Rust and rendered through `wgpu`. The default frontend is `egui`; an [optional Yoru frontend](BUILDING.md#optional-yoru-frontend), which now covers most of the same screens, is also available. 
+
+If you prioritize performance over features, use the Yoru frontend: it is lighter on CPU (see [How it was built](#how-it-was-built)), while egui remains the default with the fullest feature set. Neither uses a WebView or bundles a browser engine.
 
 **Bring your own manga.** ZanUI does not host or distribute anime episodes or manga chapters. AniList provides catalog information and artwork, not playable episodes or readable chapters. To read manga, supply your own local files or install a provider plugin yourself; no providers are bundled. Only use files and sources you’re authorized to access.
 
@@ -88,7 +90,7 @@ Follow your system theme, choose light or dark, or build a custom palette. Chang
 
 I directed the frontend’s look, feel, and features, and used AI to assist with implementation. I wrote the original backend core myself and later audited the backend.
 
-I also develop [Yoru](https://github.com/metehan120/yoru), a general-purpose GUI framework. ZanUI uses it for an optional frontend and gives me a real app to test it on, from poster shelves to large manga images. In a scripted Home scroll test, the optional Yoru frontend used about **74% less process CPU time** than ZanUI’s egui frontend. [Why Yoru fits, how I measured it, and what the result doesn’t prove](docs/yoru-performance.md).
+I also develop [Yoru](https://github.com/metehan120/yoru), a general-purpose GUI framework that I originally built for ZanUI. ZanUI uses it for an optional frontend and gives me a real app to test it on, from poster shelves to large manga images. In a scripted Home scroll test, the optional Yoru frontend used about **74% less process CPU time** than ZanUI’s egui frontend. [Why Yoru fits, how I measured it, and what the result doesn’t prove](docs/yoru-performance.md).
 
 ## License
 

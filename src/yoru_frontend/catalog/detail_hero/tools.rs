@@ -1,205 +1,181 @@
-use std::time::Duration;
-
 use yoru::{
     NodeId, Ui,
-    layout::{Axis, StackLayout},
-    utils::Size,
+    layout::StackLayout,
+    raw_elements::frame::Frame,
+    utils::{Size, Vec2},
 };
-use zanui::backend::{
-    cache::{AnimePage, MediaKind},
-    community,
+use zanui::backend::cache::{AnimePage, MediaKind};
+
+use super::super::{Context, Route, slot};
+use crate::yoru_frontend::{
+    CLEAR, chrome::DetailIcon, controls::detail_action, i18n::tr, people, workspace,
 };
 
-use super::super::{Context, Route, action, label, link, replace, slot, styled_text_block};
-use crate::yoru_frontend::{controls::Button, i18n::tr, muted, theme, workspace};
+mod staff;
 
 const GAP: f32 = 8.0;
-const ADD_WIDTH: f32 = 156.0;
-const CHARACTER_WIDTH: f32 = 168.0;
-const STAFF_WIDTH: f32 = 140.0;
-const PEOPLE_WIDTH: f32 = CHARACTER_WIDTH + GAP + STAFF_WIDTH;
-pub(super) const WIDE_WIDTH: f32 = ADD_WIDTH + GAP + PEOPLE_WIDTH;
 
 pub(super) struct Tools {
     root: NodeId,
-    actions: NodeId,
-    library: NodeId,
-    people: NodeId,
+    row: NodeId,
+    quick: NodeId,
+    actions: Vec<NodeId>,
 }
 
 impl Tools {
+    pub(super) fn preferred_width(&self, ui: &Ui) -> f32 {
+        self.actions
+            .iter()
+            .filter_map(|&node| ui.wanted_size(node))
+            .map(|size| size.x() + GAP)
+            .sum::<f32>()
+            - GAP
+            + 2.0
+    }
+
     pub(super) fn layout(&self, ui: &mut Ui, column_width: Option<f32>, width: f32) {
         if let Some(mut root) = ui.stack_mut(self.root) {
             root.geometry.width = column_width.map_or(Size::Fill, Size::Px);
             root.padding.top = if column_width.is_some() { 10.0 } else { 0.0 };
         }
-        let inline = width >= WIDE_WIDTH;
-        if let Some(mut actions) = ui.stack_mut(self.actions) {
-            actions.axis = if inline {
-                Axis::Horizontal
-            } else {
-                Axis::Vertical
-            };
+        let mut row = ActionRow::default();
+        for &node in &self.actions {
+            let size = ui.wanted_size(node).unwrap_or(Vec2::ZERO);
+            let offset = row.place(size, width);
+            if let Some(mut frame) = ui.frame_mut(node) {
+                frame.geometry.offset = offset;
+            }
         }
-        if let Some(mut library) = ui.stack_mut(self.library) {
-            library.geometry.width = if inline {
-                Size::Px(ADD_WIDTH)
-            } else {
-                Size::Fill
-            };
+        if let Some(mut frame) = ui.frame_mut(self.row) {
+            frame.geometry.height = Size::Px(row.height());
         }
-        if let Some(mut people) = ui.stack_mut(self.people) {
-            people.axis = if width >= PEOPLE_WIDTH {
-                Axis::Horizontal
-            } else {
-                Axis::Vertical
-            };
+        // The quick rating row only fits when every action stays on one line.
+        if let Some(mut quick) = ui.stack_mut(self.quick) {
+            quick.visible = row.y == 0.0;
         }
+    }
+}
+
+#[derive(Default)]
+struct ActionRow {
+    x: f32,
+    y: f32,
+    line_height: f32,
+}
+
+impl ActionRow {
+    fn place(&mut self, size: Vec2, available: f32) -> Vec2 {
+        if self.x > 0.0 && self.x + size.x() > available {
+            self.y += self.line_height + GAP;
+            self.x = 0.0;
+            self.line_height = 0.0;
+        }
+        let offset = Vec2::new(self.x, self.y);
+        self.x += size.x() + GAP;
+        self.line_height = self.line_height.max(size.y());
+        offset
+    }
+
+    fn height(&self) -> f32 {
+        self.y + self.line_height
     }
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Tools {
-    let (mut actions, mut library, mut people) = (None, None, None);
+    let mut row = None;
+    let mut library = None;
+    let mut quick = None;
+    let mut actions = Vec::new();
     let root = ui.stack(
-        StackLayout::vertical(Size::Fill, Size::Auto).gap(GAP),
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
         |ui| {
-            if page.media_type == Some(MediaKind::Manga) {
-                link(ui, cx, tr("read_manga"), 118.0, Route::Reader(id));
-            }
-            actions = Some(ui.stack(
-                StackLayout::vertical(Size::Fill, Size::Auto).gap(GAP),
-                |ui| {
-                    library = Some(slot(ui));
-                    people = Some(ui.stack(
-                        StackLayout::horizontal(Size::Fill, Size::Auto).gap(GAP),
-                        |ui| {
-                            for (kind, width) in [
-                                (People::Characters, CHARACTER_WIDTH),
-                                (People::Staff, STAFF_WIDTH),
-                            ] {
-                                let cx = cx.clone();
-                                Button::new(kind.button(), width, 38.0)
-                                    .style(theme::glass_button())
-                                    .on_click(move |ui| kind.open(ui, &cx, id))
-                                    .build(ui);
-                            }
-                        },
-                    ));
-                },
-            ));
-            let cx = cx.clone();
-            super::theme::text("My library ↗")
-                .font_size(12.0)
-                .color(muted())
-                .selectable(false)
-                .change_cursor(yoru::utils::Cursor::Click)
-                .on_click(move |ui| cx.navigate(ui, Route::Library))
-                .build(ui);
+            let frame = ui.frame(Frame::new(Size::Fill, Size::Auto, CLEAR));
+            row = Some(frame);
+            ui.child_of(frame, |ui| {
+                if page.media_type == Some(MediaKind::Manga) {
+                    actions.push(read_menu(ui, cx, id));
+                }
+                let lib = ui.frame(Frame::new(Size::Auto, Size::Auto, CLEAR));
+                library = Some(lib);
+                actions.push(lib);
+                let cast = cx.clone();
+                let action = detail_action(
+                    ui,
+                    tr("meet_the_characters"),
+                    DetailIcon::Characters,
+                    false,
+                    true,
+                );
+                action.set_on_click(ui, move |ui| people::open_cast(ui, &cast, id));
+                actions.push(action.root);
+                let staff = cx.clone();
+                let action = detail_action(
+                    ui,
+                    tr("view_staff_info"),
+                    DetailIcon::Characters,
+                    false,
+                    true,
+                );
+                action.set_on_click(ui, move |ui| staff::open(ui, &staff, id));
+                actions.push(action.root);
+            });
+            quick = Some(slot(ui));
         },
     );
-    let library = library.unwrap();
-    workspace::mount_detail_add(ui, cx, library, page);
+    let quick = quick.unwrap();
+    workspace::mount_detail_add(ui, cx, library.unwrap(), quick, page);
     Tools {
         root,
-        actions: actions.unwrap(),
-        library,
-        people: people.unwrap(),
+        row: row.unwrap(),
+        quick,
+        actions,
     }
 }
 
-#[derive(Clone, Copy)]
-enum People {
-    Characters,
-    Staff,
-}
-
-impl People {
-    fn button(self) -> &'static str {
-        match self {
-            Self::Characters => tr("meet_the_characters"),
-            Self::Staff => tr("view_staff_info"),
-        }
-    }
-
-    fn open(self, ui: &mut Ui, cx: &Context, id: u32) {
-        let dialog = cx.modals.show(ui, None, self.button(), 540.0);
-        dialog.body.add(ui, |ui| {
-            let results = slot(ui);
-            self.load(ui, cx, results, id, 1);
-        });
-    }
-
-    fn load(self, ui: &mut Ui, cx: &Context, results: NodeId, id: u32, page: u32) {
-        replace(ui, results, |ui| label(ui, "Loading AniList credits…"));
-        let context = cx.clone();
-        cx.task(
-            ui,
-            results,
-            async move {
-                tokio::time::timeout(Duration::from_secs(70), async move {
-                    match self {
-                        Self::Characters => {
-                            let data = community::media_characters(id, page).await?;
-                            Ok::<_, String>((
-                                data.items
-                                    .into_iter()
-                                    .map(|person| (person.name, person.native_name))
-                                    .collect::<Vec<_>>(),
-                                data.has_next_page,
-                            ))
-                        }
-                        Self::Staff => {
-                            let data = community::media_staff(id).await?;
-                            Ok((
-                                data.into_iter()
-                                    .map(|person| (person.name, person.role))
-                                    .collect(),
-                                false,
-                            ))
-                        }
-                    }
-                })
-                .await
-                .unwrap_or_else(|_| Err("The AniList request timed out.".into()))
-            },
-            move |ui, result| {
-                replace(ui, results, |ui| match result {
-                    Ok((entries, has_next)) => {
-                        if entries.is_empty() {
-                            label(ui, "No credits listed for this title.");
-                        }
-                        for (name, note) in entries {
-                            ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |ui| {
-                                styled_text_block(ui, &name, 15.0, |text| text.bold());
-                                if !note.is_empty() && name != note {
-                                    styled_text_block(ui, &note, 13.0, |text| text.color(muted()));
-                                }
-                            });
-                        }
-                        super::super::row(ui, |ui| {
-                            if page > 1 {
-                                let cx = context.clone();
-                                action(ui, "Previous", 95.0, move |ui| {
-                                    self.load(ui, &cx, results, id, page - 1)
-                                });
-                            }
-                            if has_next {
-                                let cx = context.clone();
-                                action(ui, "Next", 76.0, move |ui| {
-                                    self.load(ui, &cx, results, id, page + 1)
-                                });
-                            }
-                        });
-                    }
-                    Err(error) => {
-                        super::super::wrapped(ui, &error);
-                        let cx = context.clone();
-                        action(ui, "Retry", 84.0, move |ui| {
-                            self.load(ui, &cx, results, id, page)
-                        });
-                    }
+fn read_menu(ui: &mut Ui, cx: &Context, id: u32) -> NodeId {
+    let button = detail_action(ui, tr("read_manga"), DetailIcon::Library, true, true);
+    let cx = cx.clone();
+    button.set_on_click(ui, move |ui| {
+        let Some(anchor) = ui.frame_mut(button.root).map(|frame| frame.geometry.area()) else {
+            return;
+        };
+        let width = ui
+            .frame_mut(button.root)
+            .map_or(184.0, |frame| frame.geometry.size.x())
+            .max(184.0);
+        let menu = cx.modals.menu(ui, anchor, Vec2::new(width, 96.0));
+        menu.body.add(ui, |ui| {
+            for (label, route) in [
+                (tr("read_local_manga"), Route::Reader(id)),
+                (tr("read_online_manga"), Route::OnlineReader(id)),
+            ] {
+                let (cx, host) = (cx.clone(), cx.modals.clone());
+                crate::yoru_frontend::action(ui, label, width - 16.0, move |ui| {
+                    host.close(ui);
+                    cx.navigate(ui, route);
                 });
-            },
+            }
+        });
+    });
+    button.root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_actions_wrap_individually_and_keep_the_tallest_item() {
+        let mut row = ActionRow::default();
+        assert_eq!(row.place(Vec2::new(100.0, 38.0), 252.0), Vec2::ZERO);
+        assert_eq!(
+            row.place(Vec2::new(142.0, 42.0), 252.0),
+            Vec2::new(108.0, 0.0)
         );
+        assert_eq!(
+            row.place(Vec2::new(130.0, 38.0), 252.0),
+            Vec2::new(0.0, 50.0)
+        );
+        assert_eq!(row.height(), 88.0);
     }
 }

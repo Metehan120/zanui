@@ -13,12 +13,18 @@ use yoru::{
 use zanui::backend::cache::AnimePage;
 
 mod account;
+pub(super) use account::{
+    embedded_sign_in, profile_of as account_profile, saved_viewer as account_viewer,
+};
 mod backups;
 mod library;
 mod palette;
 mod settings;
 mod statistics;
 pub(super) mod sync;
+
+const PAGE_TOP: f32 = 26.0;
+const PAGE_GAP: f32 = 12.0;
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
     let mount_page: fn(&mut Ui, &Context, ScrollAreaHandle) = match route {
@@ -33,12 +39,12 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
         let inset = page_inset(ui.window_size().x());
         let area = ScrollArea::new(Size::Fill, Size::Fill)
             .padding(Padding {
-                top: 26.0,
+                top: PAGE_TOP,
                 bottom: 24.0,
                 left: inset,
                 right: inset,
             })
-            .gap(12.0)
+            .gap(PAGE_GAP)
             .scroll_bar(true)
             .build(ui, |_| {});
         crate::yoru_frontend::drag_scroll::vertical(area.root);
@@ -48,8 +54,14 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
 
 /// Mounts the library action inside a detail page. The controls and their result
 /// are scoped to the parent, but saves already submitted continue on navigation.
-pub(super) fn mount_detail_add(ui: &mut Ui, cx: &Context, parent: NodeId, page: &AnimePage) {
-    library::mount_detail_add(ui, cx, parent, page);
+pub(super) fn mount_detail_add(
+    ui: &mut Ui,
+    cx: &Context,
+    parent: NodeId,
+    quick: NodeId,
+    page: &AnimePage,
+) {
+    library::mount_detail_add(ui, cx, parent, quick, page);
 }
 
 fn screen(ui: &mut Ui, area: ScrollAreaHandle, title: &str, content: impl FnOnce(&mut Ui)) {

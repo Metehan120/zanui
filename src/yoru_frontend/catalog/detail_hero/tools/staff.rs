@@ -1,0 +1,160 @@
+use std::time::Duration;
+
+use yoru::{NodeId, Ui, layout::StackLayout, raw_elements::frame::Frame, utils::Size};
+use zanui::backend::community::{self, Staff};
+
+use crate::yoru_frontend::{
+    Context, action, action_button,
+    catalog::{detail::links, replace, slot, styled_text_block, wrapped},
+    i18n::tr,
+    label, people, theme,
+};
+
+pub(super) fn open(ui: &mut Ui, cx: &Context, id: u32) {
+    let dialog = cx.modals.show(ui, None, tr("view_staff_info"), 540.0);
+    let mut cx = cx.clone();
+    cx.clips.clear();
+    let cx = cx.clipped_to(dialog.body.root);
+    dialog.body.add(ui, |ui| {
+        let results = slot(ui);
+        load(ui, &cx, results, id);
+    });
+}
+
+fn load(ui: &mut Ui, cx: &Context, results: NodeId, id: u32) {
+    replace(ui, results, |ui| label(ui, "Loading AniList credits…"));
+    let context = cx.clone();
+    cx.task(
+        ui,
+        results,
+        async move {
+            tokio::time::timeout(Duration::from_secs(70), community::media_staff(id))
+                .await
+                .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+        },
+        move |ui, result| {
+            replace(ui, results, |ui| match result {
+                Ok(entries) if entries.is_empty() => {
+                    label(ui, tr("no_staff_information_available_yet"));
+                }
+                Ok(entries) => {
+                    ui.stack(
+                        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
+                        |ui| {
+                            for staff in entries {
+                                credit(ui, &context, staff);
+                            }
+                        },
+                    );
+                }
+                Err(error) => {
+                    wrapped(ui, &error);
+                    action(ui, tr("retry"), 84.0, move |ui| {
+                        load(ui, &context, results, id)
+                    });
+                }
+            });
+        },
+    );
+}
+
+fn credit(ui: &mut Ui, cx: &Context, staff: Staff) {
+    let card = ui.frame(
+        Frame::new(Size::Fill, Size::Auto, theme::surface())
+            .border(1.0, theme::border())
+            .radius(10),
+    );
+    ui.child_of(card, |ui| {
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto)
+                .padding(10.0)
+                .gap(6.0),
+            |ui| {
+                ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Auto).gap(10.0),
+                    |ui| {
+                        cx.artwork(ui, staff.image.trim(), 56.0, 78.0);
+                        ui.stack(
+                            StackLayout::vertical(Size::Fill, Size::Auto).gap(3.0),
+                            |ui| {
+                                styled_text_block(ui, &staff.name, 16.0, |text| text.bold());
+                                if !staff.native_name.is_empty() && staff.native_name != staff.name
+                                {
+                                    wrapped(ui, &staff.native_name);
+                                }
+                                if !staff.role.is_empty() {
+                                    styled_text_block(ui, &staff.role, 13.0, |text| {
+                                        text.color(theme::muted())
+                                    });
+                                }
+                            },
+                        );
+                    },
+                );
+                if let Some(url) = profile_url(&staff.site_url) {
+                    let notice = slot(ui);
+                    let cx = cx.clone();
+                    action(ui, tr("view_on_anilist"), 148.0, move |ui| {
+                        links::open(ui, &cx, notice, url.clone());
+                    });
+                }
+                let bio = people::description(&staff.description);
+                if !bio.is_empty() {
+                    let about = action_button(tr("about"), 126.0).build(ui);
+                    let body = slot(ui);
+                    let mut expanded = false;
+                    let handle = about.clone();
+                    about.set_on_click(ui, move |ui| {
+                        expanded = !expanded;
+                        handle.set_text(ui, if expanded { "Hide bio" } else { tr("about") });
+                        replace(ui, body, |ui| {
+                            if expanded {
+                                wrapped(ui, &bio);
+                            }
+                        });
+                    });
+                }
+            },
+        );
+    });
+}
+
+fn profile_url(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || !matches!(url.host_str(), Some("anilist.co" | "www.anilist.co"))
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let mut segments = url.path_segments()?;
+    if segments.next()? != "staff" {
+        return None;
+    }
+    let id = segments.next()?.parse::<u32>().ok().filter(|&id| id > 0)?;
+    Some(format!("https://anilist.co/staff/{id}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::profile_url;
+
+    #[test]
+    fn staff_profile_links_are_canonical_and_require_a_valid_credits_url() {
+        assert_eq!(
+            profile_url("https://anilist.co/staff/42/Name?tracking=1").as_deref(),
+            Some("https://anilist.co/staff/42")
+        );
+        for url in [
+            "http://anilist.co/staff/42",
+            "https://anilist.co.example/staff/42",
+            "https://anilist.co/character/42",
+            "https://anilist.co/staff/0",
+            "https://user@anilist.co/staff/42",
+        ] {
+            assert_eq!(profile_url(url), None, "{url}");
+        }
+    }
+}

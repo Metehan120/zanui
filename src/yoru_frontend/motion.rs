@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use yoru::{
@@ -219,4 +219,98 @@ mod tests {
             [solid[0], solid[1], solid[2], 0.0]
         );
     }
+}
+
+/// Indeterminate activity along the top bar's lower edge, shown while any request is in flight.
+pub(super) fn loading_bar(ui: &mut Ui, cx: &super::Context) {
+    const BAR: f32 = 2.0;
+    let started = Instant::now();
+    let (pending, waker, settings) = (cx.pending.clone(), cx.waker.clone(), cx.settings.clone());
+    let mut track = Frame::new(Size::Fill, Size::Px(BAR), theme::alpha(theme::accent(), 20))
+        .at(Vec2::new(0.0, super::topbar::HEIGHT - BAR))
+        .clip(true);
+    track.geometry.layer = 24;
+    track.visible = false;
+    let mut segment = None;
+    let track = ui.frame(track);
+    ui.child_of(track, |ui| {
+        let mut bar = Frame::new(Size::Px(120.0), Size::Px(BAR), super::CLEAR)
+            .gradient_stop(0.5, theme::alpha(theme::accent(), 204))
+            .gradient(super::CLEAR, 0.0);
+        bar.geometry.layer = 25;
+        segment = Some(ui.frame(bar));
+    });
+    let segment = segment.expect("loading track builds its segment");
+    ui.on_update(track, move |ui, id| {
+        let busy = pending
+            .upgrade()
+            .is_some_and(|jobs| !jobs.borrow().is_empty());
+        let Some(mut frame) = ui.frame_mut(id) else {
+            return;
+        };
+        if frame.visible != busy {
+            frame.visible = busy;
+        }
+        let width = frame.geometry.size.x();
+        drop(frame);
+        if !busy || width <= 0.0 {
+            return;
+        }
+        let reduced = settings.borrow().motion == MotionPreference::Reduced;
+        let phase = if reduced {
+            0.5
+        } else {
+            (started.elapsed().as_secs_f32() * 0.7).fract()
+        };
+        let length = (width * 0.22).clamp(24.0, 240.0);
+        if let Some(mut frame) = ui.frame_mut(segment) {
+            frame.geometry.width = Size::Px(length);
+            frame.geometry.offset = Vec2::new(-length + phase * (width + length * 2.0), 0.0);
+        }
+        if !reduced {
+            waker.request_redraw();
+        }
+    });
+}
+
+/// The sidebar's selection bar grows out of, and shrinks back into, its centre.
+pub(super) fn rail_mark(
+    ui: &mut Ui,
+    node: NodeId,
+    task: &Cell<Option<TaskId>>,
+    active: bool,
+    reduced: bool,
+) -> bool {
+    const HEIGHT: f32 = 18.0;
+    const TOP: f32 = 10.5;
+    if let Some(old) = task.take() {
+        ui.cancel(old);
+    }
+    if reduced {
+        if let Some(mut frame) = ui.frame_mut(node) {
+            frame.geometry.height = Size::Px(if active { HEIGHT } else { 0.0 });
+            frame.geometry.offset = Vec2::new(0.0, if active { TOP } else { TOP + HEIGHT * 0.5 });
+        }
+        return false;
+    }
+    let from = if active { 0.0 } else { 1.0 };
+    let to = if active { 1.0 } else { 0.0 };
+    task.set(Some(ui.animate(
+        node,
+        Duration::from_millis(180),
+        Ease::Linear,
+        move |ui, node, t| {
+            let amount = (from + (to - from) * smoothstep(t)).clamp(0.0, 1.0);
+            if let Some(mut frame) = ui.frame_mut(node) {
+                frame.geometry.height = Size::Px(HEIGHT * amount);
+                frame.geometry.offset = Vec2::new(0.0, TOP + HEIGHT * (1.0 - amount) * 0.5);
+                frame.borrow_mut_style().color = if amount > 0.0 {
+                    theme::accent()
+                } else {
+                    super::CLEAR
+                };
+            }
+        },
+    )));
+    true
 }

@@ -49,7 +49,7 @@ pub(super) fn mount(
     let (fill, edge) = if glass {
         (
             theme::alpha(theme::rail(), 170),
-            theme::alpha(theme::foreground(), 24),
+            theme::border(),
         )
     } else {
         (theme::surface(), theme::border())

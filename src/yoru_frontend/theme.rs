@@ -54,8 +54,20 @@ colors! {
     muted => muted,
     accent => accent,
     logo => logo,
-    border => border,
     gold => gold,
+}
+
+/// Yoru draws borders as crisp, fully opaque pixels, which read harsher than
+/// the antialiased egui strokes. In dark themes, ease them toward the background.
+pub(super) fn border() -> Color {
+    let palette = PALETTE.with(|p| p.get());
+    let edge = rgba(palette.border);
+    let background = rgba(palette.background);
+    if background.get_color()[0] < 0.5 {
+        edge.lerp(background, 0.4)
+    } else {
+        edge
+    }
 }
 
 pub(super) fn alpha(color: Color, opacity: u8) -> Color {

@@ -19,6 +19,22 @@ pub(in crate::yoru_frontend::catalog) fn released_inside(
         && Area::new(Vec2::ZERO, event.size).contains(event.local)
 }
 
+/// Native text clicks are delivered on press. Let the viewport distinguish a
+/// click from a drag before opening links or a disclosure on the detail page.
+pub(in crate::yoru_frontend::catalog) fn on_text_click(
+    ui: &mut Ui,
+    node: NodeId,
+    click: impl Fn(&mut Ui, NodeId) + 'static,
+) {
+    let click = std::rc::Rc::new(click);
+    if let Some(mut text) = ui.text_mut(node) {
+        text.set_on_click(move |ui, _| {
+            let click = click.clone();
+            crate::yoru_frontend::drag_scroll::click(ui, node, move |ui| click(ui, node));
+        });
+    }
+}
+
 fn media_path(kind: Option<MediaKind>) -> &'static str {
     if kind == Some(MediaKind::Manga) {
         "manga"
@@ -31,14 +47,6 @@ pub(in crate::yoru_frontend::catalog) fn anilist(page: &AnimePage) -> Option<Str
     let id = media_id(page.id)?;
     Some(format!(
         "https://anilist.co/{}/{id}",
-        media_path(page.media_type)
-    ))
-}
-
-pub(in crate::yoru_frontend::catalog) fn mal(page: &AnimePage) -> Option<String> {
-    let id = page.id_mal.filter(|id| *id > 0)?;
-    Some(format!(
-        "https://myanimelist.net/{}/{id}",
         media_path(page.media_type)
     ))
 }
@@ -115,7 +123,6 @@ mod tests {
     fn links_use_canonical_hosts_and_media_kind_instead_of_the_payload_url() {
         let mut page = AnimePage {
             id: 42,
-            id_mal: Some(9),
             media_type: Some(MediaKind::Manga),
             url: "https://other.example/anime/99".into(),
             ..Default::default()
@@ -124,19 +131,13 @@ mod tests {
             anilist(&page).as_deref(),
             Some("https://anilist.co/manga/42")
         );
-        assert_eq!(
-            mal(&page).as_deref(),
-            Some("https://myanimelist.net/manga/9")
-        );
         page.media_type = None;
         assert_eq!(
             anilist(&page).as_deref(),
             Some("https://anilist.co/anime/42")
         );
         page.id = i32::MAX as usize + 1;
-        page.id_mal = Some(0);
         assert!(anilist(&page).is_none());
-        assert!(mal(&page).is_none());
     }
 
     #[test]

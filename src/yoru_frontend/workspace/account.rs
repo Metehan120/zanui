@@ -1,11 +1,11 @@
 use super::{
-    Context, LIBRARY_IO, action, column,
+    Context, LIBRARY_IO, action,
     library::Shelf,
     row, screen,
     settings::{preference_panel, summary},
     storage_task, sync,
 };
-use crate::yoru_frontend::{action_button, catalog::styled_text_block, theme};
+use crate::yoru_frontend::{action_button, i18n::tr, theme};
 use std::future::Future;
 use tokio::sync::Mutex;
 use yoru::{
@@ -14,11 +14,26 @@ use yoru::{
 };
 use zanui::backend::{account::Token, community::Viewer};
 
+mod cards;
 mod operation;
 
 // Held by the operation, not its screen: navigating away only drops the paint
 // callback. A remounted Account waits for the operation before reading sign-in.
 pub(super) static ACTIVE: Mutex<()> = Mutex::const_new(());
+
+/// The signed-in profile for the sidebar, or `None` when signed out or unreadable.
+pub(in crate::yoru_frontend) async fn saved_viewer() -> Option<Viewer> {
+    let _active = ACTIVE.lock().await;
+    operation::load().await.ok().flatten()
+}
+
+pub(in crate::yoru_frontend) fn profile_of(viewer: &Viewer) -> (String, Option<String>) {
+    let avatar = viewer.avatar.trim();
+    (
+        viewer.name.clone(),
+        (!avatar.is_empty()).then(|| avatar.to_owned()),
+    )
+}
 
 pub(super) async fn saved_owner() -> Result<Option<u32>, String> {
     Ok(operation::load().await?.map(|viewer| viewer.id))
@@ -58,7 +73,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
 
 impl Screen {
     fn show(&self, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
-        screen(ui, self.area, "AniList account", body);
+        screen(ui, self.area, tr("account"), body);
     }
 
     fn load(&self, ui: &mut Ui, notice: String) {
@@ -113,9 +128,18 @@ impl Screen {
             if !notice.is_empty() {
                 preference_panel(ui, "AniList", "Account status", |ui| summary(ui, notice));
             }
+            match &result {
+                Ok(Some(viewer)) => crate::yoru_frontend::chrome::set_profile(
+                    ui,
+                    &self.cx,
+                    Some(profile_of(viewer)),
+                ),
+                Ok(None) => crate::yoru_frontend::chrome::set_profile(ui, &self.cx, None),
+                Err(_) => (),
+            }
             match result {
                 Ok(Some(viewer)) => {
-                    self.connected(ui, &viewer);
+                    cards::connected(ui, self, &viewer);
                     return;
                 }
                 Ok(None) => (),
@@ -130,67 +154,7 @@ impl Screen {
                     });
                 }
             }
-            self.sign_in_form(ui);
-            self.owner(ui);
-        });
-    }
-
-    fn connected(&self, ui: &mut Ui, viewer: &Viewer) {
-        let id = viewer.id;
-        preference_panel(ui, "AniList profile", "", |ui| {
-            row(ui, |ui| {
-                if viewer.avatar.starts_with("https://") {
-                    self.cx.artwork(ui, &viewer.avatar, 80.0, 80.0);
-                }
-                column(ui, |ui| {
-                    styled_text_block(ui, &viewer.name, 21.0, |text| text.bold());
-                    summary(ui, &format!("AniList #{id} · Connected"));
-                });
-            });
-            row(ui, |ui| {
-                for (caption, value) in [
-                    ("Anime", viewer.anime_count.to_string()),
-                    ("Episodes", viewer.episodes_watched.to_string()),
-                    (
-                        "Hours watched",
-                        format!("{:.1}", viewer.minutes_watched as f64 / 60.0),
-                    ),
-                    ("Mean score", format!("{:.1} / 100", viewer.mean_score)),
-                ] {
-                    column(ui, |ui| {
-                        summary(ui, caption);
-                        styled_text_block(ui, &value, 18.0, |text| text.bold());
-                    });
-                }
-            });
-            summary(ui, "Anime statistics from the latest profile snapshot.");
-            let screen = self.clone();
-            action(ui, "Refresh profile", 142.0, move |ui| {
-                screen.refresh(ui, id)
-            });
-        });
-        preference_panel(ui, "Catalog library", "List synchronization", |ui| {
-            summary(
-                ui,
-                "Sync uploads pending edits, then pulls your anime and manga lists. Pull only downloads lists and keeps pending edits.",
-            );
-            self.owner(ui);
-            if let Some(notice) = sync::last_automatic_result(id) {
-                summary(ui, &notice);
-            }
-            row(ui, |ui| {
-                let screen = self.clone();
-                action(ui, "Sync", 92.0, move |ui| screen.sync(ui, id, true));
-                let screen = self.clone();
-                action(ui, "Pull", 92.0, move |ui| screen.sync(ui, id, false));
-            });
-        });
-        preference_panel(ui, "Account", "Sign-in security", |ui| {
-            summary(
-                ui,
-                "Your sign-in is saved in this device’s credential manager. Forgetting it keeps your local libraries and pending edits.",
-            );
-            self.forget_button(ui);
+            cards::signed_out(ui, self);
         });
     }
 
@@ -203,26 +167,24 @@ impl Screen {
 
     fn sign_in_form(&self, ui: &mut Ui) {
         let (authorize, field, sign_in, notice) =
-            preference_panel(ui, "Sign in", "Connect to AniList", |ui| {
-                summary(
-                    ui,
-                    "Connect your account to sync your anime and manga lists when you’re ready.",
-                );
-                theme::text("1. Authorize in your browser").bold().build(ui);
-                let authorize = action_button("Authorize in browser", 178.0).build(ui);
-                theme::text("2. Paste the redirect URL or access token")
-                    .bold()
-                    .build(ui);
-                let field = theme::input(400.0)
-                    .placeholder("Access token or authorization redirect URL")
+            preference_panel(ui, "AniList", tr("connect_to_anilist"), |ui| {
+                summary(ui, tr("connect_your_anime_and_manga_lists_without"));
+                cards::divider(ui);
+                cards::step(ui, "1", tr("authorize_in_your_browser"));
+                summary(ui, tr("allow_zanui_access_on_anilist"));
+                let authorize = action_button(tr("authorize_in_browser"), 178.0).build(ui);
+                cards::divider(ui);
+                cards::step(ui, "2", tr("paste_your_access_token_or_redirect_url"));
+                let field = theme::input(super::FIELD_WIDTH)
+                    .placeholder(tr("paste_token_or_authorization_url"))
                     .secret(true)
                     .build(ui);
-                let sign_in = action_button("Sign in", 92.0).build(ui);
+                let sign_in = action_button(tr("connect_to_anilist"), 178.0).build(ui);
                 summary(
                     ui,
                     "Your sign-in is saved in this device’s credential manager.",
                 );
-                let notice = theme::text("").build(ui);
+                let notice = notice_text(ui);
                 (authorize, field, sign_in, notice)
             });
         let screen = self.clone();
@@ -246,7 +208,7 @@ impl Screen {
                         );
                     },
                 ),
-                Err(error) => Text::set_text(ui, notice, &error),
+                Err(error) => set_notice(ui, notice, &error),
             }
         });
     }
@@ -256,44 +218,15 @@ impl Screen {
             "https://anilist.co/api/v2/oauth/authorize?client_id={}&response_type=token",
             operation::CLIENT_ID,
         );
-        let target = url.clone();
-        self.cx.task(
-            ui,
-            notice,
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    #[cfg(target_os = "macos")]
-                    let mut command = std::process::Command::new("open");
-                    #[cfg(target_os = "windows")]
-                    let mut command = {
-                        let mut command = std::process::Command::new("rundll32.exe");
-                        command.arg("url.dll,FileProtocolHandler");
-                        command
-                    };
-                    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-                    let mut command = std::process::Command::new("xdg-open");
-                    command
-                        .arg(target)
-                        .status()
-                        .is_ok_and(|status| status.success())
-                })
-                .await
-                .unwrap_or(false)
-            },
-            move |ui, opened| {
-                if !opened {
-                    Text::set_text(
-                        ui,
-                        notice,
-                        &format!("Could not open your browser. Visit {url}"),
-                    );
-                }
-            },
-        );
+        self.open_in_browser(ui, notice, url);
+    }
+
+    fn open_in_browser(&self, ui: &mut Ui, notice: yoru::NodeId, url: String) {
+        open_browser(&self.cx, ui, notice, url);
     }
 
     fn owner(&self, ui: &mut Ui) {
-        let notice = theme::text("").build(ui);
+        let notice = notice_text(ui);
         storage_task(
             &LIBRARY_IO,
             ui,
@@ -301,13 +234,13 @@ impl Screen {
             notice,
             || Ok(Shelf::Catalog.load()?.owner_id),
             move |ui, result| match result {
-                Ok(Some(owner)) => Text::set_text(
+                Ok(Some(owner)) => set_notice(
                     ui,
                     notice,
                     &format!("The catalog library is bound to AniList account #{owner}."),
                 ),
                 Ok(None) => (),
-                Err(error) => Text::set_text(
+                Err(error) => set_notice(
                     ui,
                     notice,
                     &format!("Could not read the catalog library: {error}"),
@@ -371,4 +304,122 @@ impl Screen {
             });
         }));
     }
+}
+
+/// An empty status line takes no space until it has something to say.
+fn notice_text(ui: &mut Ui) -> yoru::NodeId {
+    let node = theme::text("").build(ui);
+    if let Some(mut text) = ui.text_mut(node) {
+        text.visible = false;
+    }
+    node
+}
+
+fn set_notice(ui: &mut Ui, node: yoru::NodeId, message: &str) {
+    Text::set_text(ui, node, message);
+    if let Some(mut text) = ui.text_mut(node) {
+        text.visible = !message.is_empty();
+    }
+}
+
+fn authorize_url() -> String {
+    format!(
+        "https://anilist.co/api/v2/oauth/authorize?client_id={}&response_type=token",
+        operation::CLIENT_ID,
+    )
+}
+
+fn open_browser(cx: &Context, ui: &mut Ui, notice: yoru::NodeId, url: String) {
+    let target = url.clone();
+    cx.task(
+        ui,
+        notice,
+        async move {
+            tokio::task::spawn_blocking(move || {
+                #[cfg(target_os = "macos")]
+                let mut command = std::process::Command::new("open");
+                #[cfg(target_os = "windows")]
+                let mut command = {
+                    let mut command = std::process::Command::new("rundll32.exe");
+                    command.arg("url.dll,FileProtocolHandler");
+                    command
+                };
+                #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+                let mut command = std::process::Command::new("xdg-open");
+                command
+                    .arg(target)
+                    .status()
+                    .is_ok_and(|status| status.success())
+            })
+            .await
+            .unwrap_or(false)
+        },
+        move |ui, opened| {
+            if !opened {
+                set_notice(
+                    ui,
+                    notice,
+                    &format!("Could not open your browser. Visit {url}"),
+                );
+            }
+        },
+    );
+}
+
+/// The sign-in steps for first-launch setup. `connected` runs once the account is verified and saved.
+pub(in crate::yoru_frontend) fn embedded_sign_in(
+    ui: &mut Ui,
+    cx: &Context,
+    connected: impl Fn(&mut Ui) + 'static,
+) {
+    cards::step(ui, "1", tr("authorize_in_your_browser"));
+    summary(ui, tr("allow_zanui_access_on_anilist"));
+    let authorize = action_button(tr("authorize_in_browser"), 178.0).build(ui);
+    cards::divider(ui);
+    cards::step(ui, "2", tr("paste_your_access_token_or_redirect_url"));
+    let field = theme::input(super::FIELD_WIDTH)
+        .placeholder(tr("paste_token_or_authorization_url"))
+        .secret(true)
+        .build(ui);
+    let sign_in = action_button(tr("connect_to_anilist"), 178.0).build(ui);
+    summary(
+        ui,
+        "Your sign-in is saved in this device’s credential manager.",
+    );
+    let notice = notice_text(ui);
+    let browser = cx.clone();
+    authorize.set_on_click(ui, move |ui| {
+        open_browser(&browser, ui, notice, authorize_url())
+    });
+    let cx = cx.clone();
+    let connected = std::rc::Rc::new(connected);
+    sign_in.set_on_click(ui, move |ui| {
+        let input = Token::new(field.text());
+        field.set_text(ui, "");
+        let token = match operation::access_token(&input) {
+            Ok(token) => token,
+            Err(error) => return set_notice(ui, notice, &error),
+        };
+        let Ok(active) = ACTIVE.try_lock() else {
+            return set_notice(
+                ui,
+                notice,
+                "Another AniList operation was already running. Please try again.",
+            );
+        };
+        set_notice(ui, notice, "Verifying your AniList sign-in…");
+        let connected = connected.clone();
+        cx.task(
+            ui,
+            notice,
+            async move {
+                let _active = active;
+                connect(token).await
+            },
+            move |ui, result| match result {
+                Ok(()) => connected(ui),
+                Err(error) => set_notice(ui, notice, &error),
+            },
+        );
+    });
 }
