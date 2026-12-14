@@ -103,9 +103,10 @@ ashpd = { version = "=0.11.1", default-features = false, features = ["tokio"] }
 egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
 
 [features]
-default = ["egui"]
+default = ["yoru"]
 egui = ["dep:eframe", "dep:egui_commonmark"]
 yoru = ["dep:yoru"]
+yoru-debug = ["yoru"]
 
 system-allocator = []
 

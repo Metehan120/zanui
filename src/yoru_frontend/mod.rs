@@ -35,7 +35,7 @@ use std::{
 use controls::Button;
 use tokio::{runtime::Runtime, sync::oneshot};
 use yoru::{
-    App, NodeId, Ui, Waker,
+    NodeId, Ui, Waker,
     layout::StackLayout,
     raw_elements::frame::Frame,
     utils::{Color, Size},
@@ -346,11 +346,20 @@ pub(super) fn run(runtime: Arc<Runtime>) -> Result<(), Box<dyn Error>> {
             log::warn!("Could not apply cache limit: {error}");
         }
     });
-    let mut app = App::new()
+    #[cfg(not(feature = "yoru-debug"))]
+    let mut app = yoru::App::new()
         .set_app_title("ZanUI — Yoru")
         .set_app_id("zanui")
         .set_window_size(1280.0, 900.0)
         .set_min_window_size(960.0, 700.0);
+
+    #[cfg(feature = "yoru-debug")]
+    let mut app = yoru::DebugApp::debug()
+        .set_app_title("ZanUI — Yoru")
+        .set_app_id("zanui")
+        .set_window_size(1280.0, 900.0)
+        .set_min_window_size(960.0, 700.0);
+
     let waker = app.waker();
     let system_light = Arc::new(AtomicBool::new(false));
     #[cfg(target_os = "linux")]
