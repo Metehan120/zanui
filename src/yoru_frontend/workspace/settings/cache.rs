@@ -39,11 +39,9 @@ fn describe(gib: f64) -> String {
     }
 }
 
-fn small(ui: &mut Ui, text: &str) -> NodeId {
-    theme::text(text)
-        .font_size(12.0)
-        .color(theme::muted())
-        .build(ui)
+fn small(ui: &mut Ui, text: &str) {
+    // Wrapped text needs its height measured, or a long note is clipped to one line.
+    styled_text_block(ui, text, 12.0, |text| text.color(theme::muted()));
 }
 
 /// What the section shows; every change redraws the whole section from this.
