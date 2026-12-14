@@ -169,7 +169,13 @@ impl Screen {
         custom_lists::open(ui, self);
     }
 
-    fn progress_controls(&self, ui: &mut Ui, entry: &Entry, results: &Rc<collection::Results>) {
+    fn progress_controls(
+        &self,
+        ui: &mut Ui,
+        entry: &Entry,
+        results: &Rc<collection::Results>,
+        wide: bool,
+    ) {
         let unit = if entry.is_manga() { "ch." } else { "ep." };
         row(ui, |ui| {
             for (step, sign) in [(ProgressStep::Back, "−"), (ProgressStep::Forward, "+")] {
@@ -178,11 +184,13 @@ impl Screen {
                     let screen = self.clone();
                     let results = results.clone();
                     let id = entry.media_id;
-                    action(ui, &title, 62.0, move |ui| {
-                        screen.save_progress(ui, &results, id, step);
-                    });
+                    let button = action_button(&title, 62.0)
+                        .on_click(move |ui| screen.save_progress(ui, &results, id, step))
+                        .build(ui);
+                    share_row(ui, button.root, wide);
                 } else {
-                    action_button(&title, 62.0).disabled().build(ui);
+                    let button = action_button(&title, 62.0).disabled().build(ui);
+                    share_row(ui, button.root, wide);
                 }
             }
         });
@@ -319,9 +327,24 @@ pub(super) fn indicator(ui: &mut Ui, fraction: f32, color: Color) {
     }
 }
 
-fn edit_button(ui: &mut Ui, editor: editor::Editor, entry: &Entry, title: &str, width: f32) {
+/// In a card, buttons split the row evenly instead of keeping their fixed widths.
+pub(super) fn share_row(ui: &mut Ui, button: NodeId, wide: bool) {
+    if wide && let Some(mut frame) = ui.frame_mut(button) {
+        frame.geometry.width = Size::Fill;
+    }
+}
+
+fn edit_button(
+    ui: &mut Ui,
+    editor: editor::Editor,
+    entry: &Entry,
+    title: &str,
+    width: f32,
+    wide: bool,
+) {
     let entry = entry.clone();
     let button = action_button(title, width).build(ui);
+    share_row(ui, button.root, wide);
     button.set_on_click(ui, move |ui| {
         let anchor = ui.frame_mut(button.root).map(|frame| frame.geometry.area());
         editor.open(ui, anchor, &entry);

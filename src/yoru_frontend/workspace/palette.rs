@@ -3,7 +3,7 @@ use yoru::{
     NodeId, Ui,
     raw_elements::frame::Frame,
     utils::Size,
-    widgets::{CheckboxHandle, Text, TextInputHandle},
+    widgets::{CheckboxHandle, TextInputHandle},
 };
 use zanui::{
     backend::settings::ThemePalette,
@@ -126,8 +126,8 @@ fn file_actions(
     custom: &CheckboxHandle,
     fields: &[Field],
 ) {
-    let notice = theme::text("").build(ui);
     let busy = Rc::new(Cell::new(false));
+    super::with_notice(ui, |ui, notice| {
     row(ui, |ui| {
         for (caption, import) in [("Load theme JSON", true), ("Export theme JSON", false)] {
             let cx = cx.clone();
@@ -143,7 +143,7 @@ fn file_actions(
                     false => match read_palette(&fields).and_then(|palette| encode(&palette)) {
                         Ok(json) => Some(json),
                         Err(error) => {
-                            Text::set_text(ui, notice, &error);
+                            super::set_notice(ui, notice, &error);
                             return;
                         }
                     },
@@ -192,7 +192,7 @@ fn file_actions(
                             Ok(FileResult::Cancelled) => "No file selected.".into(),
                             Err(error) => error,
                         };
-                        Text::set_text(ui, notice, &message);
+                        super::set_notice(ui, notice, &message);
                     },
                 );
             });
@@ -204,8 +204,9 @@ fn file_actions(
                 Ok(_) => "Could not copy the theme to the clipboard.".into(),
                 Err(error) => error,
             };
-            Text::set_text(ui, notice, &message);
+            super::set_notice(ui, notice, &message);
         });
+    });
     });
 }
 

@@ -1,3 +1,5 @@
+use crate::yoru_frontend::action_button;
+use super::share_row;
 use std::{
     cell::{Cell, RefCell},
     cmp::Reverse,
@@ -552,7 +554,7 @@ impl Screen {
             self.status_and_score(ui, entry);
             self.progress(ui, entry);
             self.flags(ui, entry);
-            self.actions(ui, entry, results);
+            self.actions(ui, entry, results, true);
         });
     }
 
@@ -578,7 +580,7 @@ impl Screen {
                     cell(ui, COLUMN_WIDTHS[0], |ui| status(ui, entry));
                     cell(ui, COLUMN_WIDTHS[1], |ui| self.progress(ui, entry));
                     cell(ui, COLUMN_WIDTHS[2], |ui| score_label(ui, entry, false));
-                    cell(ui, COLUMN_WIDTHS[3], |ui| self.actions(ui, entry, results));
+                    cell(ui, COLUMN_WIDTHS[3], |ui| self.actions(ui, entry, results, false));
                 });
             } else {
                 ui.stack(
@@ -594,7 +596,7 @@ impl Screen {
                                 self.status_and_score(ui, entry);
                                 self.progress(ui, entry);
                                 self.flags(ui, entry);
-                                self.actions(ui, entry, results);
+                                self.actions(ui, entry, results, false);
                             },
                         );
                     },
@@ -729,8 +731,8 @@ impl Screen {
         }
     }
 
-    fn actions(&self, ui: &mut Ui, entry: &Entry, results: &Rc<Results>) {
-        self.progress_controls(ui, entry, results);
+    fn actions(&self, ui: &mut Ui, entry: &Entry, results: &Rc<Results>, wide: bool) {
+        self.progress_controls(ui, entry, results, wide);
         row(ui, |ui| {
             let id = entry.media_id;
             let shelf = self.shelf;
@@ -748,22 +750,26 @@ impl Screen {
             };
             if shelf == Shelf::Catalog {
                 let cx = self.cx.clone();
-                action(ui, "Details", 65.0, move |ui| {
-                    cx.navigate(ui, Route::Detail(id))
-                });
+                let button = action_button("Details", 65.0)
+                    .on_click(move |ui| cx.navigate(ui, Route::Detail(id)))
+                    .build(ui);
+                share_row(ui, button.root, wide);
             }
-            edit_button(ui, editor, entry, tr("edit"), 59.0);
+            edit_button(ui, editor, entry, tr("edit"), 59.0, wide);
             if entry.is_manga() {
                 let cx = self.cx.clone();
-                action(ui, "Read", 52.0, move |ui| {
-                    cx.navigate(
-                        ui,
-                        match shelf {
-                            Shelf::Catalog => Route::Reader(id),
-                            Shelf::Manual => Route::ManualReader(id),
-                        },
-                    )
-                });
+                let button = action_button("Read", 52.0)
+                    .on_click(move |ui| {
+                        cx.navigate(
+                            ui,
+                            match shelf {
+                                Shelf::Catalog => Route::Reader(id),
+                                Shelf::Manual => Route::ManualReader(id),
+                            },
+                        )
+                    })
+                    .build(ui);
+                share_row(ui, button.root, wide);
             }
         });
     }

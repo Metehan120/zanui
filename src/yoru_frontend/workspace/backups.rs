@@ -1,6 +1,6 @@
 use std::{cell::Cell, io::Read, path::Path, rc::Rc};
 
-use yoru::{NodeId, Ui, widgets::Text};
+use yoru::{NodeId, Ui};
 use zanui::{
     backend::{
         account::AccountStore,
@@ -10,7 +10,6 @@ use zanui::{
 };
 
 use super::{Context, LIBRARY_IO, action, heading, label, row, storage_task};
-use crate::yoru_frontend::theme;
 
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -31,8 +30,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
         ui,
         "Import adds missing titles and removal markers without replacing existing entries. It does not restore custom lists.",
     );
-    let notice = theme::text("").build(ui);
     let busy = Rc::new(Cell::new(false));
+    super::with_notice(ui, |ui, notice| {
     row(ui, |ui| {
         for (title, operation) in [
             ("Export backup file", Operation::Export),
@@ -45,7 +44,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                 if busy.replace(true) {
                     return;
                 }
-                Text::set_text(ui, notice, "Preparing backup…");
+                super::set_notice(ui, notice, "Preparing backup…");
                 let busy = busy.clone();
                 if matches!(operation, Operation::Copy) {
                     storage_task(
@@ -63,7 +62,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                                 Ok(_) => "Could not copy the backup to the clipboard.".into(),
                                 Err(error) => error,
                             };
-                            Text::set_text(ui, notice, &message);
+                            super::set_notice(ui, notice, &message);
                         },
                     );
                     return;
@@ -80,7 +79,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                 }, move |ui, path| {
                     let Some(path) = path else {
                         busy.set(false);
-                        Text::set_text(ui, notice, "No file selected.");
+                        super::set_notice(ui, notice, "No file selected.");
                         return;
                     };
                     storage_task(&LIBRARY_IO, ui, &context, scope, move || match operation {
@@ -111,11 +110,12 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                         Operation::Copy => unreachable!(),
                     }, move |ui, result| {
                         busy.set(false);
-                        Text::set_text(ui, notice, &result.unwrap_or_else(|error| error));
+                        super::set_notice(ui, notice, &result.unwrap_or_else(|error| error));
                     });
                 });
             });
         }
+    });
     });
 }
 
