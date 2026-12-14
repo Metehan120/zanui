@@ -120,7 +120,7 @@ pub(super) fn install(ui: &mut Ui, modal_open: impl Fn() -> bool + 'static) {
     });
 }
 
-fn stop_coasting(ui: &mut Ui) {
+pub(super) fn stop_coasting(ui: &mut Ui) {
     if let Some(task) = COAST.take() {
         ui.cancel(task);
     }

@@ -71,27 +71,24 @@ fn menu(ui: &mut Ui, cx: &Context, page: &Rc<AnimePage>, anchor: Area) {
         return;
     };
     let manga = page.media_type == Some(MediaKind::Manga);
-    let dialog = cx.modals.popover(
-        ui,
-        anchor,
-        "Title actions",
-        Vec2::new(252.0, if manga { 332.0 } else { 288.0 }),
-    );
+    const WIDTH: f32 = 196.0;
+    let rows = if manga { 5.0 } else { 4.0 };
+    let dialog = cx.modals.menu(ui, anchor, Vec2::new(WIDTH, rows * 42.0 + 16.0));
     dialog.body.add(ui, |ui| {
         let context = cx.clone();
         let preview_page = page.clone();
-        action(ui, "Quick preview", 154.0, move |ui| {
+        action(ui, "Quick preview", WIDTH - 16.0, move |ui| {
             show(ui, &context, &preview_page)
         });
-        detail_action(ui, cx, id);
+        detail_action(ui, cx, id, WIDTH - 16.0);
         if manga {
             let context = cx.clone();
-            action(ui, "Read manga", 154.0, move |ui| {
+            action(ui, "Read manga", WIDTH - 16.0, move |ui| {
                 context.navigate(ui, Route::Reader(id))
             });
         }
         if let Some(url) = links::anilist(page) {
-            links::anilist_actions(ui, cx, &url);
+            links::anilist_actions(ui, cx, &url, WIDTH - 16.0);
         }
     });
 }
@@ -116,7 +113,7 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
     let (body, notice) = (body.unwrap(), notice.unwrap());
     let width = dialog.field_width;
     replace(ui, body, |ui| overview(ui, &context, page, width));
-    ui.child_of(dialog.footer, |ui| detail_action(ui, cx, id));
+    ui.child_of(dialog.footer, |ui| detail_action(ui, cx, id, 154.0));
 
     let view = context.clone();
     let mut cached_at = None;
@@ -257,9 +254,9 @@ fn status_badge(ui: &mut Ui, status: &str) {
     });
 }
 
-fn detail_action(ui: &mut Ui, cx: &Context, id: u32) {
+fn detail_action(ui: &mut Ui, cx: &Context, id: u32, width: f32) {
     let cx = cx.clone();
-    action(ui, "View details", 154.0, move |ui| {
+    action(ui, "View details", width, move |ui| {
         cx.navigate(ui, Route::Detail(id))
     });
 }

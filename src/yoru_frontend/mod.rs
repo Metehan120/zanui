@@ -210,6 +210,8 @@ impl Context {
     }
 
     fn mount(&self, ui: &mut Ui) {
+        // A fling from the previous page must not carry over into this one.
+        drag_scroll::stop_coasting(ui);
         self.shortcut_capture.borrow_mut().take();
         self.navigation.borrow_mut().refresh = None;
         self.modals.close(ui);

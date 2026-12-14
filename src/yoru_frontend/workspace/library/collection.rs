@@ -460,6 +460,7 @@ impl Screen {
                     let grid = ui.grid(
                         GridLayout::new(Size::Fill, Size::Auto)
                             .columns(columns)
+                            .min_cell(230.0)
                             .gap(CARD_GAP),
                         |_| {},
                     );
@@ -535,7 +536,18 @@ impl Screen {
 
     fn grid_card(&self, ui: &mut Ui, entry: &Entry, width: f32, results: &Rc<Results>) {
         panel(ui, |ui| {
-            self.cover(ui, entry, width, (width * 1.3).min(300.0));
+            // The cover follows the real cell width, so it never depends on a guessed page width.
+            let cover = self.cover(ui, entry, width, (width * 1.3).min(300.0));
+            if let Some(mut frame) = ui.frame_mut(cover) {
+                frame.geometry.width = Size::Fill;
+            }
+            ui.on_update(cover, |ui, id| {
+                let Some(mut frame) = ui.frame_mut(id) else { return };
+                let wanted = (frame.geometry.size.x() * 1.3).min(300.0);
+                if wanted > 1.0 && (frame.geometry.height != Size::Px(wanted)) {
+                    frame.geometry.height = Size::Px(wanted);
+                }
+            });
             self.title_lines(ui, entry, results.language, 2);
             self.status_and_score(ui, entry);
             self.progress(ui, entry);
@@ -591,7 +603,7 @@ impl Screen {
         });
     }
 
-    fn cover(&self, ui: &mut Ui, entry: &Entry, width: f32, height: f32) {
+    fn cover(&self, ui: &mut Ui, entry: &Entry, width: f32, height: f32) -> NodeId {
         let cover = if self.shelf == Shelf::Catalog && entry.image.starts_with("https://") {
             self.cx.artwork(ui, &entry.image, width, height)
         } else {
@@ -615,6 +627,7 @@ impl Screen {
             motion::poster_hover(ui, cover, &self.cx.settings);
             self.open_detail(ui, cover, entry.media_id);
         }
+        cover
     }
 
     fn title(&self, ui: &mut Ui, entry: &Entry, language: TitleLanguage) {

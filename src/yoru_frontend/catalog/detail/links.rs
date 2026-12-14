@@ -51,17 +51,30 @@ pub(in crate::yoru_frontend::catalog) fn anilist(page: &AnimePage) -> Option<Str
     ))
 }
 
-pub(in crate::yoru_frontend::catalog) fn anilist_actions(ui: &mut Ui, cx: &Context, url: &str) {
-    let notice = slot(ui);
+pub(in crate::yoru_frontend::catalog) fn anilist_actions(
+    ui: &mut Ui,
+    cx: &Context,
+    url: &str,
+    width: f32,
+) {
+    // The status line sits below the buttons, so it is created last and read by the handlers.
+    let notice: std::rc::Rc<std::cell::Cell<Option<NodeId>>> = Default::default();
     let context = cx.clone();
     let target = url.to_owned();
-    action(ui, "View on AniList ↗", 154.0, move |ui| {
-        open(ui, &context, notice, target.clone());
+    let line = notice.clone();
+    action(ui, "View on AniList ↗", width, move |ui| {
+        if let Some(node) = line.get() {
+            open(ui, &context, node, target.clone());
+        }
     });
     let target = url.to_owned();
-    action(ui, "Copy AniList link", 154.0, move |ui| {
-        copy(ui, notice, &target)
+    let line = notice.clone();
+    action(ui, "Copy AniList link", width, move |ui| {
+        if let Some(node) = line.get() {
+            copy(ui, node, &target)
+        }
     });
+    notice.set(Some(slot(ui)));
 }
 
 pub(in crate::yoru_frontend::catalog) fn copy(ui: &mut Ui, notice: NodeId, url: &str) {
