@@ -109,10 +109,9 @@ fn pane<T>(
         .expect("settings category");
     let selected = active == category;
     let mut result = None;
-    // Keep handles (and unsaved edits) alive, but hidden panes must also take up
-    // zero height: Yoru measures invisible nodes as well as visible ones.
+    // Keep handles (and unsaved edits) alive; a hidden pane takes no room.
     let node = ui.stack(
-        StackLayout::vertical(Size::Fill, pane_height(selected))
+        StackLayout::vertical(Size::Fill, Size::Auto)
             .gap(super::PAGE_GAP)
             .visible(selected),
         |ui| {
@@ -133,10 +132,6 @@ fn pane<T>(
     );
     nodes.push((category, node));
     result.expect("settings pane mounted")
-}
-
-fn pane_height(selected: bool) -> Size {
-    if selected { Size::Auto } else { Size::Px(0.0) }
 }
 
 fn category_navigation(
@@ -169,7 +164,6 @@ fn category_navigation(
             let selected = jump == category;
             if let Some(mut pane) = ui.stack_mut(pane) {
                 pane.visible = selected;
-                pane.geometry.height = pane_height(selected);
             }
         }
         for &(jump, tab) in &tabs {

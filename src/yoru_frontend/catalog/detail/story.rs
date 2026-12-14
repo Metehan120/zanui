@@ -22,12 +22,9 @@ pub(in crate::yoru_frontend::catalog) fn mount(ui: &mut Ui, cx: &Context, raw: &
             StackLayout::vertical(Size::Fill, Size::Auto).gap(10.0),
             |ui| {
                 for spans in paragraphs {
-                    let text: String = spans.iter().map(|span| span.text.as_str()).collect();
                     let cx = cx.clone();
-                    super::super::measured_text_block(
+                    super::super::wrapping(
                         ui,
-                        &text,
-                        FONT_SIZE,
                         Text::rich(spans)
                             .font_size(FONT_SIZE)
                             .color(theme::muted())

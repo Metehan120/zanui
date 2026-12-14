@@ -250,7 +250,6 @@ impl TopBar {
         if let Some(mut path) = ui.stack_mut(self.path) {
             let show = available - search_width > 210.0;
             path.visible = show;
-            path.geometry.width = if show { Size::Auto } else { Size::Px(0.0) };
         }
     }
 

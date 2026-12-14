@@ -5,7 +5,7 @@ use yoru::{
     NodeId, Ui,
     layout::StackLayout,
     raw_elements::frame::Frame,
-    utils::{Color, Font, Size, TextAlign},
+    utils::Size,
     widgets::Text,
 };
 use zanui::backend::{
@@ -79,55 +79,12 @@ pub(super) fn styled_text_block(
     font_size: f32,
     style: impl FnOnce(Text) -> Text,
 ) {
-    measured_text_block(
-        ui,
-        text,
-        font_size,
-        style(theme::text(text).font_size(font_size)),
-    );
+    wrapping(ui, style(theme::text(text).font_size(font_size)));
 }
 
-fn measured_text_block(ui: &mut Ui, text: &str, font_size: f32, widget: Text) {
-    // Auto height in this Yoru revision measures children, not text. Size the
-    // frame from the shaped lines after Yoru has assigned the available width.
-    let line_height = (font_size * 1.25).ceil() + 2.0;
-    let root = ui.frame(Frame::new(
-        Size::Fill,
-        Size::Px(line_height),
-        Color::rgba(0, 0, 0, 0),
-    ));
-    ui.child_of(root, |ui| {
-        widget.height(Size::Fill).build(ui);
-    });
-    let text = text.to_owned();
-    let mut last_viewport = None;
-    let mut last_width = 0.0;
-    ui.on_update(root, move |ui, id| {
-        let viewport = ui.window_size().x();
-        if last_viewport != Some(viewport) {
-            last_viewport = Some(viewport);
-            // Update callbacks run before layout. On mount or resize, check
-            // again after this frame has computed the new text width.
-            ui.after(id, Duration::from_millis(16), |ui, id| ui.repaint(id));
-        }
-        let Some(width) = ui.frame_mut(id).map(|frame| frame.geometry.size.x()) else {
-            return;
-        };
-        if width <= 1.0 || last_width == width {
-            return;
-        }
-        if let Some(layout) =
-            ui.text_layout(&text, font_size, width, TextAlign::Left, Font::Default)
-        {
-            last_width = width;
-            let height = Size::Px((layout.height().ceil() + 2.0).max(line_height));
-            if let Some(mut frame) = ui.frame_mut(id)
-                && frame.geometry.height != height
-            {
-                frame.geometry.height = height;
-            }
-        }
-    });
+/// A text as wide as its parent and as high as its wrapped lines; Yoru measures it.
+pub(super) fn wrapping(ui: &mut Ui, widget: Text) {
+    widget.width(Size::Fill).height(Size::Auto).build(ui);
 }
 
 fn title(page: &AnimePage, language: TitleLanguage) -> &str {

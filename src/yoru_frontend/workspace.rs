@@ -159,23 +159,32 @@ fn storage_task<T: Send + 'static>(
     cx.task(ui, scope, completed(result), apply);
 }
 
-/// Runs `body` and puts a status area under it that takes no space until it has a message.
+/// Runs `body` and puts a status area under it. The area is hidden until it has a message, and a
+/// hidden child takes no room and no gap, so the stack's gap is the only spacing.
 pub(super) fn with_notice(ui: &mut Ui, body: impl FnOnce(&mut Ui, NodeId)) {
-    ui.stack(yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto), |ui| {
-        let inner = ui.stack(yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
-        let notice = ui.stack(yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
-        ui.child_of(inner, |ui| body(ui, notice));
-    });
+    ui.stack(
+        yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
+        |ui| {
+            let inner = ui.stack(yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
+            let notice = ui.stack(yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
+            if let Some(mut slot) = ui.stack_mut(notice) {
+                slot.visible = false;
+            }
+            ui.child_of(inner, |ui| body(ui, notice));
+        },
+    );
 }
 
-/// Replaces the status area's content; an empty message leaves it empty.
+/// Replaces the status area's content; an empty message hides it again.
 pub(super) fn set_notice(ui: &mut Ui, notice: NodeId, message: &str) {
     ui.clear_children(notice);
+    if let Some(mut slot) = ui.stack_mut(notice) {
+        slot.visible = !message.is_empty();
+    }
     if message.is_empty() {
         return;
     }
     ui.child_of(notice, |ui| {
-        ui.frame(yoru::raw_elements::frame::Frame::new(Size::Fill, Size::Px(8.0), crate::yoru_frontend::CLEAR));
         crate::yoru_frontend::catalog::styled_text_block(ui, message, 13.0, |text| {
             text.color(theme::muted())
         });
