@@ -347,14 +347,11 @@ pub(super) fn run(runtime: Arc<Runtime>) -> Result<(), Box<dyn Error>> {
         }
     });
     #[cfg(not(feature = "yoru-debug"))]
-    let mut app = yoru::App::new()
-        .set_app_title("ZanUI — Yoru")
-        .set_app_id("zanui")
-        .set_window_size(1280.0, 900.0)
-        .set_min_window_size(960.0, 700.0);
-
+    let app = yoru::App::new();
     #[cfg(feature = "yoru-debug")]
-    let mut app = yoru::DebugApp::debug()
+    let app = yoru::DebugApp::debug();
+
+    let mut app = app
         .set_app_title("ZanUI — Yoru")
         .set_app_id("zanui")
         .set_window_size(1280.0, 900.0)
