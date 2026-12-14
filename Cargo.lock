@@ -7184,7 +7184,7 @@ dependencies = [
 [[package]]
 name = "yoru"
 version = "0.1.0-alpha"
-source = "git+https://github.com/metehan120/yoru?rev=7c570e6b637ec15bca65a803f7c1c42c649be4e1#7c570e6b637ec15bca65a803f7c1c42c649be4e1"
+source = "git+https://github.com/metehan120/yoru?rev=9d8e2200fc59b67854c6ee87f4cd07395e5c9974#9d8e2200fc59b67854c6ee87f4cd07395e5c9974"
 dependencies = [
  "arboard",
  "bytemuck",

@@ -1215,7 +1215,7 @@ mod tests {
                     },
                     |ctx| {
                         ctx.root_ui(|ui| {
-                            egui::CentralPanel::default().show(ui, |ui| {
+                            egui::CentralPanel::default().show(ui, |ui: &mut _| {
                                 let now = zanui::backend::cache::storage::now();
                                 let entries: Vec<_> = workspace.library.entries.iter().collect();
                                 let header_height = workspace
@@ -1682,7 +1682,7 @@ mod tests {
                 },
                 |ctx| {
                     ctx.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
+                        egui::CentralPanel::default().show(ui, |ui: &mut _| {
                             let entry = workspace.library.entries[0].clone();
                             let left = ui.cursor().left();
                             let now = zanui::backend::cache::storage::now();
