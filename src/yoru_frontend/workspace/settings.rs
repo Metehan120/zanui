@@ -18,7 +18,6 @@ use yoru::{
     widgets::{Button, CheckboxHandle, DropdownHandle, ScrollAreaHandle, Text},
 };
 use zanui::backend::{
-    cache::{ANIME_PAGE_CACHE, ClearScope, storage::APP_STORAGE},
     rate_limit::{MAX_REQUEST_INTERVAL, MIN_REQUEST_INTERVAL, set_request_interval},
     settings::{
         ContinueWatchingSort, DefaultAddMode, MotionPreference, NOTIFICATION_POPUP_SECONDS,
@@ -26,6 +25,7 @@ use zanui::backend::{
     },
 };
 
+mod cache;
 mod keyboard;
 mod providers;
 
@@ -332,7 +332,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                             },
                         )
                     });
-                    preference_panel(ui, "", "Cache storage", |ui| cache_controls(ui, cx, area));
+                    preference_panel(ui, "", tr("cache_storage"), |ui| cache::controls(ui, cx, area));
                     let automatic = preference_panel(ui, "AniList", tr("automatic_sync"), |ui| {
                         sync_controls(ui, &initial)
                     });
@@ -620,112 +620,6 @@ fn setting_row<T>(
 
 fn field_heading(ui: &mut Ui, text: &str) {
     theme::text(text).bold().build(ui);
-}
-
-fn cache_controls(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
-    use std::{cell::Cell, rc::Rc};
-    summary(
-        ui,
-        "Clear cached data without deleting either library or manga bookmarks.",
-    );
-    let notice = theme::text("Inspect cached payload or choose what to clear.").build(ui);
-    let selected = Rc::new(Cell::new(None::<(ClearScope, &str)>));
-    let busy = Rc::new(Cell::new(false));
-    row(ui, |ui| {
-        let cx = cx.clone();
-        let busy = busy.clone();
-        let selected = selected.clone();
-        action(ui, "Inspect cache", 116.0, move |ui| {
-            if busy.replace(true) {
-                return;
-            }
-            selected.set(None);
-            Text::set_text(ui, notice, "Checking cache usage…");
-            let busy = busy.clone();
-            cx.task(
-                ui,
-                area.root,
-                async {
-                    tokio::task::spawn_blocking(|| {
-                        APP_STORAGE.size_bytes().map_err(|error| error.to_string())
-                    })
-                    .await
-                    .map_err(|error| error.to_string())?
-                },
-                move |ui, result| {
-                    busy.set(false);
-                    let message = match result {
-                        Ok(bytes) => format!(
-                            "{:.1} MiB of cached payload. The database file may be larger.",
-                            bytes as f64 / (1024.0 * 1024.0)
-                        ),
-                        Err(error) => error,
-                    };
-                    Text::set_text(ui, notice, &message);
-                },
-            );
-        });
-    });
-    row(ui, |ui| {
-        for (caption, scope, description) in [
-            ("Clear images…", ClearScope::Images, "cached images"),
-            ("Clear metadata…", ClearScope::Metadata, "cached metadata"),
-            ("Clear both…", ClearScope::All, "images and metadata"),
-        ] {
-            let selected = selected.clone();
-            let busy = busy.clone();
-            action(ui, caption, 130.0, move |ui| {
-                if !busy.get() {
-                    selected.set(Some((scope, description)));
-                    Text::set_text(
-                        ui,
-                        notice,
-                        &format!("Clear {description}? Choose Confirm clear or Cancel."),
-                    );
-                }
-            });
-        }
-    });
-    row(ui, |ui| {
-        let cx = cx.clone();
-        let choice = selected.clone();
-        let clearing = busy.clone();
-        action(ui, "Confirm clear", 116.0, move |ui| {
-            if clearing.get() {
-                return;
-            }
-            let Some((scope, description)) = choice.take() else {
-                return;
-            };
-            clearing.set(true);
-            Text::set_text(ui, notice, &format!("Clearing {description}…"));
-            let clearing = clearing.clone();
-            cx.task(
-                ui,
-                area.root,
-                async move {
-                    tokio::task::spawn_blocking(move || {
-                        ANIME_PAGE_CACHE
-                            .clear_scope(scope)
-                            .map_err(|error| error.to_string())
-                    })
-                    .await
-                    .map_err(|error| error.to_string())?
-                },
-                move |ui, result| {
-                    clearing.set(false);
-                    let message =
-                        result.map_or_else(|error| error, |()| format!("Cleared {description}."));
-                    Text::set_text(ui, notice, &message);
-                },
-            );
-        });
-        action(ui, "Cancel", 74.0, move |ui| {
-            if selected.take().is_some() {
-                Text::set_text(ui, notice, "Cache unchanged.");
-            }
-        });
-    });
 }
 
 fn choices<T: Copy + PartialEq, D: Display>(
