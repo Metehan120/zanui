@@ -79,7 +79,13 @@ impl Detail {
         }
         // Only announce a blank page; cached details replace this as soon as they arrive.
         if self.rendered.get().is_none() {
-            replace(ui, self.notice, |ui| label(ui, "Loading title…"));
+            // Open with whatever a card already showed, then fill in the rest.
+            if let Some(known) = super::recall(self.id) {
+                self.show(ui, &known, false);
+                replace(ui, self.notice, |ui| label(ui, "Loading full details…"));
+            } else {
+                replace(ui, self.notice, |ui| label(ui, "Loading title…"));
+            }
         } else {
             ui.clear_children(self.notice);
         }

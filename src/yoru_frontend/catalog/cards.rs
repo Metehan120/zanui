@@ -44,6 +44,7 @@ pub(super) fn mount(
     width: Size,
     pixels: f32,
 ) -> NodeId {
+    super::remember(page);
     let cover_width = pixels - INSET * 2.0;
     let glass = cx.settings.borrow().glass_home_page;
     let (fill, edge) = if glass {

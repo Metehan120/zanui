@@ -278,3 +278,25 @@ impl PageTarget {
         .map_err(|error| error.to_string())
     }
 }
+
+thread_local! {
+    /// Titles seen on cards this session, so a detail page can open with what is already known.
+    static SEEN: std::cell::RefCell<std::collections::HashMap<u32, AnimePage>> = Default::default();
+}
+
+/// Remember what a card already shows; the detail page uses it until the full record arrives.
+pub(super) fn remember(page: &AnimePage) {
+    let Some(id) = media_id(page.id).filter(|&id| id > 0) else {
+        return;
+    };
+    SEEN.with_borrow_mut(|seen| {
+        if seen.len() > 800 {
+            seen.clear();
+        }
+        seen.insert(id, page.clone());
+    });
+}
+
+pub(super) fn recall(id: u32) -> Option<AnimePage> {
+    SEEN.with_borrow(|seen| seen.get(&id).cloned())
+}
