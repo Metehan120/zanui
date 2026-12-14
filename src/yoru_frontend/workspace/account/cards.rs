@@ -279,7 +279,7 @@ fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
             });
         });
         let toggle = action_button(tr("how_list_sync_works"), 178.0).build(ui);
-        let detail = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), transparent()).visible(false));
+        let detail = ui.frame(Frame::new(Size::Fill, Size::Auto, transparent()).visible(false));
         ui.child_of(detail, |ui| {
             column(ui, |ui| {
                 for line in [
@@ -295,11 +295,6 @@ fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
         toggle.set_on_click(ui, move |ui| {
             if let Some(mut frame) = ui.frame_mut(detail) {
                 frame.visible = !frame.visible;
-                frame.geometry.height = if frame.visible {
-                    Size::Auto
-                } else {
-                    Size::Px(0.0)
-                };
             }
         });
     });
@@ -419,6 +414,7 @@ fn fact(ui: &mut Ui, label: &str, value: &str, accent: bool) -> NodeId {
 fn status_text(ui: &mut Ui, value: &str, accent: bool) -> NodeId {
     theme::text(value)
         .width(Size::Fill)
+        .height(Size::Auto)
         .wrap(Wrap::Word)
         .bold()
         .color(if accent {

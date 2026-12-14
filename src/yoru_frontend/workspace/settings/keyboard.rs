@@ -36,6 +36,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                     dialog.body.add(ui, |ui| {
                         status = theme::text(tr("press_keys"))
                             .width(Size::Fill)
+                            .height(Size::Auto)
                             .wrap(Wrap::Word)
                             .build(ui);
                     });

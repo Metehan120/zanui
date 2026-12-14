@@ -550,7 +550,7 @@ fn style_rail(ui: &mut Ui, rail: NodeId, route: Route, width: f32) {
             Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_)
         );
         frame.visible = visible;
-        frame.geometry.width = Size::Px(if visible { width } else { 0.0 });
+        frame.geometry.width = Size::Px(width);
     }
 }
 

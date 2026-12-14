@@ -152,38 +152,27 @@ impl TopBar {
             tooltip.hide(ui);
         }
         let mut history_width = 0.0;
-        for (button, enabled, arrow, label) in [
+        for (button, enabled, label) in [
             (
                 self.back,
                 history_enabled(nav, false),
-                "‹",
                 format!("‹  {}", tr("go_back")),
             ),
             (
                 self.forward,
                 history_enabled(nav, true),
-                "›",
                 format!("{}  ›", tr("go_forward")),
             ),
         ] {
-            let (label, width) = if compact {
-                (arrow, CONTROL_HEIGHT)
-            } else {
-                (
-                    label.as_str(),
-                    control_width(ui, &label) + if home { 8.0 } else { 0.0 },
-                )
-            };
-            let style = ButtonStyle {
-                font_size: if compact { 20.0 } else { 13.0 },
-                ..history_style(enabled)
-            };
-            let width = if compact { 0.0 } else { width };
-            button.set_size(ui, width, CONTROL_HEIGHT, style);
-            button.set_text(ui, label);
             if let Some(mut frame) = ui.frame_mut(button.root) {
                 frame.visible = !compact;
             }
+            if compact {
+                continue;
+            }
+            let width = control_width(ui, &label) + if home { 8.0 } else { 0.0 };
+            button.set_size(ui, width, CONTROL_HEIGHT, history_style(enabled));
+            button.set_text(ui, &label);
             button.change_cursor(
                 ui,
                 if enabled {
@@ -217,27 +206,30 @@ impl TopBar {
             );
         }
 
+        if let Some(mut media) = ui.stack_mut(self.home_media) {
+            media.visible = home;
+        }
         let media_width = if home {
             2.0 * HOME_MEDIA_BUTTON_WIDTH + HOME_GAP
         } else {
             0.0
         };
-        // These routes may mount a refresh action after `update` runs.
+        // These routes mount their refresh action after `update` runs.
+        let show_refresh = !compact
+            && matches!(
+                nav.current(),
+                Route::Home | Route::Search | Route::Discover | Route::Detail(_)
+            );
         if let Some(mut refresh) = ui.stack_mut(self.refresh) {
-            refresh.visible = !compact;
+            refresh.visible = show_refresh;
         }
-        let refresh_width = if !compact && matches!(
-            nav.current(),
-            Route::Home | Route::Search | Route::Discover | Route::Detail(_)
-        ) {
-            100.0
-        } else {
-            0.0
-        };
+        let refresh_width = if show_refresh { 100.0 } else { 0.0 };
+        // Breadcrumbs, search, recent and submit always contribute three gaps.
+        let gaps = 3 + if compact { 0 } else { 2 } + u8::from(home) + u8::from(show_refresh);
         let available = window
             - rail_width(window)
             - 2.0 * inset
-            - 7.0 * gap
+            - f32::from(gaps) * gap
             - history_width
             - media_width
             - CONTROL_HEIGHT
@@ -269,7 +261,6 @@ impl TopBar {
         };
         if let Some(mut frame) = ui.frame_mut(self.root) {
             frame.visible = visible;
-            frame.geometry.height = Size::Px(if visible { HEIGHT } else { 0.0 });
             let style = frame.borrow_mut_style();
             style.color = if home && !glass_home {
                 theme::rail()

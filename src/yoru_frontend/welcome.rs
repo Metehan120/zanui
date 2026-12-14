@@ -818,19 +818,21 @@ fn small(ui: &mut Ui, text: &str) {
     styled_text_block(ui, text, 12.0, |text| text.color(theme::muted()));
 }
 
-/// Text with an explicit width: Auto-width text can measure as empty before the first frame.
 fn label(ui: &mut Ui, text: &str, size: f32, bold: bool) -> NodeId {
     styled_label(ui, text, size, bold, theme::muted())
 }
 
-fn styled_label(ui: &mut Ui, text: &str, size: f32, bold: bool, color: yoru::utils::Color) -> NodeId {
-    let measured = ui
-        .text_width(text, size, Font::Default)
-        .unwrap_or(text.chars().count() as f32 * size * 0.6);
+fn styled_label(
+    ui: &mut Ui,
+    text: &str,
+    size: f32,
+    bold: bool,
+    color: yoru::utils::Color,
+) -> NodeId {
     let mut line = theme::text(text)
         .font_size(size)
         .color(color)
-        .width(Size::Px(measured * if bold { 1.12 } else { 1.0 } + 8.0))
+        .width(Size::Auto)
         .wrap(yoru::utils::Wrap::None)
         .selectable(false);
     if bold {

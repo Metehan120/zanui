@@ -89,6 +89,7 @@ fn save_bar(ui: &mut Ui) -> NodeId {
             theme::text("Changes are saved automatically.")
                 .color(theme::muted())
                 .width(Size::Fill)
+                .height(Size::Auto)
                 .wrap(yoru::utils::Wrap::Word)
                 .build(ui),
         );

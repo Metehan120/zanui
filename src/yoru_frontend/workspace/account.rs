@@ -10,6 +10,7 @@ use std::future::Future;
 use tokio::sync::Mutex;
 use yoru::{
     Ui,
+    utils::Size,
     widgets::{ScrollAreaHandle, Text},
 };
 use zanui::backend::{account::Token, community::Viewer};
@@ -308,11 +309,11 @@ impl Screen {
 
 /// An empty status line takes no space until it has something to say.
 fn notice_text(ui: &mut Ui) -> yoru::NodeId {
-    let node = theme::text("").build(ui);
-    if let Some(mut text) = ui.text_mut(node) {
-        text.visible = false;
-    }
-    node
+    theme::text("")
+        .width(Size::Fill)
+        .height(Size::Auto)
+        .visible(false)
+        .build(ui)
 }
 
 fn set_notice(ui: &mut Ui, node: yoru::NodeId, message: &str) {

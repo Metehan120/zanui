@@ -98,9 +98,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, page: &AnimePage) -> Option<Inlin
     }
     let mut inline_subtitle = subtitle;
     if let Some(value) = subtitle.filter(|value| text_width(ui, value, 14.0) > 240.0) {
-        styled_text_block(ui, value, 14.0, |text| {
-            text.color(super::muted()).selectable(true)
-        });
+        styled_text_block(ui, value, 14.0, |text| text.color(super::muted()));
         inline_subtitle = None;
     }
     if inline_subtitle.is_none() && titles.is_none() && fields.is_empty() && studios.is_empty() {
@@ -108,7 +106,9 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, page: &AnimePage) -> Option<Inlin
     }
     Some(Inline::new(ui, 20.0, 6.0, 3.0, |ui, items| {
         if let Some(subtitle) = inline_subtitle {
-            items.push(inline_text(ui, subtitle, 14.0, |text| text));
+            items.push(inline_text(ui, subtitle, 14.0, |text| {
+                text.selectable(true)
+            }));
         }
         if let Some(titles) = titles {
             let titles: Vec<String> = titles;
@@ -161,9 +161,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, page: &AnimePage) -> Option<Inlin
 }
 
 fn popup_text(ui: &mut Ui, value: &str) {
-    styled_text_block(ui, value, 12.0, |text| {
-        text.color(super::muted()).selectable(true)
-    });
+    styled_text_block(ui, value, 12.0, |text| text.color(super::muted()));
 }
 
 fn disclosure(

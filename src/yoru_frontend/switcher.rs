@@ -384,7 +384,8 @@ impl RowView {
             };
         }
         if let Some(mut marker) = ui.text_mut(self.marker) {
-            marker.visible = selected;
+            // Keep the label width stable while the selection moves between rows.
+            marker.style.color = if selected { theme::accent() } else { CLEAR };
         }
     }
 }
@@ -441,7 +442,7 @@ fn build_row(
                 marker = theme::text("›")
                     .width(Size::Px(10.0))
                     .font_size(18.0)
-                    .color(theme::accent())
+                    .color(if active { theme::accent() } else { CLEAR })
                     .selectable(false)
                     .build(ui);
             },

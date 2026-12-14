@@ -495,13 +495,11 @@ impl Browser {
                     .style(theme::segment(FILTERS_OPEN.get()))
                     .build(ui);
                     let body = ui.stack(
-                        StackLayout::vertical(Size::Fill, if FILTERS_OPEN.get() { Size::Auto } else { Size::Px(0.0) })
-                            .gap(10.0),
+                        StackLayout::vertical(Size::Fill, Size::Auto)
+                            .gap(10.0)
+                            .visible(FILTERS_OPEN.get()),
                         |_| {},
                     );
-                    if let Some(mut stack) = ui.stack_mut(body) {
-                        stack.visible = FILTERS_OPEN.get();
-                    }
                     toggle.set_on_click(ui, move |ui| {
                         let open = !FILTERS_OPEN.get();
                         FILTERS_OPEN.set(open);
@@ -509,10 +507,11 @@ impl Browser {
                         toggle.set_style(ui, theme::segment(open));
                         if let Some(mut stack) = ui.stack_mut(body) {
                             stack.visible = open;
-                            stack.geometry.height = if open { Size::Auto } else { Size::Px(0.0) };
                         }
                     });
-                    ui.child_of(body, |ui| self.filters(ui, &draft, &year_input, columns, adult_allowed));
+                    ui.child_of(body, |ui| {
+                        self.filters(ui, &draft, &year_input, columns, adult_allowed)
+                    });
                 } else {
                     self.filters(ui, &draft, &year_input, columns, adult_allowed);
                 }

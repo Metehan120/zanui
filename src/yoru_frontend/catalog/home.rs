@@ -9,7 +9,7 @@ use yoru::{
     NodeId, TaskId, Ui,
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Color, Cursor, Ease, Font, Size, Vec2},
+    utils::{Color, Cursor, Ease, Size, Vec2},
     widgets::{ButtonStyle, ScrollArea},
 };
 use zanui::backend::{
@@ -882,7 +882,7 @@ impl Spotlight {
                                 let body = ui.frame(Frame::new(copy, Size::Auto, CLEAR));
                                 ui.child_of(body, |ui| {
                                     ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |ui| {
-                                        spotlight_copy(ui, &self.cx, page, self.media, copy_width)
+                                        spotlight_copy(ui, &self.cx, page, self.media)
                                     });
                                 });
                                 if let Some(direction) = direction {
@@ -998,19 +998,13 @@ fn remaining(progress: f32) -> f32 {
     1.0 - progress * progress * (3.0 - 2.0 * progress)
 }
 
-fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind, width: f32) {
+fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind) {
     let name = title(page, cx.settings.borrow().title_language);
-    let measured = ui
-        .text_width(name, 28.0, Font::Default)
-        .unwrap_or_else(|| name.chars().count() as f32 * 16.0);
-    // Yoru reserves every requested line, even when a heading fits on one.
     theme::text(name)
         .font_size(28.0)
-        .max_lines(if measured.ceil() <= width && !name.contains('\n') {
-            1
-        } else {
-            2
-        })
+        .width(Size::Fill)
+        .height(Size::Auto)
+        .max_lines(2)
         .selectable(false)
         .build(ui);
     space(ui, 12.0);

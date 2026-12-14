@@ -264,22 +264,25 @@ impl Reader {
                             reader.button(ui, "+", 36.0, |r, ui| r.zoom(ui, 1.2));
                             reader.button(ui, tr("retry_page"), 100.0, Self::retry);
                         });
-                        caption = theme::text("").font_size(13.0).build(ui);
+                        caption = theme::text("").font_size(13.0).visible(false).build(ui);
                         status = theme::text("")
                             .font_size(13.0)
                             .color(theme::muted())
+                            .width(Size::Fill)
+                            .height(Size::Auto)
+                            .visible(false)
                             .build(ui);
                     });
                     let panel = ui.stack(
-                        StackLayout::vertical(Size::Fill, Size::Auto).gap(7.0),
+                        StackLayout::vertical(Size::Fill, Size::Auto)
+                            .gap(7.0)
+                            .visible(false),
                         |_| {},
                     );
                     let mut frame = View::frame();
                     let r = reader.clone();
                     frame.set_on_key(move |ui, _, key| r.key(ui, key));
-                    frame.visible = false;
-                    frame.geometry.height = Size::Px(0.0);
-                    let view = View::mount(ui, frame);
+                    let view = View::mount(ui, frame.visible(false));
                     crate::yoru_frontend::drag_scroll::vertical(view.viewport);
                     let mut overlay = Frame::new(
                         Size::Px(292.0),
@@ -528,7 +531,6 @@ impl Reader {
             if was_visible != reading {
                 if let Some(mut f) = ui.frame_mut(viewport) {
                     f.visible = reading;
-                    f.geometry.height = if reading { Size::Fill } else { Size::Px(0.0) };
                 }
                 if !reading {
                     view.park(ui, s.page);
@@ -546,6 +548,13 @@ impl Reader {
             if !reading {
                 s.flight = None;
                 s.buffer.reset();
+                s.view = Some(view);
+                drop(s);
+                self.status(ui);
+                return;
+            }
+            // A hidden viewport can still have its old size until the next layout.
+            if !was_visible {
                 s.view = Some(view);
                 drop(s);
                 self.status(ui);
@@ -1024,7 +1033,6 @@ impl Reader {
         for id in nodes.toolbars {
             if let Some(mut frame) = ui.frame_mut(id) {
                 frame.visible = !hidden;
-                frame.geometry.height = if hidden { Size::Px(0.0) } else { Size::Auto };
             }
         }
         let viewport = s.view.as_ref().unwrap().viewport;
@@ -1077,6 +1085,9 @@ impl Reader {
             )
         };
         ui.clear_children(panel);
+        if let Some(mut stack) = ui.stack_mut(panel) {
+            stack.visible = shown;
+        }
         if !shown {
             return;
         }

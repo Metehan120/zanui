@@ -297,9 +297,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
         if title_size != Some(g.title_size()) {
             title_size = Some(g.title_size());
             replace(ui, heading, |ui| {
-                styled_text_block(ui, &name, g.title_size(), |text| {
-                    text.bold().selectable(true)
-                });
+                styled_text_block(ui, &name, g.title_size(), |text| text.bold());
             });
         }
         if let Some((image, fade)) = banner {
