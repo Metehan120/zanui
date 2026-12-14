@@ -238,7 +238,7 @@ impl Anchor {
         Sections { next: self, gap }
     }
 
-    fn offset(&self, ui: &Ui) -> Option<f32> {
+    fn offset(&self, ui: &mut Ui) -> Option<f32> {
         self.prefix
             .iter()
             .try_fold(self.inset, |offset, &(node, gap)| {

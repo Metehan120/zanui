@@ -183,11 +183,7 @@ impl Host {
     ) -> Dialog {
         self.close(ui);
         ui.blur();
-        let mut window = ui.window_size();
-        // Before the first frame there is no window size yet; lay out for a typical desktop.
-        if window.x() < 1.0 || window.y() < 1.0 {
-            window = Vec2::new(1280.0, 800.0);
-        }
+        let window = ui.window_size();
         let area = presentation.position(window, anchor, size);
         let palette = matches!(presentation, Presentation::CommandPalette);
         let menu = matches!(presentation, Presentation::Menu);

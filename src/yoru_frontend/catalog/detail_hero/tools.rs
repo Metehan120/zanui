@@ -23,7 +23,7 @@ pub(super) struct Tools {
 }
 
 impl Tools {
-    pub(super) fn preferred_width(&self, ui: &Ui) -> f32 {
+    pub(super) fn preferred_width(&self, ui: &mut Ui) -> f32 {
         self.actions
             .iter()
             .filter_map(|&node| ui.wanted_size(node))
