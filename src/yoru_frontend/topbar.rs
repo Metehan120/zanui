@@ -1,7 +1,7 @@
 mod popup;
 mod suggest;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use yoru::{
     NodeId, Ui,
@@ -18,7 +18,8 @@ use super::{Context, Navigation, Route, catalog, chrome, i18n::tr, rail_width, t
 use theme::{accent, muted};
 
 pub(super) const HEIGHT: f32 = 72.0;
-pub(super) const HOME_MEDIA_BUTTON_WIDTH: f32 = 61.0;
+const MEDIA_BUTTON_WIDTH: f32 = 61.0;
+const MEDIA_GAP: f32 = 10.0;
 const CONTROL_HEIGHT: f32 = theme::ACTION_HEIGHT;
 const GAP: f32 = 8.0;
 const HOME_GAP: f32 = 10.0;
@@ -30,7 +31,8 @@ pub(super) struct TopBar {
     forward: ButtonHandle,
     path: NodeId,
     current: NodeId,
-    home_media: NodeId,
+    media: NodeId,
+    media_width: Cell<f32>,
     recent: ButtonHandle,
     submit: ButtonHandle,
     hints: RefCell<Vec<TooltipHandle>>,
@@ -84,9 +86,10 @@ impl TopBar {
                         },
                     );
                     let (path, current) = trail.expect("breadcrumb contents exist");
-                    let home_media = ui.stack(
+                    let media = ui.stack(
                         StackLayout::horizontal(Size::Auto, Size::Auto)
-                            .gap(HOME_GAP)
+                            .gap(MEDIA_GAP)
+                            .visible(false)
                             .align(Align::Center),
                         |_| {},
                     );
@@ -120,7 +123,8 @@ impl TopBar {
                         forward,
                         path,
                         current,
-                        home_media,
+                        media,
+                        media_width: Cell::new(0.0),
                         recent,
                         submit,
                         hints: RefCell::default(),
@@ -206,14 +210,7 @@ impl TopBar {
             );
         }
 
-        if let Some(mut media) = ui.stack_mut(self.home_media) {
-            media.visible = home;
-        }
-        let media_width = if home {
-            2.0 * HOME_MEDIA_BUTTON_WIDTH + HOME_GAP
-        } else {
-            0.0
-        };
+        let media_width = self.media_width.get();
         // These routes mount their refresh action after `update` runs.
         let show_refresh = !compact
             && matches!(
@@ -225,7 +222,8 @@ impl TopBar {
         }
         let refresh_width = if show_refresh { 100.0 } else { 0.0 };
         // Breadcrumbs, search, recent and submit always contribute three gaps.
-        let gaps = 3 + if compact { 0 } else { 2 } + u8::from(home) + u8::from(show_refresh);
+        let gaps =
+            3 + if compact { 0 } else { 2 } + u8::from(media_width > 0.0) + u8::from(show_refresh);
         let available = window
             - rail_width(window)
             - 2.0 * inset
@@ -243,6 +241,75 @@ impl TopBar {
             let show = available - search_width > 210.0;
             path.visible = show;
         }
+    }
+
+    pub(super) fn set_media(
+        &self,
+        ui: &mut Ui,
+        nav: &Navigation,
+        selected: Option<MediaKind>,
+        include_all: bool,
+        change: impl Fn(&mut Ui, Option<MediaKind>) + Clone + 'static,
+    ) {
+        let previous_width = self.media_width.get();
+        self.mount_media(ui, selected, include_all, change);
+        if self.media_width.get() != previous_width {
+            self.resize(ui, ui.window_size().x(), nav);
+        }
+    }
+
+    pub(super) fn clear_media(&self, ui: &mut Ui, nav: &Navigation) {
+        if self.media_width.get() > 0.0 {
+            self.remove_media(ui);
+            self.resize(ui, ui.window_size().x(), nav);
+        }
+    }
+
+    fn remove_media(&self, ui: &mut Ui) {
+        ui.clear_children(self.media);
+        if let Some(mut row) = ui.stack_mut(self.media) {
+            row.visible = false;
+        }
+        self.media_width.set(0.0);
+    }
+
+    fn mount_media(
+        &self,
+        ui: &mut Ui,
+        selected: Option<MediaKind>,
+        include_all: bool,
+        change: impl Fn(&mut Ui, Option<MediaKind>) + Clone + 'static,
+    ) {
+        ui.clear_children(self.media);
+        if let Some(mut row) = ui.stack_mut(self.media) {
+            row.visible = true;
+        }
+        let mut total = 0.0;
+        ui.child_of(self.media, |ui| {
+            for (kind, name) in [
+                (None, tr("all_media")),
+                (Some(MediaKind::Anime), tr("anime")),
+                (Some(MediaKind::Manga), tr("manga")),
+            ] {
+                if kind.is_none() && !include_all {
+                    continue;
+                }
+                let active = selected == kind;
+                let width = control_width(ui, name).max(MEDIA_BUTTON_WIDTH);
+                total += width + if total > 0.0 { MEDIA_GAP } else { 0.0 };
+                let mut button = Button::new(name, width, 34.0).style(theme::segment(active));
+                if !active {
+                    let change = change.clone();
+                    button = button.on_click(move |ui| change(ui, kind));
+                }
+                button.build(ui);
+            }
+        });
+        self.media_width.set(total);
+    }
+
+    pub(super) fn set_search_media(&self, ui: &mut Ui, media: MediaKind) {
+        self.search.set_placeholder(ui, &search_placeholder(media));
     }
 
     pub(super) fn update(&self, ui: &mut Ui, cx: &Context, nav: &Navigation) {
@@ -270,18 +337,22 @@ impl TopBar {
             style.gradient = home_edge.map(|to| Gradient { to, angle: 90.0 });
         }
         ui.clear_children(self.refresh);
-        ui.clear_children(self.home_media);
+        self.remove_media(ui);
         if !visible {
             return;
         }
         self.search.set_style(ui, search_style(glass_home));
-        let media = if home {
-            ui.child_of(self.home_media, |ui| catalog::home_media_buttons(ui, cx));
-            cx.home.borrow().media()
-        } else {
-            catalog::browser::search_media(cx)
-        };
-        self.search.set_placeholder(ui, &search_placeholder(media));
+        let media = catalog::browser::search_media(cx, route);
+        if home {
+            let cx = cx.clone();
+            self.mount_media(ui, Some(media), false, move |ui, kind| {
+                let Some(kind) = kind else { return };
+                if cx.home.borrow_mut().set_media(kind) {
+                    cx.mount(ui);
+                }
+            });
+        }
+        self.set_search_media(ui, media);
         ui.clear_children(self.path);
         ui.child_of(self.path, |ui| {
             if route != Route::Home {

@@ -119,22 +119,6 @@ impl HomeState {
     }
 }
 
-pub(in crate::yoru_frontend) fn media_buttons(ui: &mut Ui, cx: &Context) {
-    let current = cx.home.borrow().media;
-    for (name, media) in [("Anime", MediaKind::Anime), ("Manga", MediaKind::Manga)] {
-        let active = current == media;
-        let cx = cx.clone();
-        Button::new(name, topbar::HOME_MEDIA_BUTTON_WIDTH, 34.0)
-            .style(theme::segment(active))
-            .on_click(move |ui| {
-                if cx.home.borrow_mut().set_media(media) {
-                    cx.mount(ui);
-                }
-            })
-            .build(ui);
-    }
-}
-
 fn inset(window_width: f32) -> f32 {
     super::super::chrome::page_inset(window_width)
 }

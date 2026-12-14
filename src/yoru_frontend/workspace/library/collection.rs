@@ -37,7 +37,7 @@ use crate::yoru_frontend::{
 
 const PAGE_SIZE: usize = 12;
 const TABLE_MIN: f32 = 780.0;
-const KINDS: [Option<MediaKind>; 3] = [None, Some(MediaKind::Anime), Some(MediaKind::Manga)];
+
 
 #[derive(Default)]
 pub(super) struct Filters {
@@ -195,6 +195,7 @@ impl Screen {
                     screen.results(ui, &list);
                 }
             });
+            self.mount_media(ui, &results);
             self.tabs(ui, &results, width);
             self.tools(ui, &results, width);
             self.results(ui, &results);
@@ -289,10 +290,25 @@ impl Screen {
         });
     }
 
+    fn mount_media(&self, ui: &mut Ui, results: &Rc<Results>) {
+        let nav = self.cx.navigation.borrow();
+        if let Some(bar) = &nav.topbar {
+            let selected = self.filters.borrow().kind;
+            let screen = self.clone();
+            let results = Rc::downgrade(results);
+            bar.set_media(ui, &nav, selected, true, move |ui, kind| {
+                if let Some(results) = results.upgrade() {
+                    screen.filters.borrow_mut().kind = kind;
+                    screen.mount_media(ui, &results);
+                    screen.filter_changed(ui, &results);
+                }
+            });
+        }
+    }
+
     fn tools(&self, ui: &mut Ui, results: &Rc<Results>, width: f32) {
         let filters = self.filters.borrow();
-        let (kind, sort, view) = (
-            filters.kind,
+        let (sort, view) = (
             if filters.favorites {
                 5
             } else {
@@ -306,26 +322,7 @@ impl Screen {
         let clear_title = tr("clear_filters");
         let clear_width = button_width(ui, clear_title).min(width);
         let view_widths = switches.map(|(_, label)| button_width(ui, label));
-        let compact = width < 140.0 + 200.0 + view_widths.iter().sum::<f32>() + clear_width + 32.0;
-        let media = |ui: &mut Ui| {
-            let kinds = theme::dropdown(
-                [tr("all_media"), tr("anime"), tr("collection_manga")],
-                width.min(140.0),
-            )
-            .selected(
-                KINDS
-                    .iter()
-                    .position(|&choice| choice == kind)
-                    .unwrap_or_default(),
-            )
-            .build(ui);
-            let screen = self.clone();
-            let list = results.clone();
-            kinds.set_on_change(move |ui, index| {
-                screen.filters.borrow_mut().kind = KINDS[index];
-                screen.filter_changed(ui, &list);
-            });
-        };
+        let compact = width < 200.0 + view_widths.iter().sum::<f32>() + clear_width + 24.0;
         let sorting = |ui: &mut Ui| {
             let dropdown = theme::dropdown(
                 [
@@ -381,19 +378,10 @@ impl Screen {
                 StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
                 |ui| {
                     if compact {
-                        if width >= 348.0 {
-                            row(ui, |ui| {
-                                media(ui);
-                                sorting(ui);
-                            });
-                        } else {
-                            media(ui);
-                            sorting(ui);
-                        }
+                        sorting(ui);
                         row(ui, layout_and_reset);
                     } else {
                         row(ui, |ui| {
-                            media(ui);
                             sorting(ui);
                             layout_and_reset(ui);
                         });
@@ -405,6 +393,7 @@ impl Screen {
 
     fn reset(&self, ui: &mut Ui, results: &Rc<Results>) {
         self.filters.borrow_mut().clear();
+        self.mount_media(ui, results);
         results.query.set_text(ui, "");
         self.tools(ui, results, page_width(ui));
         self.filter_changed(ui, results);

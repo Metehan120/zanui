@@ -128,6 +128,14 @@ impl Criteria {
         Self::feed(MediaKind::Anime, order, false)
     }
 
+    fn set_media(&mut self, kind: MediaKind) {
+        if self.kind != kind {
+            self.kind = kind;
+            self.format = None;
+            self.season = None;
+        }
+    }
+
     fn normalize_adult(&mut self, allowed: bool) {
         if !allowed {
             self.include_adult = false;
@@ -238,19 +246,19 @@ fn state_for(cx: &Context, mode: Mode) -> Rc<RefCell<BrowserState>> {
     })
 }
 
-pub(in crate::yoru_frontend) fn search_media(cx: &Context) -> MediaKind {
-    state_for(cx, Mode::Search).borrow().draft.kind
+pub(in crate::yoru_frontend) fn search_media(cx: &Context, route: Route) -> MediaKind {
+    match route {
+        Route::Home => cx.home.borrow().media(),
+        Route::Discover => state_for(cx, Mode::Discover).borrow().draft.kind,
+        _ => state_for(cx, Mode::Search).borrow().draft.kind,
+    }
 }
 
 pub(in crate::yoru_frontend) fn title_scope(cx: &Context) -> (MediaKind, bool) {
-    let home = cx.navigation.borrow().current() == Route::Home;
+    let route = cx.navigation.borrow().current();
+    let kind = search_media(cx, route);
     let state = state_for(cx, Mode::Search);
     let state = state.borrow();
-    let kind = if home {
-        cx.home.borrow().media()
-    } else {
-        state.draft.kind
-    };
     let allowed = kind == state.draft.kind
         && cx.settings.borrow().enable_hentai
         && (state.draft.include_adult || state.draft.genre == Some("Hentai"));
@@ -446,6 +454,7 @@ impl Browser {
             let state = self.state.borrow();
             (state.draft.clone(), state.year_input.clone())
         };
+        self.mount_media(ui, draft.kind);
         let adult_allowed = self.context.settings.borrow().enable_hentai;
         let (columns, cell) = filter_layout(ui.window_size().x());
         CELL_WIDTH.set(cell);
@@ -519,6 +528,21 @@ impl Browser {
         });
     }
 
+    fn mount_media(&self, ui: &mut Ui, selected: MediaKind) {
+        let nav = self.context.navigation.borrow();
+        if let Some(bar) = &nav.topbar {
+            let view = self.clone();
+            bar.set_media(ui, &nav, Some(selected), false, move |ui, kind| {
+                if let Some(kind) = kind {
+                    view.state.borrow_mut().draft.set_media(kind);
+                    view.build_form(ui);
+                    view.submit(ui);
+                }
+            });
+            bar.set_search_media(ui, selected);
+        }
+    }
+
     fn filters(
         &self,
         ui: &mut Ui,
@@ -536,12 +560,6 @@ impl Browser {
                         .columns(columns)
                         .gap(12.0),
                     |ui| {
-                        let kind = choice(
-                            ui,
-                            "Media",
-                            [("Anime", MediaKind::Anime), ("Manga", MediaKind::Manga)],
-                            draft.kind,
-                        );
                         let default_sort = match self.mode {
                             Mode::Discover => "Chart default",
                             Mode::Search => "Relevance",
@@ -564,53 +582,22 @@ impl Browser {
                         );
                         self.select(ui, "Genre", genres, draft.genre, |s, v| s.genre = v);
 
-                        let format = choice(
+                        self.select(
                             ui,
                             "Format",
                             formats(draft.kind).iter().copied(),
                             draft.format,
+                            |s, v| s.format = v,
                         );
-                        let state = self.state.clone();
-                        format.set_on_change(move |_, index| {
-                            let mut state = state.borrow_mut();
-                            state.draft.format = formats(state.draft.kind)
-                                .get(index)
-                                .and_then(|(_, format)| *format);
-                        });
-                        let season = self.select(
-                            ui,
-                            "Anime season",
-                            SEASONS.iter().copied(),
-                            draft.season,
-                            |s, v| s.season = v,
-                        );
-                        if draft.kind == MediaKind::Manga {
-                            season.set_options(ui, [SEASONS[0].0]);
-                            season.set_selected(ui, Some(0));
+                        if draft.kind == MediaKind::Anime {
+                            self.select(
+                                ui,
+                                "Anime season",
+                                SEASONS.iter().copied(),
+                                draft.season,
+                                |s, v| s.season = v,
+                            );
                         }
-                        let state = self.state.clone();
-                        kind.set_on_change(move |ui, index| {
-                            let kind = if index == 0 {
-                                MediaKind::Anime
-                            } else {
-                                MediaKind::Manga
-                            };
-                            {
-                                let mut state = state.borrow_mut();
-                                state.draft.kind = kind;
-                                state.draft.format = None;
-                                state.draft.season = None;
-                            }
-                            format.set_options(ui, formats(kind).iter().map(|(label, _)| *label));
-                            format.set_selected(ui, Some(0));
-                            let choices = if kind == MediaKind::Anime {
-                                SEASONS
-                            } else {
-                                &SEASONS[..1]
-                            };
-                            season.set_options(ui, choices.iter().map(|(label, _)| *label));
-                            season.set_selected(ui, Some(0));
-                        });
                         self.select(
                             ui,
                             "Release status",
@@ -966,6 +953,24 @@ mod tests {
         assert_eq!(options.search.as_deref(), Some("Frieren"));
         assert_eq!(options.sort.as_deref(), Some(&[MediaSort::SearchMatch][..]));
         assert_eq!(options.page, Some(2));
+    }
+
+    #[test]
+    fn switching_media_clears_format_and_season_but_keeps_the_query() {
+        let mut criteria = Criteria::for_mode(Mode::Search);
+        criteria.query = "Frieren".into();
+        criteria.year = Some(2025);
+        criteria.format = Some(MediaFormat::Tv);
+        criteria.season = Some(MediaSeason::Fall);
+
+        criteria.set_media(MediaKind::Manga);
+
+        let options = criteria.options(1);
+        assert_eq!(options.media_type, Some(MediaType::Manga));
+        assert_eq!(options.search.as_deref(), Some("Frieren"));
+        assert_eq!(options.start_date_like.as_deref(), Some("2025%"));
+        assert_eq!(options.format, None);
+        assert_eq!(criteria.season, None);
     }
 
     #[test]

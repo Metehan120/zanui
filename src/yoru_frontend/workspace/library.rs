@@ -100,6 +100,12 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle, shelf: Sh
 
 impl Screen {
     fn show(&self, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+        {
+            let nav = self.cx.navigation.borrow();
+            if let Some(bar) = &nav.topbar {
+                bar.clear_media(ui, &nav);
+            }
+        }
         self.area.clear(ui);
         self.area.scroll_to(ui, Vec2::ZERO);
         self.area.add(ui, |ui| {
