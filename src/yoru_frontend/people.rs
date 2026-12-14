@@ -179,9 +179,29 @@ struct Feed {
 /// Start fetching before the reader reaches the last card.
 const PREFETCH_DISTANCE: f32 = 600.0;
 
+thread_local! {
+    /// A title whose cast the Characters page should open with, set by the cast dialog.
+    static CAST_PAGE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
 pub(super) fn open_cast(ui: &mut Ui, cx: &Context, id: u32) {
     let title = tr("meet_the_characters");
-    let scroll = cx.modals.show(ui, None, title, 600.0).body;
+    let window = ui.window_size();
+    let dialog = cx.modals.show_wide(
+        ui,
+        title,
+        (window.x() * 0.8).clamp(480.0, 980.0),
+        window.y() * 0.9,
+    );
+    let scroll = dialog.body;
+    let page = cx.clone();
+    ui.child_of(dialog.footer, |ui| {
+        super::action(ui, "Open characters page", 190.0, move |ui| {
+            CAST_PAGE.set(Some(id));
+            page.modals.close(ui);
+            page.navigate(ui, Route::Characters);
+        });
+    });
     // Modals are siblings of the catalog scroll area, not clipped by it.
     let mut cx = cx.clone();
     cx.clips.clear();
@@ -240,8 +260,13 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
                     .padding(8.0)
                     .build(ui, |_| {});
                 crate::yoru_frontend::drag_scroll::vertical(scroll.root);
+                let cast = if matches!(kind, Kind::Characters) && studio.is_none() {
+                    CAST_PAGE.take()
+                } else {
+                    None
+                };
                 let listing = Listing {
-                    source: Source::Search(String::new()),
+                    source: cast.map_or_else(|| Source::Search(String::new()), Source::Cast),
                     page: 1,
                 };
                 let browser = Browser {
