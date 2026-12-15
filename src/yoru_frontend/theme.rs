@@ -234,6 +234,7 @@ pub(super) fn dropdown<T: Into<String>>(
         selected: surface().lerp(accent(), 0.17),
         selected_text: foreground(),
         text: foreground(),
+        border_color: border(),
         placeholder: muted(),
         font_size: 13.0,
         height: 34.0,
