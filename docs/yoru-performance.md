@@ -6,6 +6,7 @@
 
 - **Keep the UI around.** Yoru retains mutable widgets. ZanUI can update an existing node or its scroll offset directly, without rebuilding a declarative tree or running a reconciliation pass. A screen can still be rebuilt when navigation or its content calls for it. This fits an app where a lot of interaction is moving through content that's already there.
 - **Only load the artwork that's needed.** The Yoru frontend uses scroll position to decide when to request artwork. It checks ZanUI's existing disk cache before downloading. Its 96 MiB resident artwork payload budget evicts loaded images, not disk cache entries. That's a payload budget, not a cap on process memory or GPU atlas allocation.
+- **Read geometry after layout.** Yoru [`b23de9c`](https://github.com/metehan120/yoru/commit/b23de9cea163868dd250b7aa86f683139644b761) added `on_layout` hooks. ZanUI uses them to check artwork visibility without requesting a follow-up frame just to read geometry, and to replace timer-based waits for layout. Hooks run only when the tree is laid out; edits from a layout hook are picked up on the next frame. Async completions still use draw hooks so they can be handled even when layout would be reused.
 - **Don't fork the app's data.** Both frontends share the backend, local profile, settings, library, and reader state. I can iterate on the GUI without migrating my library or reimplementing storage. Yoru is the default build; egui is still available and the frontends [differ in feature coverage](../FEATURES.md#optional-yoru-frontend).
 
 ## Profiled: scrolling the Discover poster grid
@@ -24,7 +25,7 @@ I scrolled Discover with hundreds of poster textures using Yoru [`9d8e220`](http
 | Submit | 89 µs | 183 µs | 1.358 ms |
 | Present | 41 µs | 86 µs | 1.009 ms |
 
-The top-level averages add up to **about 335 µs per frame**. The profiler's `frame` row stops after UI preparation; it doesn't include acquiring or presenting the surface or submitting GPU work. Layout and the upload breakdown are already included in their parent rows. Each stage reports only the frames that reached it, so the sum is approximate and the slowest-1% values shouldn't be added together.
+The top-level averages add up to **about 335 µs per frame**. The profiler's `frame` row stops after UI preparation; it doesn't include acquiring or presenting the surface or submitting GPU work. Layout and the upload breakdown are already included in their parent rows. Newer Yoru revisions also report `layout hooks` under `frame`, separate from `layout`. The captures here predate that change. Each stage reports only the frames that reached it, so the sum is approximate and the slowest-1% values shouldn't be added together.
 
 The image-upload timer stayed low during this scroll. It measures uploads, not the GPU's cost to draw or sample the posters. An earlier `NO_BLOCKING` run without LTO came in at about 406 µs across the measured stages, with 105 µs in preparation. These captures aren't a controlled LTO comparison, a GPU timing, or an FPS measurement. They also aren't directly comparable to the CPU-clock measurements below.
 

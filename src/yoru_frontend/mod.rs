@@ -400,8 +400,10 @@ fn setup(
             }
         }
         controls::set_motion(motion_settings.borrow().motion);
-        redraw.borrow_mut().update(ui, &motion_settings);
+        redraw.borrow_mut().apply_completions(ui, &motion_settings);
     });
+    let laid_out = artwork.clone();
+    ui.add_on_layout(move |ui| laid_out.borrow_mut().update_visibility(ui));
 
     let root = ui.frame(Frame::new(Size::Fill, Size::Fill, background()));
     let width = rail_width(ui.window_size().x());

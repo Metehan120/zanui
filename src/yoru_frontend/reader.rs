@@ -16,7 +16,6 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::Duration,
 };
 
 use tokio::sync::watch;
@@ -541,9 +540,9 @@ impl Reader {
             }
             if s.window != window || was_visible != reading {
                 s.window = window;
-                // on_update runs before layout. Repaint once more to pick up the
+                // on_update runs before layout. Repaint once more after layout to pick up the
                 // measured width after resize or when revealing the viewer.
-                ui.after(viewport, Duration::from_millis(1), |ui, id| ui.repaint(id));
+                super::motion::after_layout(ui, viewport, |ui, viewport| ui.repaint(viewport));
             }
             if !reading {
                 s.flight = None;
@@ -1036,7 +1035,7 @@ impl Reader {
             }
         }
         let viewport = s.view.as_ref().unwrap().viewport;
-        ui.after(viewport, Duration::from_millis(1), |ui, id| ui.repaint(id));
+        super::motion::after_layout(ui, viewport, |ui, viewport| ui.repaint(viewport));
         drop(s);
         self.focus_view(ui);
     }

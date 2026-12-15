@@ -314,3 +314,30 @@ pub(super) fn rail_mark(
     )));
     true
 }
+
+/// Runs `f` once on the next layout if `scope` still exists. Does not request a layout.
+pub(super) fn after_layout(ui: &mut Ui, scope: NodeId, f: impl FnOnce(&mut Ui, NodeId) + 'static) {
+    after_layout_tracked(ui, scope, &Rc::default(), f);
+}
+
+/// Like `after_layout`, with a slot for checking or canceling the pending hook.
+pub(super) fn after_layout_tracked(
+    ui: &mut Ui,
+    scope: NodeId,
+    slot: &Rc<Cell<Option<yoru::HookId>>>,
+    f: impl FnOnce(&mut Ui, NodeId) + 'static,
+) {
+    debug_assert!(slot.get().is_none());
+    let own = slot.clone();
+    let mut f = Some(f);
+    slot.set(Some(ui.add_on_layout(move |ui| {
+        if let Some(id) = own.take() {
+            ui.remove_on_layout(id);
+            if ui.root_of(scope).is_some()
+                && let Some(f) = f.take()
+            {
+                f(ui, scope);
+            }
+        }
+    })));
+}

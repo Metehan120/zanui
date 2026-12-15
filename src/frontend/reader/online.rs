@@ -31,7 +31,7 @@ fn all_ages_id() -> egui::Id {
 
 fn all_ages_only(ctx: &egui::Context) -> bool {
     ctx.data(|data| data.get_temp::<bool>(all_ages_id()))
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
 pub(in crate::frontend) fn all_ages_toggle(ui: &mut egui::Ui) {
@@ -159,7 +159,7 @@ impl Online {
             state: State::Idle,
             reset: false,
             pending_resume: None,
-            all_ages_only: true,
+            all_ages_only: false,
         }
     }
 

@@ -1,5 +1,5 @@
 //! Named Quick Switcher destinations and their mounted-page actions.
-use std::{collections::HashMap, rc::Rc, time::Duration};
+use std::{collections::HashMap, rc::Rc};
 
 use yoru::{
     NodeId, Ui,
@@ -248,13 +248,14 @@ impl Anchor {
 
     pub(super) fn reveal(&self, ui: &mut Ui) {
         let anchor = self.clone();
-        // A jump can also mount a new page. Let its first layout settle before
-        // measuring width-dependent content; don't add an idle draw hook.
-        ui.after(self.scroll, Duration::from_millis(16), move |ui, scroll| {
+        // A jump can mount a new page. Measure width-dependent content after layout,
+        // and request a pass explicitly in case the page was already mounted.
+        super::motion::after_layout(ui, self.scroll, move |ui, scroll| {
             if let Some(offset) = anchor.offset(ui) {
                 ui.set_scroll(scroll, Vec2::new(0.0, offset.max(0.0)));
             }
         });
+        ui.relayout();
     }
 }
 

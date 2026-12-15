@@ -19,7 +19,7 @@ pub(in crate::yoru_frontend) mod provider_preferences {
 
     // The single Yoru UI thread owns these session-only preferences.
     thread_local! {
-        static ALL_AGES_ONLY: Cell<bool> = const { Cell::new(true) };
+        static ALL_AGES_ONLY: Cell<bool> = const { Cell::new(false) };
         static DOWNLOAD_AHEAD: Cell<bool> = const { Cell::new(true) };
     }
 
@@ -40,14 +40,14 @@ pub(in crate::yoru_frontend) mod provider_preferences {
     }
 
     #[test]
-    fn provider_preferences_default_on_and_respect_session_changes() {
-        assert!(all_ages_only());
-        assert!(download_ahead());
-        set_all_ages_only(false);
-        set_download_ahead(false);
+    fn provider_preferences_have_defaults_and_respect_session_changes() {
         assert!(!all_ages_only());
-        assert!(!download_ahead());
+        assert!(download_ahead());
         set_all_ages_only(true);
+        set_download_ahead(false);
+        assert!(all_ages_only());
+        assert!(!download_ahead());
+        set_all_ages_only(false);
         set_download_ahead(true);
     }
 }

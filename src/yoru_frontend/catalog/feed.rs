@@ -2,7 +2,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     rc::Rc,
-    time::Duration,
 };
 
 use yoru::{NodeId, Ui, layout::GridLayout, raw_elements::frame::Frame, utils::Size};
@@ -206,10 +205,10 @@ impl Feed {
         ui.clear_children(self.status);
         if let Some(page) = page.checked_add(1).filter(|_| has_next) {
             let next = self.next.clone();
-            // Hooks run before layout. Check the scroll extent only after the appended cards lay out.
-            ui.after(self.status, Duration::from_millis(16), move |ui, id| {
+            // Check the scroll extent once the appended cards have been laid out.
+            crate::yoru_frontend::motion::after_layout(ui, self.status, move |ui, status| {
                 next.set(Some(page));
-                ui.repaint(id);
+                ui.repaint(status);
             });
         } else if self.seen.borrow().is_empty() {
             ui.child_of(self.status, |ui| {

@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc};
 
 use yoru::{
     NodeId, Ui,
@@ -22,7 +22,7 @@ pub(in crate::yoru_frontend::catalog) struct Rail {
     pub(in crate::yoru_frontend::catalog) viewport: ScrollAreaHandle,
     clipped: Rc<Cell<Option<Bounds>>>,
     restore: Rc<Cell<Option<f32>>>,
-    restore_task: Rc<Cell<Option<yoru::TaskId>>>,
+    restore_task: Rc<Cell<Option<yoru::HookId>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -217,29 +217,24 @@ impl Rail {
     }
 
     pub fn restore(&self, ui: &mut Ui, x: f32) {
-        if let Some(task) = self.restore_task.take() {
-            ui.cancel(task);
+        if let Some(id) = self.restore_task.take() {
+            ui.remove_on_layout(id);
         }
         self.restore.set((x > 0.0).then_some(x));
         if x > 0.0 {
             // An existing viewport may still have the previous (or skeleton) extent.
-            let pending = self.restore_task.clone();
-            self.restore_task.set(Some(ui.after(
+            crate::yoru_frontend::motion::after_layout_tracked(
+                ui,
                 self.root,
-                Duration::from_millis(16),
-                move |ui, id| {
-                    pending.set(None);
-                    ui.repaint(id);
-                },
-            )));
+                &self.restore_task,
+                |ui, root| ui.repaint(root),
+            );
         }
     }
 
     pub fn settle(&self, ui: &mut Ui) {
-        // Updates precede layout; allow one more pass after mounting or appending.
-        ui.after(self.root, Duration::from_millis(16), |ui, node| {
-            ui.repaint(node)
-        });
+        // Updates precede layout; run once more after mounting or appending has laid out.
+        crate::yoru_frontend::motion::after_layout(ui, self.root, |ui, root| ui.repaint(root));
     }
 
     pub fn metrics(&self, ui: &mut Ui) -> Option<Metrics> {

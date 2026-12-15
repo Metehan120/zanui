@@ -1,6 +1,5 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
     io::Cursor,
     rc::Rc,
     sync::{Arc, mpsc},
@@ -42,19 +41,17 @@ struct Entry {
 struct Position {
     last_layout: Option<Area>,
     in_content: Option<Area>,
-    last_scroll: Vec2,
 }
 
 impl Position {
     fn project(&mut self, laid_out: Area, scroll: Vec2) -> Option<Area> {
-        // A culled node keeps its old geometry. Project it from the scroll
-        // offsets at which Yoru last laid it out, not the old screen position.
+        // Fresh geometry already reflects the current scroll. A culled node keeps
+        // its old geometry, so reuse its last content-space position in that case.
         if laid_out.size.x() > 0.0 && laid_out.size.y() > 0.0 && self.last_layout != Some(laid_out)
         {
             self.last_layout = Some(laid_out);
-            self.in_content = Some(laid_out.translate(self.last_scroll));
+            self.in_content = Some(laid_out.translate(scroll));
         }
-        self.last_scroll = scroll;
         Some(self.in_content?.translate(-scroll))
     }
 }
@@ -68,9 +65,6 @@ pub(super) struct Artwork {
     send: mpsc::Sender<Completion>,
     receive: mpsc::Receiver<Completion>,
     entries: Vec<Entry>,
-    clip_state: HashMap<NodeId, (Bounds, Vec2)>,
-    window: Vec2,
-    registered: bool,
     clock: u64,
     in_flight: usize,
 }
@@ -84,9 +78,6 @@ impl Artwork {
             send,
             receive,
             entries: Vec::new(),
-            clip_state: HashMap::new(),
-            window: Vec2::ZERO,
-            registered: false,
             clock: 0,
             in_flight: 0,
         }
@@ -118,21 +109,14 @@ impl Artwork {
             loading: false,
             retry_at: None,
         });
-        self.registered = true;
         node
     }
 
-    pub(super) fn update(&mut self, ui: &mut Ui, settings: &Rc<RefCell<Settings>>) {
+    pub(super) fn update_visibility(&mut self, ui: &mut Ui) {
         self.clock += 1;
         self.entries
             .retain(|entry| ui.root_of(entry.node).is_some());
-        self.clip_state
-            .retain(|clip, _| ui.root_of(*clip).is_some());
-        let window = ui.window_size();
-        let settle = std::mem::take(&mut self.registered) || self.window != window;
-        self.window = window;
-        let mut settle = settle;
-        let screen = Area::new(Vec2::ZERO, window).bounds();
+        let screen = Area::new(Vec2::ZERO, ui.window_size()).bounds();
         for entry in &mut self.entries {
             let mut bounds = screen;
             let mut offset = Vec2::ZERO;
@@ -140,11 +124,8 @@ impl Artwork {
                 let Some(frame) = ui.frame_mut(clip) else {
                     continue;
                 };
-                let (viewport, scroll) = (frame.geometry.area().bounds(), frame.geometry.scroll);
-                settle |=
-                    self.clip_state.insert(clip, (viewport, scroll)) != Some((viewport, scroll));
-                bounds = bounds.intersect(viewport);
-                offset = offset + scroll;
+                bounds = bounds.intersect(frame.geometry.area().bounds());
+                offset = offset + frame.geometry.scroll;
             }
             entry.visible = ui.frame_mut(entry.node).is_some_and(|frame| {
                 entry
@@ -156,13 +137,19 @@ impl Artwork {
                 entry.last_seen = self.clock;
             }
         }
-        // Yoru runs draw hooks before layout. A new subtree or scroll position
-        // needs one follow-up frame to read the new window-space coordinates.
-        if settle && !self.entries.is_empty() {
-            self.waker.request_redraw();
-        }
+        self.start_loads(ui);
+    }
+
+    pub(super) fn apply_completions(&mut self, ui: &mut Ui, settings: &Rc<RefCell<Settings>>) {
+        // A decode can wake a draw without a layout. Apply its texture before layout so
+        // it can be picked up by this frame, using visibility from the last layout.
+        let Ok(first) = self.receive.try_recv() else {
+            return;
+        };
+        self.entries
+            .retain(|entry| ui.root_of(entry.node).is_some());
         let mut resident: usize = self.entries.iter().map(|entry| entry.resident).sum();
-        while let Ok((node, result)) = self.receive.try_recv() {
+        for (node, result) in std::iter::once(first).chain(self.receive.try_iter()) {
             self.in_flight -= 1;
             let Some(index) = self.entries.iter().position(|entry| entry.node == node) else {
                 continue;
@@ -207,7 +194,10 @@ impl Artwork {
                 resident += bytes;
             }
         }
+        self.start_loads(ui);
+    }
 
+    fn start_loads(&mut self, ui: &Ui) {
         let now = Instant::now();
         for entry in self
             .entries
@@ -297,6 +287,21 @@ mod tests {
             Some(image.translate(-offset))
         );
         assert_eq!(position.project(image, Vec2::ZERO), Some(image));
+    }
+
+    #[test]
+    fn fresh_geometry_already_includes_the_current_scroll() {
+        let mut position = Position::default();
+        let image = Area::new(Vec2::new(200.0, 300.0), Vec2::new(100.0, 150.0));
+        assert_eq!(position.project(image, Vec2::ZERO), Some(image));
+        let scroll = Vec2::new(0.0, 100.0);
+        let laid_out = image.translate(-scroll);
+        assert_eq!(position.project(laid_out, scroll), Some(laid_out));
+        let culled_scroll = Vec2::new(0.0, 500.0);
+        assert_eq!(
+            position.project(laid_out, culled_scroll),
+            Some(image.translate(-culled_scroll))
+        );
     }
 
     #[test]
