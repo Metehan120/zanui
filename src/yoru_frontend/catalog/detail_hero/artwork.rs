@@ -1,8 +1,8 @@
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use yoru::{
     NodeId, Ui,
-    utils::{Fit, Size, Vec2},
+    utils::{Fit, Size},
 };
 use zanui::backend::cache::{
     AnimePage,
@@ -61,20 +61,42 @@ impl Kind {
                 });
             });
             let cx = cx.clone();
+            let saving = Rc::new(Cell::new(false));
             frame.set_on_mouse(move |ui, _, event| {
                 let Some(anchor) = context_anchor(event) else {
                     return;
                 };
-                let dialog = cx.modals.menu(ui, anchor, Vec2::new(164.0, 90.0));
-                dialog.body.add(ui, |ui| {
-                    let context = cx.clone();
-                    let source = url.clone();
-                    let file = filename.clone();
-                    action(ui, "View larger", 148.0, move |ui| {
-                        self.preview(ui, &context, &source, &file)
-                    });
-                    save_button(ui, &cx, &dialog, &url, &filename);
-                });
+                let (context, source, file) = (cx.clone(), url.clone(), filename.clone());
+                let saving = saving.clone();
+                cx.modals.choose_at(
+                    ui,
+                    node,
+                    anchor.pos,
+                    164.0,
+                    ["View larger", "Save as…"],
+                    move |ui, index| match index {
+                        0 => self.preview(ui, &context, &source, &file),
+                        1 if !saving.replace(true) => {
+                            let saving = saving.clone();
+                            let notifications = context.notifications.clone();
+                            notifications.push(ui, self.title(), "Preparing original artwork…");
+                            save(
+                                ui,
+                                &context,
+                                node,
+                                source.clone(),
+                                file.clone(),
+                                move |ui, result| {
+                                    saving.set(false);
+                                    if let Some(message) = save_message(result) {
+                                        notifications.push(ui, self.title(), message);
+                                    }
+                                },
+                            );
+                        }
+                        _ => (),
+                    },
+                );
             });
         }
     }
@@ -138,38 +160,57 @@ fn save_button(
         }
         replace(ui, notice, |ui| wrapped(ui, "Preparing original artwork…"));
         let (url, filename, busy) = (url.clone(), filename.clone(), busy.clone());
-        cx.task(
-            ui,
-            notice,
-            async move {
-                let (bytes, format) = original(&IMAGE_CACHE, &url).await?;
-                let extensions = format.extensions_str();
-                let ext = extensions.first().ok_or("Unknown artwork extension.")?;
-                let file = rfd::AsyncFileDialog::new()
-                    .set_title("Save artwork")
-                    .set_file_name(format!("{filename}.{ext}"))
-                    .add_filter(ext.to_ascii_uppercase(), extensions)
-                    .save_file()
-                    .await;
-                if let Some(file) = file {
-                    file.write(&bytes)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    Ok::<_, String>(true)
-                } else {
-                    Ok(false)
+        save(ui, &cx, notice, url, filename, move |ui, result| {
+            busy.set(false);
+            replace(ui, notice, |ui| {
+                if let Some(message) = save_message(result) {
+                    wrapped(ui, &message);
                 }
-            },
-            move |ui, result| {
-                busy.set(false);
-                replace(ui, notice, |ui| match result {
-                    Ok(true) => wrapped(ui, "Artwork saved."),
-                    Ok(false) => (),
-                    Err(error) => wrapped(ui, &format!("Could not save artwork: {error}")),
-                });
-            },
-        );
+            });
+        });
     });
+}
+
+fn save_message(result: Result<bool, String>) -> Option<String> {
+    match result {
+        Ok(true) => Some("Artwork saved.".into()),
+        Ok(false) => None,
+        Err(error) => Some(format!("Could not save artwork: {error}")),
+    }
+}
+
+fn save(
+    ui: &mut Ui,
+    cx: &Context,
+    scope: NodeId,
+    url: String,
+    filename: String,
+    report: impl FnOnce(&mut Ui, Result<bool, String>) + 'static,
+) {
+    cx.task(
+        ui,
+        scope,
+        async move {
+            let (bytes, format) = original(&IMAGE_CACHE, &url).await?;
+            let extensions = format.extensions_str();
+            let ext = extensions.first().ok_or("Unknown artwork extension.")?;
+            let file = rfd::AsyncFileDialog::new()
+                .set_title("Save artwork")
+                .set_file_name(format!("{filename}.{ext}"))
+                .add_filter(ext.to_ascii_uppercase(), extensions)
+                .save_file()
+                .await;
+            if let Some(file) = file {
+                file.write(&bytes)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok::<_, String>(true)
+            } else {
+                Ok(false)
+            }
+        },
+        report,
+    );
 }
 
 async fn original(cache: &ImageCache, url: &str) -> Result<(Vec<u8>, image::ImageFormat), String> {

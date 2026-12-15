@@ -1,13 +1,14 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
-use yoru::{NodeId, Ui, layout::StackLayout, utils::Size};
+use yoru::{NodeId, Ui, layout::StackLayout, utils::Size, widgets::Text};
 use zanui::backend::{
     account::Token,
-    manga_plugins::{InstalledPlugin, PluginStore},
+    manga_plugins::{InstalledPlugin, MAX_API_KEY_BYTES, PluginStore},
 };
 
 use super::{Context, FIELD_WIDTH, action, field_heading, preference_panel, row, summary};
 use crate::yoru_frontend::{
+    i18n::tr,
     reader::provider_preferences,
     theme,
     workspace::{Queue, storage_task},
@@ -16,33 +17,20 @@ use crate::yoru_frontend::{
 static PROVIDER_IO: Queue = Queue(std::sync::Mutex::new(None));
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context) {
-    preference_panel(ui, "Manga providers", "Online reader preferences", |ui| {
-        summary(
-            ui,
-            "These options apply immediately and reset when ZanUI quits.",
-        );
-        theme::checkbox("All-ages results only", FIELD_WIDTH)
+    preference_panel(ui, "", tr("manga_providers"), |ui| {
+        theme::checkbox(tr("manga_plugins_all_ages_only"), FIELD_WIDTH)
             .checked(provider_preferences::all_ages_only())
             .on_change(|_, enabled| provider_preferences::set_all_ages_only(enabled))
             .build(ui);
-        summary(
-            ui,
-            "Turning this off also includes teen-rated titles from supported providers. Restricted and unrated titles stay hidden.",
-        );
-        theme::checkbox("Download pages ahead", FIELD_WIDTH)
+        summary(ui, tr("manga_plugins_all_ages_hint"));
+        theme::checkbox(tr("online_reader_download_ahead"), FIELD_WIDTH)
             .checked(provider_preferences::download_ahead())
             .on_change(|_, enabled| provider_preferences::set_download_ahead(enabled))
             .build(ui);
-        summary(
-            ui,
-            "Fetch up to three upcoming pages in the current chapter. This uses extra data and keeps pages in memory, not in offline storage.",
-        );
+        summary(ui, tr("online_reader_download_ahead_hint"));
     });
-    preference_panel(ui, "Manga providers", "Installed providers", |ui| {
-        summary(
-            ui,
-            "Install a local WebAssembly (.wasm) provider. It won't be available in the reader until you review and trust it.",
-        );
+    preference_panel(ui, "", tr("manga_plugins_installed"), |ui| {
+        summary(ui, tr("manga_plugins_install_hint"));
         let controls = ui.stack(
             StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
             |_| {},
@@ -60,11 +48,13 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
         };
         ui.child_of(controls, |ui| {
             let panel = panel.clone();
-            action(ui, "Install provider…", 135.0, move |ui| panel.pick(ui));
+            action(ui, tr("manga_plugins_install"), FIELD_WIDTH, move |ui| {
+                panel.pick(ui)
+            });
         });
         ui.child_of(controls, |ui| {
             let panel = panel.clone();
-            action(ui, "Refresh", 78.0, move |ui| {
+            action(ui, tr("refresh"), 112.0, move |ui| {
                 panel.run(ui, Operation::Refresh)
             });
         });
@@ -107,9 +97,12 @@ impl Review {
 
     fn details(&self, ui: &mut Ui) {
         field_heading(ui, &self.name);
-        summary(ui, &format!("Provider ID: {}", self.id));
+        summary(ui, &tr("manga_plugins_id").replace("{id}", &self.id));
         if let Some(host) = &self.host {
-            summary(ui, &format!("Catalog host: {host}"));
+            summary(
+                ui,
+                &tr("manga_plugins_catalog_host").replace("{host}", host),
+            );
         }
     }
 }
@@ -126,11 +119,11 @@ enum Operation {
 impl Operation {
     fn label(&self) -> &'static str {
         match self {
-            Self::Refresh => "Loading providers…",
-            Self::Install(_) => "Installing provider…",
-            Self::Trust(_) => "Verifying provider…",
-            Self::Remove(_) => "Removing provider…",
-            Self::SaveKey(..) | Self::ClearKey(_) => "Updating API key…",
+            Self::Refresh => tr("manga_plugins_loading"),
+            Self::Install(_) => tr("manga_plugins_installing"),
+            Self::Trust(_) => tr("manga_plugins_trusting"),
+            Self::Remove(_) => tr("manga_plugins_removing"),
+            Self::SaveKey(..) | Self::ClearKey(_) => tr("manga_plugins_api_key_updating"),
         }
     }
 
@@ -162,13 +155,13 @@ impl Operation {
                 store
                     .set_api_key(&review.id, review.fingerprint, key.as_str())
                     .map_err(|err| format!("Could not save API key: {err}"))?;
-                "API key saved."
+                "manga_plugins_api_key_saved"
             }
             Self::ClearKey(review) => {
                 store
                     .clear_api_key(&review.id, review.fingerprint)
                     .map_err(|err| format!("Could not clear API key: {err}"))?;
-                "API key cleared."
+                "manga_plugins_api_key_cleared"
             }
         };
         Ok((message, None))
@@ -198,7 +191,7 @@ impl Panel {
                 match result {
                     Ok((change, rows)) => {
                         let (mut message, review) = match change {
-                            Ok((message, review)) => (message.to_owned(), review),
+                            Ok((message, review)) => (tr(message).to_owned(), review),
                             Err(error) => (error, None),
                         };
                         if let Err(error) = &rows {
@@ -228,15 +221,17 @@ impl Panel {
         if self.busy.replace(true) {
             return;
         }
-        self.notice(ui, "Choosing a provider file…");
+        self.notice(ui, tr("manga_plugins_picking"));
+        let title = tr("manga_plugins_picker_title");
+        let filter = tr("manga_plugins_picker_filter");
         let panel = self.clone();
         self.cx.task(
             ui,
             self.rows,
-            async {
+            async move {
                 rfd::AsyncFileDialog::new()
-                    .set_title("Install a manga provider")
-                    .add_filter("WebAssembly provider", &["wasm"])
+                    .set_title(title)
+                    .add_filter(filter, &["wasm"])
                     .pick_file()
                     .await
                     .map(|file| file.path().to_owned())
@@ -246,7 +241,7 @@ impl Panel {
                 if let Some(path) = path {
                     panel.run(ui, Operation::Install(path));
                 } else {
-                    panel.notice(ui, "No provider file selected.");
+                    panel.notice(ui, "");
                 }
             },
         );
@@ -264,7 +259,7 @@ impl Panel {
         ui.child_of(self.rows, |ui| {
             if let Some(plugins) = rows {
                 if plugins.is_empty() {
-                    summary(ui, "No manga providers are installed.");
+                    summary(ui, tr("manga_plugins_empty"));
                 }
                 for plugin in plugins {
                     preference_panel(
@@ -284,37 +279,42 @@ impl Panel {
     }
 
     fn provider_row(&self, ui: &mut Ui, plugin: &InstalledPlugin) {
-        summary(ui, &format!("Provider ID: {}", plugin.id));
+        summary(ui, &tr("manga_plugins_id").replace("{id}", &plugin.id));
         match &plugin.manifest {
             Ok(manifest) => {
                 let state = if plugin.trusted {
-                    "Trusted"
+                    tr("manga_plugins_trusted")
                 } else {
-                    "Unverified"
+                    tr("manga_plugins_unverified")
                 };
                 summary(
                     ui,
                     &format!(
-                        "{state} · Version {} · ABI {}",
-                        manifest.version, manifest.api_version
+                        "{state} · {} · {}",
+                        tr("manga_plugins_version").replace("{version}", &manifest.version),
+                        tr("manga_plugins_abi")
+                            .replace("{version}", &manifest.api_version.to_string())
                     ),
                 );
                 if let Some(host) = &manifest.catalog_host {
-                    summary(ui, &format!("Catalog host: {host}"));
+                    summary(
+                        ui,
+                        &tr("manga_plugins_catalog_host").replace("{host}", host),
+                    );
                 }
             }
-            Err(error) => summary(ui, &format!("Invalid provider: {error}")),
+            Err(error) => summary(ui, &tr("manga_plugins_invalid").replace("{detail}", error)),
         }
         row(ui, |ui| {
             if let Some(review) = Review::from_row(plugin).filter(|_| !plugin.trusted) {
                 let panel = self.clone();
-                action(ui, "Review…", 88.0, move |ui| {
+                action(ui, tr("manga_plugins_verify"), 154.0, move |ui| {
                     panel.review(ui, review.clone())
                 });
             }
             if let Some(review) = Review::for_key(plugin) {
                 let panel = self.clone();
-                action(ui, "API key…", 88.0, move |ui| {
+                action(ui, tr("manga_plugins_api_key"), 100.0, move |ui| {
                     panel.api_key(ui, review.clone())
                 });
             }
@@ -325,7 +325,7 @@ impl Panel {
                 .as_ref()
                 .map_or(&id, |manifest| &manifest.name)
                 .clone();
-            action(ui, "Remove…", 88.0, move |ui| {
+            action(ui, tr("manga_plugins_remove"), 132.0, move |ui| {
                 panel.remove(ui, id.clone(), &name)
             });
         });
@@ -335,17 +335,17 @@ impl Panel {
         if self.busy.get() {
             return;
         }
-        let dialog = self.cx.modals.show(ui, None, "Trust this provider?", 350.0);
+        let dialog = self.cx.modals.show(ui, None, tr("manga_plugins_trust_title"), 350.0);
         dialog.body.add(ui, |ui| {
             review.details(ui);
             let fingerprint: String = review.fingerprint.iter().map(|byte| format!("{byte:02x}")).collect();
             summary(ui, &format!("SHA-256: {fingerprint}"));
             summary(ui, "Trust lets ZanUI send searches to the declared catalog host. The reader still asks before requesting images from hosts the provider supplies. Only trust providers from sources you know.");
             if review.api_key {
-                summary(ui, "This provider requests an API key for its catalog. Only enter a key if you trust the catalog host.");
+                summary(ui, tr("manga_plugins_api_key_disclosure"));
             }
         });
-        self.confirm(ui, dialog.footer, "Not now", "Trust provider", move || {
+        self.confirm(ui, dialog.footer, tr("manga_plugins_not_now"), tr("manga_plugins_trust"), move || {
             Operation::Trust(review.clone())
         });
     }
@@ -354,11 +354,11 @@ impl Panel {
         if self.busy.get() {
             return;
         }
-        let dialog = self.cx.modals.show(ui, None, "Remove provider?", 232.0);
+        let dialog = self.cx.modals.show(ui, None, tr("manga_plugins_remove_title"), 232.0);
         dialog.body.add(ui, |ui| {
             summary(ui, &format!("Remove {name} ({id})? This also removes its approval and any saved provider API key."));
         });
-        self.confirm(ui, dialog.footer, "Cancel", "Remove provider", move || {
+        self.confirm(ui, dialog.footer, tr("cancel"), tr("manga_plugins_remove"), move || {
             Operation::Remove(id.clone())
         });
     }
@@ -388,34 +388,40 @@ impl Panel {
         if self.busy.get() {
             return;
         }
-        let dialog = self.cx.modals.show(ui, None, "Provider API key", 310.0);
-        let mut input = None;
+        let dialog = self.cx.modals.show(ui, None, tr("manga_plugins_api_key"), 340.0);
+        let mut fields = None;
         dialog.body.add(ui, |ui| {
             review.details(ui);
-            summary(
-                ui,
-                "Keys are stored in your system keyring. This field never shows a saved key.",
-            );
-            input = Some(
-                theme::input(dialog.field_width.min(FIELD_WIDTH))
-                    .placeholder("Enter a new API key")
-                    .secret(true)
-                    .build(ui),
-            );
+            summary(ui, tr("manga_plugins_api_key_hint"));
+            let input = theme::password_input(dialog.field_width.min(FIELD_WIDTH))
+                .placeholder(tr("manga_plugins_api_key_input"))
+                .build(ui);
+            let notice = theme::text("")
+                .color(theme::muted())
+                .width(Size::Fill)
+                .wrap(yoru::utils::Wrap::Word)
+                .build(ui);
+            input.set_on_change(move |ui, _| Text::set_text(ui, notice, ""));
+            fields = Some((input, notice));
         });
-        let input = input.expect("provider API key field mounted");
+        let (input, notice) = fields.expect("provider API key field mounted");
         ui.child_of(dialog.footer, |ui| {
             row(ui, |ui| {
                 let panel = self.clone();
                 let selected = review.clone();
-                action(ui, "Save API key", 107.0, move |ui| {
+                action(ui, tr("manga_plugins_api_key_save"), 150.0, move |ui| {
                     let token = Token::new(input.text());
+                    if !valid_api_key(token.as_str()) {
+                        let detail = format!("Use 1–{MAX_API_KEY_BYTES} printable ASCII characters with no spaces.");
+                        Text::set_text(ui, notice, &tr("manga_plugins_api_key_save_failed").replace("{detail}", &detail));
+                        return;
+                    }
                     input.set_text(ui, "");
                     panel.cx.modals.close(ui);
                     panel.run(ui, Operation::SaveKey(selected.clone(), token));
                 });
                 let panel = self.clone();
-                action(ui, "Clear saved key", 119.0, move |ui| {
+                action(ui, tr("manga_plugins_api_key_clear"), 158.0, move |ui| {
                     panel.cx.modals.close(ui);
                     panel.run(ui, Operation::ClearKey(review.clone()));
                 });
@@ -424,10 +430,24 @@ impl Panel {
     }
 }
 
+fn valid_api_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= MAX_API_KEY_BYTES && key.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use zanui::backend::manga_plugins::PluginManifest;
+
+    #[test]
+    fn api_key_validation_matches_the_store_format() {
+        assert!(valid_api_key("token.-_+/="));
+        assert!(valid_api_key(&"a".repeat(MAX_API_KEY_BYTES)));
+        assert!(!valid_api_key(&"a".repeat(MAX_API_KEY_BYTES + 1)));
+        for invalid in ["", "a b", "a\n", "é"] {
+            assert!(!valid_api_key(invalid));
+        }
+    }
 
     #[test]
     fn review_captures_install_fingerprint_and_only_trusted_builds_can_manage_keys() {

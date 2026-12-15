@@ -31,12 +31,12 @@ default-run = "zanui"
 exclude = ["/example_plugings/", "/src_old/", "/src_gpui/"]
 
 [[bin]]
-name = "zanui"
+name = "zanui-egui"
 path = "src/main.rs"
 required-features = ["egui"]
 
 [[bin]]
-name = "zanui-yoru"
+name = "zanui"
 path = "src/yoru_main.rs"
 required-features = ["yoru"]
 
@@ -86,7 +86,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 xxhash-rust.workspace = true
-yoru = { git = "https://github.com/metehan120/yoru", rev = "f202d1de0052ac5c9b824891efa20666f46b9207", default-features = false, optional = true, features = ["profile"] }
+yoru = { git = "https://github.com/metehan120/yoru", rev = "1afd03880a66180d81429d8e49c5c70c0f3e276f", optional = true }
 
 [build-dependencies]
 serde_json.workspace = true
@@ -103,7 +103,7 @@ ashpd = { version = "=0.11.1", default-features = false, features = ["tokio"] }
 egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
 
 [features]
-default = ["egui", "mimalloc"]
+default = ["yoru", "mimalloc"]
 egui = ["dep:eframe", "dep:egui_commonmark"]
 yoru = ["dep:yoru"]
 yoru-debug = ["yoru"]

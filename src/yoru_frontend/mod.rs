@@ -8,6 +8,7 @@ mod controls;
 mod drag_scroll;
 mod i18n;
 mod jumps;
+mod markdown;
 mod modal;
 mod motion;
 mod notifications;
@@ -101,7 +102,18 @@ struct Context {
     clips: Vec<NodeId>,
 }
 
-type Refresh = RefCell<dyn FnMut(&mut Ui)>;
+struct Refresh {
+    busy: Box<dyn Fn() -> bool>,
+    callback: RefCell<Box<dyn FnMut(&mut Ui)>>,
+}
+
+impl Refresh {
+    fn invoke(&self, ui: &mut Ui) {
+        if !(self.busy)() {
+            self.callback.borrow_mut()(ui);
+        }
+    }
+}
 
 struct Navigation {
     parent: NodeId,
@@ -178,22 +190,29 @@ impl Context {
         self.mount(ui);
     }
 
-    fn refresh_action(&self, ui: &mut Ui, callback: impl FnMut(&mut Ui) + 'static) {
-        let refresh = self
-            .navigation
-            .borrow()
-            .topbar
-            .as_ref()
-            .map(|bar| bar.refresh);
-        if let Some(refresh) = refresh {
-            let callback: Rc<Refresh> = Rc::new(RefCell::new(callback));
-            self.navigation.borrow_mut().refresh = Some(Rc::downgrade(&callback));
-            ui.clear_children(refresh);
-            ui.child_of(refresh, |ui| {
-                topbar::button(&format!("↻ {}", i18n::tr("refresh")), 100.0)
-                    .on_click(move |ui| callback.borrow_mut()(ui))
-                    .build(ui);
-            });
+    fn refresh_action(
+        &self,
+        ui: &mut Ui,
+        busy: impl Fn() -> bool + 'static,
+        callback: impl FnMut(&mut Ui) + 'static,
+    ) {
+        let mut nav = self.navigation.borrow_mut();
+        let refresh: Rc<Refresh> = Rc::new(Refresh {
+            busy: Box::new(busy),
+            callback: RefCell::new(Box::new(callback)),
+        });
+        nav.refresh = Some(Rc::downgrade(&refresh));
+        if let Some(bar) = &nav.topbar {
+            bar.set_refresh(ui, self, &nav, refresh);
+        }
+    }
+
+    fn clear_refresh_action(&self, ui: &mut Ui) {
+        let mut nav = self.navigation.borrow_mut();
+        if nav.refresh.take().is_some()
+            && let Some(bar) = &nav.topbar
+        {
+            bar.clear_refresh(ui, &nav);
         }
     }
 
@@ -205,7 +224,7 @@ impl Context {
             .as_ref()
             .and_then(Weak::upgrade);
         if let Some(callback) = callback {
-            callback.borrow_mut()(ui);
+            callback.invoke(ui);
         }
     }
 
@@ -331,7 +350,7 @@ impl Context {
     }
 }
 
-pub(super) fn run(runtime: Arc<Runtime>) -> Result<(), Box<dyn Error>> {
+pub(super) fn run(runtime: Arc<Runtime>, started: std::time::Instant) -> Result<(), Box<dyn Error>> {
     let (settings, notice) = match SettingsStore::open().and_then(|store| store.load()) {
         Ok(settings) => (settings, None),
         Err(error) => (
@@ -362,8 +381,56 @@ pub(super) fn run(runtime: Arc<Runtime>) -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "linux")]
     let _theme_monitor =
         theme::portal::Monitor::start(&runtime, system_light.clone(), waker.clone());
-    app.setup(move |ui| setup(ui, runtime, settings, notice, waker, system_light));
+    app.setup(move |ui| {
+        let setup_started = std::time::Instant::now();
+        let log_runtime = runtime.clone();
+        setup(ui, runtime, settings, notice, waker, system_light);
+        log_startup(&log_runtime, started, setup_started);
+    });
     app.run()
+}
+
+// Appends one line per launch to <local data>/profiling/startup_time.log.
+fn log_startup(
+    runtime: &Runtime,
+    started: std::time::Instant,
+    setup_started: std::time::Instant,
+) {
+    let finished = std::time::Instant::now();
+    let unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let ms = |a: std::time::Instant, b: std::time::Instant| b.duration_since(a).as_secs_f64() * 1000.0;
+    let record = format!(
+        "frontend=yoru unix_ms={unix_ms} total_ms={:.3} pre_setup_ms={:.3} setup_ms={:.3}\n",
+        ms(started, finished),
+        ms(started, setup_started),
+        ms(setup_started, finished),
+    );
+    runtime.spawn_blocking(move || {
+        use std::io::Write;
+        let Some(dirs) = directories::ProjectDirs::from("dev", "zanui", "ZanUI") else {
+            log::warn!("Could not write startup timing: data directory unavailable");
+            return;
+        };
+        let directory = dirs.data_local_dir().join("profiling");
+        let result = std::fs::create_dir_all(&directory).and_then(|_| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(directory.join("startup_time.log"))?
+                .write_all(record.as_bytes())
+        });
+        if let Err(error) = result {
+            log::warn!("Could not write startup timing: {error}");
+        }
+    });
+}
+
+// The setting is relative to the display's own scale, which the override replaces.
+pub(super) fn apply_interface_scale(ui: &mut Ui, scale: f32) {
+    ui.set_scale_factor(ui.display_scale_factor() * scale);
 }
 
 fn setup(
@@ -378,6 +445,7 @@ fn setup(
         &settings,
         system_light.load(Ordering::Relaxed),
     ));
+    apply_interface_scale(ui, settings.interface_scale);
     ui.load_font(include_bytes!("../../font/ZanUIFallback-Regular.otf").to_vec());
     let pending = Rc::new(RefCell::new(Vec::<Pending>::new()));
     let artwork = Rc::new(RefCell::new(artwork::Artwork::new(
@@ -430,7 +498,7 @@ fn setup(
                 waker,
                 artwork,
                 home: Default::default(),
-                modals: modal::Host::new(root).with_settings(settings.clone()),
+                modals: modal::Host::new(root),
                 notifications: notifications::Notifications::new(root, settings),
                 shortcut_capture: Default::default(),
                 jumps: Default::default(),

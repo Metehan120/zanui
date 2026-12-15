@@ -6,11 +6,11 @@
 
 ZanUI is a desktop app for discovery, local library tracking, and manga reading. Use it without an account, or connect AniList when you want to sync your lists.
 
-**Desktop platforms: Linux, Windows, and macOS.** ZanUI targets all three; builds have been validated on x86-64 Linux. See [platform build notes](BUILDING.md).
+**ZanUI now runs on [Yoru](https://github.com/metehan120/yoru) by default.** Yoru is a new, general-purpose retained-mode GUI framework built in Rust, originally developed for ZanUI. It renders directly through `wgpu` without a WebView or bundled browser engine.
 
-ZanUI uses a **native desktop UI** built in Rust and rendered through `wgpu`. The default frontend is `egui`; an [optional Yoru frontend](BUILDING.md#optional-yoru-frontend), which now covers most of the same screens, is also available. 
+**Desktop platforms:** The Yoru frontend runs on Linux and Windows. macOS is a target, but hasn’t been validated to the same extent. See the [platform build notes](BUILDING.md).
 
-If you prioritize performance over features, use the Yoru frontend: it is lighter on CPU (see [How it was built](#how-it-was-built)), while egui remains the default with the fullest feature set. Neither uses a WebView or bundles a browser engine.
+**The egui frontend is deprecated.** It remains available as an [opt-in legacy build](BUILDING.md#legacy-egui-frontend) for users who prefer it. New frontend development focuses on Yoru.
 
 **Bring your own manga.** ZanUI does not host or distribute anime episodes or manga chapters. AniList provides catalog information and artwork, not playable episodes or readable chapters. To read manga, supply your own local files or install a provider plugin yourself; no providers are bundled. Only use files and sources you’re authorized to access.
 
@@ -57,7 +57,7 @@ Press `Ctrl+K` (`⌘K` on macOS) to open a page, find a library title, or jump t
 
 ### Discover something worth starting
 
-Browse trending, popular, and upcoming anime or manga, explore casts and studios, or save the filters you use often. **Alt-click** a title card for a quick preview without leaving the page. The **Airing Calendar** can show your library or AniList’s public schedule, and recommendations use genres from your watch history to surface anime you haven’t added.
+Browse trending, popular, and upcoming anime or manga, explore casts and studios, or save the filters you use often. **Middle-click** a title card for a quick preview without leaving the page. The **Airing Calendar** can show your library or AniList’s public schedule, and recommendations use genres from your watch history to surface anime you haven’t added.
 
 | Title Details · Light theme | Title Details · Dark theme |
 | :---: | :---: |
@@ -90,7 +90,7 @@ Follow your system theme, choose light or dark, or build a custom palette. Chang
 
 I directed the frontend’s look, feel, and features, and used AI to assist with implementation. I wrote the original backend core myself and later audited the backend.
 
-I also develop [Yoru](https://github.com/metehan120/yoru), a general-purpose GUI framework that I originally built for ZanUI. ZanUI uses it for an optional frontend and gives me a real app to test it on, from poster shelves to large manga images. In a scripted Home scroll test, the optional Yoru frontend used about **74% less process CPU time** than ZanUI’s egui frontend. [Why Yoru fits, how I measured it, and what the result doesn’t prove](docs/yoru-performance.md).
+I also develop [Yoru](https://github.com/metehan120/yoru). ZanUI gives the framework a real workload: scrolling poster grids, wide title details, and large manga pages. In a matched Vulkan Home-scroll test, the Yoru frontend used **0.324–0.354 ms of whole-process CPU time per present**, versus **0.868–0.875 ms** for the legacy egui frontend. [Why Yoru fits, how I measured it, and what the result doesn’t prove](docs/yoru-performance.md).
 
 ## License
 

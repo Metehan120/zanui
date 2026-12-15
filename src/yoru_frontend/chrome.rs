@@ -9,7 +9,7 @@ use yoru::{
     layout::{Align, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Cursor, Size, Vec2, Wrap},
-    widgets::Text,
+    widgets::{Panel, Text},
 };
 
 use zanui::backend::settings::{MotionPreference, Settings};
@@ -199,7 +199,9 @@ impl Tab {
             self.label,
             profile.map_or_else(|| route_label(Route::Account), |(name, _)| name.as_str()),
         );
-        let Some((name, avatar)) = profile else { return };
+        let Some((name, avatar)) = profile else {
+            return;
+        };
         let mut node = None;
         ui.child_of(self.root, |ui| {
             node = Some(match avatar {
@@ -213,9 +215,13 @@ impl Tab {
                 }
                 None => {
                     let disc = ui.frame(
-                        Frame::new(Size::Px(24.0), Size::Px(24.0), theme::alpha(theme::accent(), 32))
-                            .at(Vec2::new(8.0, 7.0))
-                            .radius(12),
+                        Frame::new(
+                            Size::Px(24.0),
+                            Size::Px(24.0),
+                            theme::alpha(theme::accent(), 32),
+                        )
+                        .at(Vec2::new(8.0, 7.0))
+                        .radius(12),
                     );
                     ui.child_of(disc, |ui| {
                         let initial = name
@@ -264,27 +270,31 @@ impl Tab {
 }
 
 pub(super) fn notification_button(ui: &mut Ui, history: &Notifications, host: &modal::Host) {
-    let mut frame = rail_row(38.0);
-    frame.set_on_hover(|_, (mut style, _)| style.color = theme::alpha(theme::accent(), 22));
-    frame.set_on_leave(|_, (mut style, _)| style.color = CLEAR);
-    let open = history.clone();
-    let host = host.clone();
-    frame.set_on_click(move |ui, (_, geometry)| open.show_history(ui, &host, geometry.area()));
-    let root = ui.frame(frame);
-    ui.child_of(root, |ui| {
-        let icon = rail_icon(ui, 10.5);
-        draw_glyph(ui, icon, theme::foreground(), bell_distance);
-        let badge = ui.frame(
-            Frame::new(Size::Px(6.0), Size::Px(6.0), theme::accent())
-                .at(Vec2::new(29.0, 5.0))
-                .radius(3),
-        );
-        history.attach_label(ui, badge, |ui, label, unread| {
-            if let Some(mut frame) = ui.frame_mut(label) {
-                frame.visible = unread > 0;
-            }
+    let root = Panel::new(Size::Px(38.0), Size::Px(39.0), CLEAR)
+        .radius(theme::CONTROL_RADIUS)
+        .clip(true)
+        .change_cursor(Cursor::Click)
+        .build(ui, |ui| {
+            let icon = rail_icon(ui, 10.5);
+            draw_glyph(ui, icon, theme::foreground(), bell_distance);
+            let badge = ui.frame(
+                Frame::new(Size::Px(6.0), Size::Px(6.0), theme::accent())
+                    .at(Vec2::new(29.0, 5.0))
+                    .radius(3),
+            );
+            history.attach_label(ui, badge, |ui, label, unread| {
+                if let Some(mut frame) = ui.frame_mut(label) {
+                    frame.visible = unread > 0;
+                }
+            });
         });
-    });
+    if let Some(mut frame) = ui.frame_mut(root) {
+        frame.set_on_hover(|_, (mut style, _)| style.color = theme::alpha(theme::accent(), 22));
+        frame.set_on_leave(|_, (mut style, _)| style.color = CLEAR);
+        let open = history.clone();
+        let host = host.clone();
+        frame.set_on_click(move |ui, (_, geometry)| open.show_history(ui, &host, geometry.area()));
+    }
     theme::tooltip(tr("notifications")).attach(ui, root);
 }
 
@@ -390,6 +400,19 @@ impl DetailIcon {
             }),
         }
     }
+}
+
+pub(super) fn draw_spinner(ui: &mut Ui, node: NodeId, color: Color) {
+    draw_glyph(ui, node, color, |p| {
+        let p = p - Vec2::splat(0.5);
+        let end = Vec2::new(0.23, 0.23);
+        let length = |v: Vec2| v.x().hypot(v.y());
+        if p.x() > p.y().abs() {
+            length(p - end).min(length(p - Vec2::new(end.x(), -end.y())))
+        } else {
+            (length(p) - length(end)).abs()
+        }
+    });
 }
 
 fn draw_glyph(ui: &mut Ui, node: NodeId, color: Color, distance: impl Fn(Vec2) -> f32) {

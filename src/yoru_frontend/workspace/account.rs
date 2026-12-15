@@ -6,7 +6,8 @@ use super::{
     storage_task, sync,
 };
 use crate::yoru_frontend::{action_button, i18n::tr, theme};
-use std::future::Future;
+use operation::Profile;
+use std::{cell::Cell, future::Future, rc::Rc, sync::Arc};
 use tokio::sync::Mutex;
 use yoru::{
     Ui,
@@ -24,8 +25,20 @@ pub(super) static ACTIVE: Mutex<()> = Mutex::const_new(());
 
 /// The signed-in profile for the sidebar, or `None` when signed out or unreadable.
 pub(in crate::yoru_frontend) async fn saved_viewer() -> Option<Viewer> {
-    let _active = ACTIVE.lock().await;
-    operation::load().await.ok().flatten()
+    let profile = {
+        let _active = ACTIVE.lock().await;
+        operation::load().await.ok().flatten()?
+    };
+    // Refresh on app startup even if Account is never opened. Keep the cached
+    // profile when offline; don't block sign-out or sync on this network call.
+    if profile.storage_warning.is_none() {
+        let _ = operation::refresh(profile).await;
+    }
+    operation::current().map(|profile| (*profile.viewer).clone())
+}
+
+pub(super) fn current_sidebar_profile() -> Option<(String, Option<String>)> {
+    operation::current().map(|profile| profile_of(&profile.viewer))
 }
 
 pub(in crate::yoru_frontend) fn profile_of(viewer: &Viewer) -> (String, Option<String>) {
@@ -37,43 +50,55 @@ pub(in crate::yoru_frontend) fn profile_of(viewer: &Viewer) -> (String, Option<S
 }
 
 pub(super) async fn saved_owner() -> Result<Option<u32>, String> {
-    Ok(operation::load().await?.map(|viewer| viewer.id))
+    Ok(operation::load().await?.map(|profile| profile.viewer.id))
 }
 
-pub(super) async fn sync_lists(owner: u32, push: bool) -> Result<usize, String> {
-    operation::sync(owner, push).await
+pub(super) use operation::Removed;
+
+pub(super) async fn sync_lists(
+    owner: u32,
+    push: bool,
+    restore: Removed,
+    progress: impl Fn(sync::Progress),
+) -> Result<usize, String> {
+    operation::sync(owner, push, restore, progress).await
 }
 
-async fn connect(token: Token) -> Result<(), String> {
-    operation::sign_in(token).await?;
-    let owner = saved_owner()
-        .await?
-        .ok_or("Could not reload the saved sign-in.")?;
-    sync::connected(Some(owner), true);
-    Ok(())
+async fn connect(token: Token) -> Result<Profile, String> {
+    let profile = operation::sign_in(token).await?;
+    sync::connected(Some(profile.viewer.id), true);
+    Ok(profile)
 }
 
 async fn forget() -> Result<(), String> {
+    operation::sign_out();
     sync::connected(None, false);
-    operation::forget().await
+    operation::forget().await.map_err(|error| format!(
+        "Signed out for this session, but could not remove the saved sign-in: {error}"
+    ))
 }
 
 #[derive(Clone)]
 struct Screen {
     cx: Context,
     area: ScrollAreaHandle,
+    refreshing: Rc<Cell<bool>>,
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
     Screen {
         cx: cx.clone(),
         area,
+        refreshing: Rc::default(),
     }
     .load(ui, String::new());
 }
 
 impl Screen {
     fn show(&self, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+        if !self.refreshing.get() {
+            self.cx.clear_refresh_action(ui);
+        }
         screen(ui, self.area, tr("account"), body);
     }
 
@@ -91,11 +116,11 @@ impl Screen {
         );
     }
 
-    fn run<T: Send + 'static>(
+    fn run<T: Send + 'static, Work: Future<Output = Result<T, String>> + Send + 'static>(
         &self,
         ui: &mut Ui,
         working: &str,
-        work: impl Future<Output = Result<T, String>> + Send + 'static,
+        work: impl FnOnce() -> Work,
         done: impl FnOnce(&Self, &mut Ui, Result<T, String>) + 'static,
     ) {
         let Ok(active) = ACTIVE.try_lock() else {
@@ -105,6 +130,7 @@ impl Screen {
             );
             return;
         };
+        let work = work();
         self.status(ui, working);
         let screen = self.clone();
         self.cx.task(
@@ -124,23 +150,44 @@ impl Screen {
         });
     }
 
-    fn profile(&self, ui: &mut Ui, result: Result<Option<Viewer>, String>, notice: &str) {
+    fn profile(&self, ui: &mut Ui, result: Result<Option<Profile>, String>, notice: &str) {
+        self.refreshing.set(false);
         self.show(ui, |ui| {
             if !notice.is_empty() {
                 preference_panel(ui, "AniList", "Account status", |ui| summary(ui, notice));
             }
             match &result {
-                Ok(Some(viewer)) => crate::yoru_frontend::chrome::set_profile(
+                Ok(Some(profile)) => crate::yoru_frontend::chrome::set_profile(
                     ui,
                     &self.cx,
-                    Some(profile_of(viewer)),
+                    Some(profile_of(&profile.viewer)),
                 ),
                 Ok(None) => crate::yoru_frontend::chrome::set_profile(ui, &self.cx, None),
                 Err(_) => (),
             }
             match result {
-                Ok(Some(viewer)) => {
-                    cards::connected(ui, self, &viewer);
+                Ok(Some(profile)) => {
+                    let screen = self.clone();
+                    let refreshing = self.refreshing.clone();
+                    let before = profile.clone();
+                    self.cx.refresh_action(
+                        ui,
+                        move || refreshing.get(),
+                        move |ui| screen.refresh(ui, before.clone()),
+                    );
+                    cards::connected(ui, self, &profile);
+                    // The saved profile can be displayed while startup refreshes
+                    // it. Remount this card only if a new snapshot arrives.
+                    let watch = notice_text(ui);
+                    let screen = self.clone();
+                    let notice = notice.to_owned();
+                    ui.on_update(watch, move |ui, _| {
+                        if let Some(current) = operation::current()
+                            && !Arc::ptr_eq(&profile.viewer, &current.viewer)
+                        {
+                            screen.profile(ui, Ok(Some(current)), &notice);
+                        }
+                    });
                     return;
                 }
                 Ok(None) => (),
@@ -176,14 +223,11 @@ impl Screen {
                 let authorize = action_button(tr("authorize_in_browser"), 178.0).build(ui);
                 cards::divider(ui);
                 cards::step(ui, "2", tr("paste_your_access_token_or_redirect_url"));
-                let field = theme::input(super::FIELD_WIDTH)
-                    .placeholder(tr("paste_token_or_authorization_url"))
-                    .secret(true)
-                    .build(ui);
+                let field = token_field(ui);
                 let sign_in = action_button(tr("connect_to_anilist"), 178.0).build(ui);
                 summary(
                     ui,
-                    "Your sign-in is saved in this device’s credential manager.",
+                    tr("only_profile_metadata_is_saved_in_account"),
                 );
                 let notice = notice_text(ui);
                 (authorize, field, sign_in, notice)
@@ -198,12 +242,12 @@ impl Screen {
                 Ok(token) => screen.run(
                     ui,
                     "Verifying your AniList sign-in…",
-                    connect(token),
+                    || connect(token),
                     |screen, ui, result| {
                         screen.load(
                             ui,
                             match result {
-                                Ok(()) => "AniList connected. Your first sync is scheduled.".into(),
+                                Ok(_) => "AniList connected. Your first sync is scheduled.".into(),
                                 Err(error) => error,
                             },
                         );
@@ -250,11 +294,12 @@ impl Screen {
         );
     }
 
-    fn refresh(&self, ui: &mut Ui, owner: u32) {
+    fn refresh(&self, ui: &mut Ui, profile: Profile) {
+        self.refreshing.set(true);
         self.run(
             ui,
             "Refreshing from AniList…",
-            operation::refresh(owner),
+            || operation::refresh(profile),
             |screen, ui, result| match result {
                 Ok(viewer) => screen.profile(
                     ui,
@@ -266,35 +311,35 @@ impl Screen {
         );
     }
 
-    fn sync(&self, ui: &mut Ui, owner: u32, push: bool) {
-        let notice = if push {
-            "Uploading pending edits, then pulling from AniList…"
-        } else {
-            "Pulling lists from AniList…"
-        };
-        self.run(ui, notice, sync::manual(owner, push), move |screen, ui, result| {
+    fn sync(&self, ui: &mut Ui, owner: u32, push: bool, with_removed: bool) {
+        self.run(ui, "Waiting to start the AniList operation…", || {
+            let snapshot = with_removed.then(|| operation::snapshot_removed(self.cx.runtime.handle(), owner));
+            async move {
+                let restore = match snapshot {
+                    Some(snapshot) => super::completed(snapshot).await?,
+                    None => Removed::default(),
+                };
+                sync::manual(owner, push, restore).await
+            }
+        }, move |screen, ui, result| {
             let message = match result {
                 Ok(count) if push => format!("Sync complete · {count} AniList entries received. Newer local edits may still be pending."),
                 Ok(count) => format!("Pull complete · {count} AniList entries received. Pending local edits were kept."),
                 Err(error) => error,
             };
-            screen.cx.notifications.push(ui, "AniList", &message);
             screen.load(ui, message);
         });
     }
 
     fn confirm_forget(&self, ui: &mut Ui) {
         self.show(ui, |ui| preference_panel(ui, "Sign-in security", "Forget this device’s AniList sign-in?", |ui| {
-            summary(ui, "This removes the saved sign-in from ZanUI and your credential manager. Local libraries, pending edits and library ownership remain unchanged.");
+            summary(ui, "This signs you out and removes any saved sign-in from your credential manager. Local libraries, pending edits and library ownership remain unchanged.");
             row(ui, |ui| {
                 let screen = self.clone();
                 action(ui, "Forget sign-in", 140.0, move |ui| {
-                    screen.run(ui, "Removing saved sign-in…", forget(), |screen, ui, result| {
+                    screen.run(ui, "Removing saved sign-in…", forget, |screen, ui, result| {
                         let message = match result {
-                            Ok(()) => {
-                                screen.cx.notifications.clear(ui);
-                                "Saved AniList sign-in removed.".into()
-                            }
+                            Ok(()) => "Signed out of AniList.".into(),
                             Err(error) => error,
                         };
                         screen.load(ui, message);
@@ -367,7 +412,20 @@ fn open_browser(cx: &Context, ui: &mut Ui, notice: yoru::NodeId, url: String) {
     );
 }
 
-/// The sign-in steps for first-launch setup. `connected` runs once the account is verified and saved.
+fn token_field(ui: &mut Ui) -> yoru::widgets::TextInputHandle {
+    let field = theme::password_input(super::FIELD_WIDTH)
+        .placeholder(tr("paste_token_or_authorization_url"))
+        .build(ui);
+    let input = field.clone();
+    let mut shown = false;
+    action(ui, tr("show_token"), 124.0, move |ui| {
+        shown = !shown;
+        input.set_secret(ui, !shown);
+    });
+    field
+}
+
+/// The sign-in steps for first-launch setup. A verified session is sufficient.
 pub(in crate::yoru_frontend) fn embedded_sign_in(
     ui: &mut Ui,
     cx: &Context,
@@ -378,14 +436,11 @@ pub(in crate::yoru_frontend) fn embedded_sign_in(
     let authorize = action_button(tr("authorize_in_browser"), 178.0).build(ui);
     cards::divider(ui);
     cards::step(ui, "2", tr("paste_your_access_token_or_redirect_url"));
-    let field = theme::input(super::FIELD_WIDTH)
-        .placeholder(tr("paste_token_or_authorization_url"))
-        .secret(true)
-        .build(ui);
+    let field = token_field(ui);
     let sign_in = action_button(tr("connect_to_anilist"), 178.0).build(ui);
     summary(
         ui,
-        "Your sign-in is saved in this device’s credential manager.",
+        tr("only_profile_metadata_is_saved_in_account"),
     );
     let notice = notice_text(ui);
     let browser = cx.clone();
@@ -410,6 +465,7 @@ pub(in crate::yoru_frontend) fn embedded_sign_in(
         };
         set_notice(ui, notice, "Verifying your AniList sign-in…");
         let connected = connected.clone();
+        let notifications = cx.notifications.clone();
         cx.task(
             ui,
             notice,
@@ -418,7 +474,12 @@ pub(in crate::yoru_frontend) fn embedded_sign_in(
                 connect(token).await
             },
             move |ui, result| match result {
-                Ok(()) => connected(ui),
+                Ok(profile) => {
+                    if let Some(warning) = profile.storage_warning {
+                        notifications.push(ui, "AniList", warning);
+                    }
+                    connected(ui);
+                }
                 Err(error) => set_notice(ui, notice, &error),
             },
         );

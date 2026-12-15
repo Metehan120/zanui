@@ -34,6 +34,7 @@ struct Feed {
     status: NodeId,
     seen: Rc<RefCell<HashSet<usize>>>,
     next: Rc<Cell<Option<i32>>>,
+    first_load: Rc<Cell<bool>>,
 }
 
 pub(super) fn mount(
@@ -43,7 +44,8 @@ pub(super) fn mount(
     scroll: NodeId,
     target: PageTarget,
     refresh: bool,
-) {
+) -> Rc<Cell<bool>> {
+    let first_load = Rc::new(Cell::new(false));
     replace(ui, root, |ui| {
         let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
         let summary = slot(ui);
@@ -67,6 +69,7 @@ pub(super) fn mount(
             status: slot(ui),
             seen: Rc::default(),
             next: Rc::default(),
+            first_load: first_load.clone(),
         };
         let view = feed.clone();
         ui.on_update(watcher, move |ui, _| {
@@ -93,6 +96,7 @@ pub(super) fn mount(
         });
         feed.load(ui, 1, refresh);
     });
+    first_load
 }
 
 fn near_end(content: f32, scroll: f32, viewport: f32) -> bool {
@@ -101,6 +105,9 @@ fn near_end(content: f32, scroll: f32, viewport: f32) -> bool {
 
 impl Feed {
     fn load(&self, ui: &mut Ui, page: i32, refresh: bool) {
+        if page == 1 {
+            self.first_load.set(true);
+        }
         replace(ui, self.status, |ui| {
             label(
                 ui,
@@ -125,6 +132,7 @@ impl Feed {
                     feed.summary(ui, data.has_next_page);
                 }
                 Update::Finished(Ok(data)) => {
+                    feed.first_load.set(false);
                     match preview.take() {
                         Some((at, _, _)) if at == data.fetched_at && !refresh => (),
                         old => {
@@ -141,6 +149,16 @@ impl Feed {
                     feed.finish(ui, page, data.has_next_page);
                 }
                 Update::Finished(Err(error)) => {
+                    feed.first_load.set(false);
+                    if preview.is_some() {
+                        // Cached content is on screen; the refresh failed in the background.
+                        feed.cx.notifications.push_event(
+                            ui,
+                            crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
+                            "AniList",
+                            error.to_string(),
+                        );
+                    }
                     if let Some((_, has_next, _)) = preview.take() {
                         feed.finish(ui, page, has_next);
                         if !has_next && feed.seen.borrow().is_empty() {

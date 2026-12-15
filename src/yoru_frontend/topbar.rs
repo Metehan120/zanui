@@ -1,28 +1,46 @@
 mod popup;
-mod suggest;
+pub(super) mod suggest;
 
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
 
 use yoru::{
     NodeId, Ui,
     layout::{Align, Padding, StackLayout},
-    raw_elements::frame::Gradient,
-    utils::{Color, Cursor, Direction, Font, Size, Wrap},
+    raw_elements::frame::{Frame, Gradient},
+    utils::{Color, Cursor, Direction, Font, Size, Vec2, Wrap},
     widgets::{ButtonStyle, Text, TextInputHandle, TextInputStyle, TooltipHandle},
 };
-use zanui::backend::{cache::MediaKind, settings::Settings};
+use zanui::backend::{
+    cache::MediaKind,
+    settings::{MotionPreference, Settings},
+};
 
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
-use super::{Context, Navigation, Route, catalog, chrome, i18n::tr, rail_width, theme};
+use super::{
+    CLEAR, Context, Navigation, Refresh, Route, catalog, chrome, i18n::tr, rail_width, theme,
+};
 use theme::{accent, muted};
 
 pub(super) const HEIGHT: f32 = 72.0;
 const MEDIA_BUTTON_WIDTH: f32 = 61.0;
 const MEDIA_GAP: f32 = 10.0;
 const CONTROL_HEIGHT: f32 = theme::ACTION_HEIGHT;
+const REFRESH_WIDTH: f32 = 100.0;
 const GAP: f32 = 8.0;
 const HOME_GAP: f32 = 10.0;
+
+#[derive(Clone, Copy)]
+struct RefreshView {
+    button: NodeId,
+    icon: NodeId,
+    label: NodeId,
+    icon_left: f32,
+}
 
 pub(super) struct TopBar {
     root: NodeId,
@@ -37,7 +55,8 @@ pub(super) struct TopBar {
     submit: ButtonHandle,
     hints: RefCell<Vec<TooltipHandle>>,
     submit_width: f32,
-    pub(super) refresh: NodeId,
+    refresh: NodeId,
+    refresh_view: Cell<Option<RefreshView>>,
     pub(super) search: TextInputHandle,
     popup: popup::Popup,
 }
@@ -130,6 +149,7 @@ impl TopBar {
                         hints: RefCell::default(),
                         submit_width,
                         refresh,
+                        refresh_view: Cell::new(None),
                         search,
                         popup,
                     });
@@ -210,17 +230,42 @@ impl TopBar {
             );
         }
 
-        let media_width = self.media_width.get();
-        // These routes mount their refresh action after `update` runs.
-        let show_refresh = !compact
-            && matches!(
-                nav.current(),
-                Route::Home | Route::Search | Route::Discover | Route::Detail(_)
+        if let Some(view) = self.refresh_view.get() {
+            hints.push(
+                theme::tooltip(tr("refresh"))
+                    .side(Direction::Down)
+                    .attach(ui, view.button),
             );
+        }
+
+        let media_width = self.media_width.get();
+        let show_refresh = nav.refresh.is_some();
+        let refresh_width = if !show_refresh {
+            0.0
+        } else if compact {
+            CONTROL_HEIGHT
+        } else {
+            REFRESH_WIDTH
+        };
         if let Some(mut refresh) = ui.stack_mut(self.refresh) {
             refresh.visible = show_refresh;
         }
-        let refresh_width = if show_refresh { 100.0 } else { 0.0 };
+        if let Some(view) = self.refresh_view.get() {
+            if let Some(mut button) = ui.frame_mut(view.button) {
+                button.geometry.width = Size::Px(refresh_width);
+            }
+            if let Some(mut icon) = ui.frame_mut(view.icon) {
+                let left = if compact {
+                    (CONTROL_HEIGHT - 16.0) * 0.5
+                } else {
+                    view.icon_left
+                };
+                icon.geometry.offset = Vec2::new(left, (CONTROL_HEIGHT - 16.0) * 0.5);
+            }
+            if let Some(mut label) = ui.text_mut(view.label) {
+                label.visible = !compact;
+            }
+        }
         // Breadcrumbs, search, recent and submit always contribute three gaps.
         let gaps =
             3 + if compact { 0 } else { 2 } + u8::from(media_width > 0.0) + u8::from(show_refresh);
@@ -241,6 +286,98 @@ impl TopBar {
             let show = available - search_width > 210.0;
             path.visible = show;
         }
+    }
+
+    pub(super) fn set_refresh(
+        &self,
+        ui: &mut Ui,
+        cx: &Context,
+        nav: &Navigation,
+        refresh: Rc<Refresh>,
+    ) {
+        ui.clear_children(self.refresh);
+        ui.child_of(self.refresh, |ui| {
+            let callback = refresh.clone();
+            let button = control("", REFRESH_WIDTH)
+                .on_click(move |ui| callback.invoke(ui))
+                .build(ui);
+            let mut icons = None;
+            ui.child_of(button.root, |ui| {
+                let label = tr("refresh");
+                let label_width = (control_width(ui, label) - 24.0).min(REFRESH_WIDTH - 38.0);
+                let left = (REFRESH_WIDTH - 21.0 - label_width) * 0.5;
+                let icon = ui.frame(Frame::new(Size::Px(16.0), Size::Px(16.0), CLEAR));
+                ui.child_of(icon, |ui| {
+                    let arrow = theme::text("↻")
+                        .width(Size::Px(16.0))
+                        .height(Size::Px(20.0))
+                        .at(Vec2::new(0.0, -2.0))
+                        .font_size(16.0)
+                        .selectable(false)
+                        .build(ui);
+                    let spinner =
+                        ui.frame(Frame::new(Size::Px(16.0), Size::Px(16.0), CLEAR).visible(false));
+                    chrome::draw_spinner(ui, spinner, theme::muted());
+                    icons = Some((arrow, spinner));
+                });
+                let label_node = theme::text(label)
+                    .font_size(13.0)
+                    .width(Size::Px(label_width))
+                    .height(Size::Px(18.0))
+                    .at(Vec2::new(left + 21.0, (CONTROL_HEIGHT - 18.0) * 0.5))
+                    .wrap(Wrap::None)
+                    .ellipsis()
+                    .selectable(false)
+                    .build(ui);
+                self.refresh_view.set(Some(RefreshView {
+                    button: button.root,
+                    icon,
+                    label: label_node,
+                    icon_left: left,
+                }));
+            });
+            let (arrow, spinner) = icons.expect("refresh button owns its icons");
+            let settings = cx.settings.clone();
+            let mut started = None;
+            ui.on_update(button.root, move |ui, _| {
+                let busy = (refresh.busy)();
+                if busy != started.is_some() {
+                    started = busy.then(Instant::now);
+                    button.change_cursor(ui, if busy { Cursor::Normal } else { Cursor::Click });
+                    if let Some(mut arrow) = ui.text_mut(arrow) {
+                        arrow.visible = !busy;
+                    }
+                    if let Some(mut spinner) = ui.frame_mut(spinner) {
+                        spinner.visible = busy;
+                    }
+                }
+                // The loading bar already requests frames while these jobs are pending.
+                if let Some(started) = started {
+                    let reduced = settings.borrow().motion == MotionPreference::Reduced;
+                    let angle = if reduced {
+                        0.0
+                    } else {
+                        (started.elapsed().as_secs_f32() * 360.0) % 360.0
+                    };
+                    if let Some(mut spinner) = ui.frame_mut(spinner)
+                        && spinner.geometry.rotation != angle
+                    {
+                        spinner.geometry.rotation = angle;
+                    }
+                }
+            });
+        });
+        self.resize(ui, ui.window_size().x(), nav);
+    }
+
+    pub(super) fn clear_refresh(&self, ui: &mut Ui, nav: &Navigation) {
+        self.remove_refresh(ui);
+        self.resize(ui, ui.window_size().x(), nav);
+    }
+
+    fn remove_refresh(&self, ui: &mut Ui) {
+        self.refresh_view.set(None);
+        ui.clear_children(self.refresh);
     }
 
     pub(super) fn set_media(
@@ -336,7 +473,7 @@ impl TopBar {
             };
             style.gradient = home_edge.map(|to| Gradient { to, angle: 90.0 });
         }
-        ui.clear_children(self.refresh);
+        self.remove_refresh(ui);
         self.remove_media(ui);
         if !visible {
             return;
@@ -439,7 +576,7 @@ fn control(text: &str, width: f32) -> Button {
     Button::new(text, width, CONTROL_HEIGHT).style(theme::button())
 }
 
-pub(super) fn button(text: &str, width: f32) -> Button {
+fn button(text: &str, width: f32) -> Button {
     control(text, width)
 }
 

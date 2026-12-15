@@ -22,7 +22,7 @@ const ONLINE_SPACING: Duration = Duration::from_secs(1);
 const MAX_ROWS: usize = 5;
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Draft {
+pub(in crate::yoru_frontend) struct Draft {
     pub query: String,
     pub kind: MediaKind,
     pub language: TitleLanguage,
@@ -30,14 +30,14 @@ pub(super) struct Draft {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Source {
+pub(in crate::yoru_frontend) enum Source {
     Cached,
     Correction,
     Online,
 }
 
 impl Source {
-    pub(super) fn heading(self) -> &'static str {
+    pub(in crate::yoru_frontend) fn heading(self) -> &'static str {
         match self {
             Self::Cached => "Cached titles",
             Self::Correction => "Did you mean? · Cached title",
@@ -81,7 +81,7 @@ fn label(title: &CachedTitle, language: TitleLanguage) -> &str {
 }
 
 #[derive(Default)]
-pub(super) struct Local {
+pub(in crate::yoru_frontend) struct Local {
     rows: Vec<String>,
     correction: bool,
     exact: bool,
@@ -145,7 +145,7 @@ fn rank(titles: &[IndexedTitle], draft: &Draft) -> Local {
     result
 }
 
-pub(super) struct Snapshot {
+pub(in crate::yoru_frontend) struct Snapshot {
     revision: u64,
     titles: Vec<IndexedTitle>,
 }
@@ -157,14 +157,14 @@ struct Current {
     local: Option<Local>,
 }
 
-pub(super) struct OnlineEntry {
+pub(in crate::yoru_frontend) struct OnlineEntry {
     draft: Draft,
     expires: Instant,
     rows: Vec<String>,
 }
 
 #[derive(Default)]
-pub(super) struct Lookup {
+pub(in crate::yoru_frontend) struct Lookup {
     snapshot: Option<Snapshot>,
     current: Option<Current>,
     local_in_flight: bool,
@@ -175,17 +175,17 @@ pub(super) struct Lookup {
 }
 
 impl Lookup {
-    pub(super) fn clear(&mut self) {
+    pub(in crate::yoru_frontend) fn clear(&mut self) {
         self.current = None;
     }
 
-    pub(super) fn matches(&self, draft: &Draft) -> bool {
+    pub(in crate::yoru_frontend) fn matches(&self, draft: &Draft) -> bool {
         self.current.as_ref().is_some_and(|current| {
             current.draft == *draft && current.revision == title_index::revision()
         })
     }
 
-    pub(super) fn rows(&self) -> Option<(Source, &[String])> {
+    pub(in crate::yoru_frontend) fn rows(&self) -> Option<(Source, &[String])> {
         let current = self.current.as_ref()?;
         let local = current.local.as_ref()?;
         if !local.rows.is_empty() {
@@ -206,12 +206,28 @@ impl Lookup {
         (!entry.rows.is_empty()).then_some((Source::Online, &entry.rows))
     }
 
+    pub(in crate::yoru_frontend) fn local_exact(&self) -> Option<bool> {
+        Some(self.current.as_ref()?.local.as_ref()?.exact)
+    }
+
     pub(super) fn update(
         &mut self,
         ui: &mut Ui,
         cx: &Context,
         scope: NodeId,
         draft: Draft,
+        receive: impl FnOnce(Outcome) + 'static,
+    ) {
+        self.update_with_fallback(ui, cx, scope, draft, true, receive);
+    }
+
+    pub(in crate::yoru_frontend) fn update_with_fallback(
+        &mut self,
+        ui: &mut Ui,
+        cx: &Context,
+        scope: NodeId,
+        draft: Draft,
+        allow_online: bool,
         receive: impl FnOnce(Outcome) + 'static,
     ) {
         let revision = title_index::revision();
@@ -236,7 +252,8 @@ impl Lookup {
             current.since + CACHE_DELAY
         } else {
             let local = current.local.as_ref().unwrap();
-            if local.exact
+            if !allow_online
+                || local.exact
                 || !local.rows.is_empty()
                 || self.online_in_flight
                 || !(3..=80).contains(&draft.query.chars().take(81).count())
@@ -319,7 +336,7 @@ impl Lookup {
         }
     }
 
-    pub(super) fn receive(&mut self, outcome: Outcome) {
+    pub(in crate::yoru_frontend) fn receive(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Local(draft, revision, snapshot, local) => {
                 self.local_in_flight = false;
@@ -344,7 +361,7 @@ impl Lookup {
     }
 }
 
-pub(super) enum Outcome {
+pub(in crate::yoru_frontend) enum Outcome {
     Local(Draft, u64, Option<Snapshot>, Local),
     Online(OnlineEntry),
 }
@@ -406,6 +423,37 @@ mod tests {
     }
 
     #[test]
+    fn late_local_results_cannot_replace_a_new_draft_or_revision() {
+        let revision = title_index::revision();
+        let old = draft("Frierne", MediaKind::Anime);
+        let current = draft("Frie", MediaKind::Anime);
+        let local = || Local {
+            rows: vec!["Frieren".into()],
+            correction: true,
+            exact: false,
+        };
+        let mut lookup = Lookup {
+            current: Some(Current {
+                draft: current.clone(),
+                revision,
+                since: Instant::now(),
+                local: None,
+            }),
+            ..Default::default()
+        };
+        lookup.receive(Outcome::Local(old, revision, None, local()));
+        lookup.receive(Outcome::Local(
+            current.clone(),
+            revision.wrapping_sub(1),
+            None,
+            local(),
+        ));
+        assert!(lookup.rows().is_none());
+        lookup.receive(Outcome::Local(current, revision, None, local()));
+        assert_eq!(lookup.rows().unwrap().1, ["Frieren"]);
+    }
+
+    #[test]
     fn late_online_results_only_apply_to_the_matching_draft_and_media() {
         let mut lookup = Lookup::default();
         let manga = draft("Trigu", MediaKind::Manga);
@@ -420,6 +468,17 @@ mod tests {
             expires: Instant::now() + Duration::from_secs(1),
             rows: vec!["Trigun".into()],
         }));
+        assert!(lookup.rows().is_none());
+        let current = &mut lookup.current.as_mut().unwrap().draft;
+        *current = Draft {
+            query: "Frieren".into(),
+            ..manga.clone()
+        };
+        assert!(lookup.rows().is_none());
+        lookup.current.as_mut().unwrap().draft = Draft {
+            allow_adult: true,
+            ..manga.clone()
+        };
         assert!(lookup.rows().is_none());
         lookup.current.as_mut().unwrap().draft = manga;
         assert_eq!(lookup.rows().unwrap().1, ["Trigun"]);

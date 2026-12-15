@@ -1,12 +1,11 @@
 use crate::yoru_frontend::{
     i18n::tr,
     jumps::{Anchor, Jump, Sections},
-    theme,
+    markdown, theme,
 };
-use std::{cell::Cell, rc::Rc, sync::LazyLock};
+use std::{cell::Cell, rc::Rc};
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use regex::Regex;
 use yoru::{NodeId, Ui, utils::Size, widgets::ScrollArea};
 use zanui::backend::{
     anilist::ANILIST_CLIENT,
@@ -68,7 +67,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32) {
             loading: Rc::default(),
         };
         detail.load(ui, false);
-        cx.refresh_action(ui, move |ui| detail.load(ui, true));
+        let loading = detail.loading.clone();
+        cx.refresh_action(ui, move || loading.get(), move |ui| detail.load(ui, true));
     });
 }
 
@@ -241,30 +241,8 @@ fn section_note(ui: &mut Ui, note: &str) {
     styled_text_block(ui, note, 13.0, |text| text.color(theme::muted()));
 }
 
-fn description_source(raw: &str, rich: bool) -> std::borrow::Cow<'_, str> {
-    static MARKUP: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?is)(?P<break><\s*br\s*/?\s*>|</\s*(?:p|div|li)\s*>)|</?[a-z][^<>]*>|(?P<spoiler>~!.*?!~)")
-            .expect("AniList description markup pattern")
-    });
-    MARKUP.replace_all(raw, |caps: &regex::Captures<'_>| {
-        if caps.name("break").is_some() {
-            "\n\n"
-        } else if caps.name("spoiler").is_some() {
-            "[Spoiler hidden]"
-        } else if rich {
-            match caps[0].to_ascii_lowercase().as_str() {
-                "<b>" | "</b>" | "<strong>" | "</strong>" => "**",
-                "<i>" | "</i>" | "<em>" | "</em>" => "*",
-                _ => "",
-            }
-        } else {
-            ""
-        }
-    })
-}
-
 pub(super) fn description(raw: &str) -> String {
-    let plain = description_source(raw, false);
+    let plain = markdown::description_source(raw, false);
     let mut output = String::new();
     let mut lists = Vec::new();
     for event in Parser::new(&plain) {
@@ -318,6 +296,10 @@ mod tests {
         assert_eq!(
             description("<b>A &amp; B</b><br/>*Second* ~!secret!~"),
             "A & B\n\nSecond [Spoiler hidden]"
+        );
+        assert_eq!(
+            description("Before ~!outer ~!inner!~ secret!~ after ~!unfinished"),
+            "Before [Spoiler hidden] after [Spoiler hidden]"
         );
     }
 }

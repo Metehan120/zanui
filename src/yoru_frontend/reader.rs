@@ -6,6 +6,7 @@ mod discovery;
 mod online;
 mod pages;
 mod progress;
+mod recovery;
 mod store;
 
 use std::{
@@ -25,7 +26,7 @@ use yoru::{
     layout::StackLayout,
     raw_elements::frame::Frame,
     utils::{Color, Size, Vec2},
-    widgets::{DropdownHandle, Text},
+    widgets::{DropdownHandle, Panel, Text, Toggle, ToggleHandle},
 };
 use zanui::backend::{
     chapters::{ChapterDiscovery, ChapterManga},
@@ -34,8 +35,9 @@ use zanui::backend::{
 
 use super::{Context, Route, action, heading, i18n::tr, label, row};
 pub(super) use online::provider_preferences;
-use online::{Browse, Buffer, Choice, Release};
+use online::{Browse, Buffer, Choice, Release, Request};
 use pages::{Mode, Source, View};
+use recovery::Recovery;
 use store::{Fit, Media, Preference, Preferences, ProgressFailures, Save};
 
 const FITS: [Fit; 3] = [Fit::Page, Fit::Width, Fit::Zoom];
@@ -60,20 +62,17 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
 }
 
 fn toolbar(ui: &mut Ui, content: impl FnOnce(&mut Ui)) -> NodeId {
-    let root = ui.frame(
-        Frame::new(Size::Fill, Size::Auto, theme::surface())
-            .radius(12)
-            .border(1.0, theme::border()),
-    );
-    ui.child_of(root, |ui| {
-        ui.stack(
-            StackLayout::vertical(Size::Fill, Size::Auto)
-                .padding(10.0)
-                .gap(6.0),
-            content,
-        );
-    });
-    root
+    Panel::new(Size::Fill, Size::Auto, theme::surface())
+        .radius(12)
+        .border(1.0, theme::border())
+        .build(ui, |ui| {
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto)
+                    .padding(10.0)
+                    .gap(6.0),
+                content,
+            );
+        })
 }
 
 #[derive(Clone)]
@@ -83,12 +82,15 @@ struct State {
     cx: Context,
     media: Media,
     id: u32,
+    start_online: bool,
     nodes: Option<Nodes>,
     view: Option<View>,
     manga: Option<ChapterManga>,
     preferences: Preferences,
     source_panel: bool,
     browse: Option<Browse>,
+    provider_failure: Option<(Request, String)>,
+    query: String,
     confirmation: Option<LinkEdit>,
     discovery: Option<Arc<ChapterDiscovery>>,
     discovery_conflicts: Arc<[String]>,
@@ -104,7 +106,8 @@ struct State {
     activity: Option<progress::Activity>,
     work: bool,
     note: String,
-    save_error: Option<String>,
+    settings_read_error: Option<String>,
+    recovery: Recovery,
     progress_failures: ProgressFailures,
     status: String,
     caption: String,
@@ -127,6 +130,10 @@ struct Nodes {
     panel: NodeId,
     toolbars: [NodeId; 2],
     fullscreen_actions: NodeId,
+    rtl: ToggleHandle,
+    buffering: NodeId,
+    retry_progress: NodeId,
+    retry_preferences: NodeId,
 }
 
 struct Flight {
@@ -177,12 +184,15 @@ impl Reader {
             cx: cx.clone(),
             media,
             id,
+            start_online: online,
             nodes: None,
             view: None,
             manga: None,
             preferences: Preferences::default(),
             source_panel: false,
             browse: None,
+            provider_failure: None,
+            query: String::new(),
             confirmation: None,
             discovery: None,
             discovery_conflicts: Arc::default(),
@@ -198,7 +208,8 @@ impl Reader {
             activity: None,
             work: false,
             note: String::new(),
-            save_error: None,
+            settings_read_error: None,
+            recovery: Recovery::default(),
             progress_failures: ProgressFailures::default(),
             status: String::new(),
             caption: String::new(),
@@ -232,7 +243,9 @@ impl Reader {
                             },
                         );
                     });
-                    let mut fit = None;
+                    let (mut fit, mut rtl) = (None, None);
+                    let (mut buffering, mut retry_progress, mut retry_preferences) =
+                        (root, root, root);
                     let (mut caption, mut status) = (root, root);
                     let controls = toolbar(ui, |ui| {
                         row(ui, |ui| {
@@ -244,6 +257,20 @@ impl Reader {
                                 .clear_on_submit(true)
                                 .on_submit(move |ui, value| r.jump(ui, value))
                                 .build(ui);
+                            reader.button(ui, tr("reader_chapter"), 86.0, |r, ui| {
+                                r.step_chapter(ui, false, false)
+                            });
+                            reader.button(ui, tr("reader_chapter_2"), 86.0, |r, ui| {
+                                r.step_chapter(ui, true, false)
+                            });
+                            let r = reader.clone();
+                            theme::input(104.0)
+                                .placeholder(tr("chapter"))
+                                .clear_on_submit(true)
+                                .on_submit(move |ui, value| r.jump_chapter(ui, value))
+                                .build(ui);
+                        });
+                        row(ui, |ui| {
                             reader.button(ui, tr("webtoon"), 96.0, Self::toggle_webtoon);
                             let weak = Rc::downgrade(&reader.0);
                             fit = Some(
@@ -263,6 +290,32 @@ impl Reader {
                             reader.button(ui, "+", 36.0, |r, ui| r.zoom(ui, 1.2));
                             reader.button(ui, tr("retry_page"), 100.0, Self::retry);
                         });
+                        row(ui, |ui| {
+                            let r = reader.clone();
+                            rtl = Some(
+                                Toggle::new()
+                                    .on(true)
+                                    .on_change(move |ui, enabled| r.set_rtl(ui, enabled))
+                                    .build(ui),
+                            );
+                            label(ui, tr("right_to_left"));
+                            buffering = ui.stack(
+                                StackLayout::horizontal(Size::Auto, Size::Auto)
+                                    .gap(8.0)
+                                    .visible(false),
+                                |ui| {
+                                    let r = reader.clone();
+                                    Toggle::new()
+                                        .on(provider_preferences::download_ahead())
+                                        .on_change(move |ui, enabled| {
+                                            provider_preferences::set_download_ahead(enabled);
+                                            r.tick(ui);
+                                        })
+                                        .build(ui);
+                                    label(ui, tr("online_reader_download_ahead"));
+                                },
+                            );
+                        });
                         caption = theme::text("").font_size(13.0).visible(false).build(ui);
                         status = theme::text("")
                             .font_size(13.0)
@@ -271,6 +324,31 @@ impl Reader {
                             .height(Size::Auto)
                             .visible(false)
                             .build(ui);
+                        retry_progress = ui.stack(
+                            StackLayout::horizontal(Size::Fill, Size::Auto).visible(false),
+                            |ui| {
+                                reader.button(ui, tr("retry_saving_progress"), 162.0, |r, ui| {
+                                    r.retry_saves(ui, true)
+                                });
+                                reader.button(ui, "Discard unsaved progress", 190.0, |r, ui| {
+                                    r.discard_saves(ui, true)
+                                });
+                            },
+                        );
+                        retry_preferences = ui.stack(
+                            StackLayout::horizontal(Size::Fill, Size::Auto).visible(false),
+                            |ui| {
+                                reader.button(
+                                    ui,
+                                    tr("retry_saving_reader_settings"),
+                                    208.0,
+                                    |r, ui| r.retry_saves(ui, false),
+                                );
+                                reader.button(ui, "Discard unsaved settings", 190.0, |r, ui| {
+                                    r.discard_saves(ui, false)
+                                });
+                            },
+                        );
                     });
                     let panel = ui.stack(
                         StackLayout::vertical(Size::Fill, Size::Auto)
@@ -281,7 +359,14 @@ impl Reader {
                     let mut frame = View::frame();
                     let r = reader.clone();
                     frame.set_on_key(move |ui, _, key| r.key(ui, key));
-                    let view = View::mount(ui, frame.visible(false));
+                    let r = reader.clone();
+                    let view = View::mount(ui, frame.visible(false), move |ui, delta| {
+                        if !ui.ctrl() || !delta.is_finite() || delta == 0.0 {
+                            return false;
+                        }
+                        r.zoom(ui, (-delta * 0.004).clamp(-1.0, 1.0).exp());
+                        true
+                    });
                     crate::yoru_frontend::drag_scroll::vertical(view.viewport);
                     let mut overlay = Frame::new(
                         Size::Px(292.0),
@@ -325,6 +410,10 @@ impl Reader {
                         panel,
                         toolbars: [header, controls],
                         fullscreen_actions,
+                        rtl: rtl.unwrap(),
+                        buffering,
+                        retry_progress,
+                        retry_preferences,
                     });
                     s.transients.borrow_mut().fit = fit;
                     s.view = Some(view);
@@ -357,7 +446,7 @@ impl Reader {
             }
         });
         handle.set(Some(hook));
-        reader.open_from(ui, online);
+        reader.open(ui);
     }
 
     fn button(&self, ui: &mut Ui, title: &str, width: f32, f: impl Fn(&Self, &mut Ui) + 'static) {
@@ -420,13 +509,9 @@ impl Reader {
     }
 
     fn open(&self, ui: &mut Ui) {
-        self.open_from(ui, false);
-    }
-
-    fn open_from(&self, ui: &mut Ui, online: bool) {
-        let (media, id) = {
+        let (media, id, online) = {
             let s = self.0.borrow();
-            (s.media, s.id)
+            (s.media, s.id, s.start_online)
         };
         self.work(
             ui,
@@ -437,10 +522,15 @@ impl Reader {
                     let mut s = r.0.borrow_mut();
                     match preferences {
                         Ok(preferences) => s.preferences = preferences,
-                        Err(error) => s.save_error = Some(format!("Reader settings: {error}")),
+                        Err(error) => {
+                            s.settings_read_error =
+                                Some(format!("Could not load reader settings: {error}"))
+                        }
                     }
+                    s.query = manga.title.clone();
                     let nodes = s.nodes.as_ref().unwrap();
                     Text::set_text(ui, nodes.title, &manga.title);
+                    nodes.rtl.set_on(ui, s.preferences.rtl);
                     if let Some(fit) = &s.transients.borrow().fit {
                         fit.set_selected(ui, FITS.iter().position(|f| *f == s.preferences.fit));
                     }
@@ -448,11 +538,18 @@ impl Reader {
                 };
                 if online {
                     let mut s = r.0.borrow_mut();
+                    let request = s
+                        .preferences
+                        .online_resume
+                        .get(&media.key)
+                        .cloned()
+                        .map_or(Request::Providers, |saved| {
+                            Request::Resume(saved, provider_preferences::all_ages_only())
+                        });
                     s.manga = Some(manga);
                     s.source_panel = true;
                     drop(s);
-                    r.panel(ui);
-                    r.browse_task(ui, online::providers());
+                    r.browse_task(ui, request);
                 } else {
                     r.set_local(ui, manga, wanted);
                 }
@@ -738,11 +835,36 @@ impl Reader {
                 status = tr("loading_page").into();
             }
         }
-        if let Some(error) = &s.save_error {
+        let mut append = |message: &str| {
             if !status.is_empty() {
                 status.push('\n');
             }
-            status.push_str(error);
+            status.push_str(message);
+        };
+        if let Some(error) = &s.settings_read_error {
+            append(error);
+        }
+        let (mut progress, mut preferences) = (false, false);
+        for (index, (target, save, error)) in s.recovery.errors().enumerate() {
+            progress |= target.is_progress();
+            preferences |= !target.is_progress();
+            if index < 2 {
+                append(&format!("Could not save {}: {error}", save.description()));
+            } else if index == 2 {
+                append("More reader changes are unsaved.");
+            }
+        }
+        let nodes = s.nodes.as_ref().unwrap();
+        for (id, visible) in [
+            (nodes.retry_progress, progress),
+            (nodes.retry_preferences, preferences),
+            (nodes.buffering, matches!(s.active, Some(Active::Online(_)))),
+        ] {
+            if let Some(mut stack) = ui.stack_mut(id)
+                && stack.visible != visible
+            {
+                stack.visible = visible;
+            }
         }
         if status != s.status {
             Text::set_text(ui, status_id, &status);
@@ -753,7 +875,10 @@ impl Reader {
             s.caption = caption;
         }
         // Empty lines must not reserve a row in the toolbar.
-        for (id, empty) in [(status_id, s.status.is_empty()), (caption_id, s.caption.is_empty())] {
+        for (id, empty) in [
+            (status_id, s.status.is_empty()),
+            (caption_id, s.caption.is_empty()),
+        ] {
             if let Some(mut text) = ui.text_mut(id)
                 && text.visible == empty
             {
@@ -763,18 +888,46 @@ impl Reader {
     }
 
     fn save(&self, ui: &mut Ui, save: Save) {
-        let result = {
-            let s = self.0.borrow();
-            store::queue(&s.cx.runtime, s.media, save, s.progress_failures.clone())
+        let (result, target, serial) = {
+            let mut s = self.0.borrow_mut();
+            let (target, serial) = s.recovery.start(save.clone());
+            let result = store::queue(&s.cx.runtime, s.media, save, s.progress_failures.clone());
+            (result, target, serial)
         };
-        self.task(ui, result, |r, ui, result| {
-            if let Ok(result) = result {
-                r.0.borrow_mut().save_error = result
-                    .err()
-                    .map(|e| format!("Could not save reader progress/settings: {e}"));
-                r.status(ui);
-            }
+        self.task(ui, result, move |r, ui, result| {
+            let result = result.unwrap_or_else(|_| Err("Reader store worker stopped".into()));
+            r.0.borrow_mut().recovery.finish(target, serial, result);
+            r.status(ui);
         });
+    }
+
+    fn discard_saves(&self, ui: &mut Ui, progress: bool) {
+        self.0.borrow_mut().recovery.discard(progress);
+        self.status(ui);
+    }
+
+    fn retry_saves(&self, ui: &mut Ui, progress: bool) {
+        let saves = self.0.borrow().recovery.retry(progress);
+        for mut save in saves {
+            {
+                let s = self.0.borrow();
+                save.keep_current_bookmark(&s.preferences, s.media);
+            }
+            self.save(ui, save);
+        }
+        self.status(ui);
+    }
+
+    fn set_rtl(&self, ui: &mut Ui, enabled: bool) {
+        let mut s = self.0.borrow_mut();
+        if s.manga.is_none() {
+            s.nodes.as_ref().unwrap().rtl.set_on(ui, s.preferences.rtl);
+            return;
+        }
+        s.preferences.rtl = enabled;
+        drop(s);
+        self.save(ui, Save::Preference(Preference::Rtl(enabled)));
+        self.focus_view(ui);
     }
 
     fn fit(&self, ui: &mut Ui, fit: Fit) {
@@ -791,13 +944,23 @@ impl Reader {
     fn zoom(&self, ui: &mut Ui, factor: f32) {
         let (zoom, fit) = {
             let mut s = self.0.borrow_mut();
-            if s.manga.is_none() {
+            if s.active.is_none() || s.source_panel {
                 return;
             }
-            s.preferences.zoom = (s.preferences.zoom * factor).clamp(0.1, 4.0);
-            let fit = (!s.preferences.webtoon_manga.contains(&s.media.key)
-                && s.preferences.fit != Fit::Zoom)
-                .then_some(Fit::Zoom);
+            let fit = (s.preferences.fit != Fit::Zoom).then_some(Fit::Zoom);
+            let start = if fit.is_some() {
+                s.view
+                    .as_ref()
+                    .and_then(|view| view.displayed_scale(s.page))
+                    .unwrap_or(s.preferences.zoom)
+            } else {
+                s.preferences.zoom
+            };
+            let zoom = (start * factor).clamp(0.1, 4.0);
+            if fit.is_none() && zoom == s.preferences.zoom {
+                return;
+            }
+            s.preferences.zoom = zoom;
             if let Some(fit) = fit {
                 s.preferences.fit = fit;
             }
@@ -842,16 +1005,14 @@ impl Reader {
             return;
         }
         let mut s = self.0.borrow_mut();
-        s.failed.clear();
-        s.activity = None;
-        if !s.work {
-            s.note.clear();
+        let page = s.page;
+        if s.failed.remove(&page).is_none() {
+            let visible = s.view.as_ref().unwrap().visible.clone();
+            if let Some(page) = s.failed.range(visible).next().map(|(&page, _)| page) {
+                s.failed.remove(&page);
+            }
         }
-        if s.save_error.is_some()
-            || matches!(s.active, Some(Active::Local { chapter, .. }) if s.progress_failures.contains(chapter))
-        {
-            s.marked = None;
-        }
+        s.buffer.reset();
         drop(s);
         self.tick(ui);
     }
@@ -907,8 +1068,20 @@ impl Reader {
             self.jump_to(ui, next);
             return;
         }
+        self.step_chapter(ui, forward, !forward);
+    }
+
+    // Moves to the neighbouring chapter; `at_end` lands on its last page.
+    fn step_chapter(&self, ui: &mut Ui, forward: bool, at_end: bool) {
+        let active = {
+            let s = self.0.borrow();
+            if s.source_panel {
+                return;
+            }
+            s.active.clone()
+        };
         match active {
-            Active::Local { chapter, .. } => {
+            Some(Active::Local { chapter, .. }) => {
                 let next = self
                     .0
                     .borrow()
@@ -923,46 +1096,84 @@ impl Reader {
                         }
                     })
                     .map(|(&chapter, source)| {
-                        (chapter, if forward { 0 } else { source.page_count - 1 })
+                        (
+                            chapter,
+                            if at_end {
+                                source.page_count.saturating_sub(1)
+                            } else {
+                                0
+                            },
+                        )
                     });
                 if let Some((chapter, page)) = next {
                     self.local_chapter(ui, chapter, Some(page));
                 }
             }
-            Active::Online(release) => {
-                if let Some(Browse::Chapters {
-                    provider,
-                    title,
-                    chapters,
-                }) = release.browse_back.as_deref()
-                {
-                    let Some(index) = chapters
-                        .iter()
-                        .position(|chapter| chapter.id == release.target.chapter_id)
-                    else {
-                        return;
-                    };
-                    let next = if forward {
-                        Some(index + 1)
-                    } else {
-                        index.checked_sub(1)
-                    };
-                    if let Some(chapter) = next.and_then(|i| chapters.get(i)).cloned() {
-                        self.0.borrow_mut().source_panel = true;
-                        self.panel(ui);
-                        self.tick(ui);
-                        self.browse_task(
-                            ui,
-                            online::resolve(
+            Some(Active::Online(release)) => {
+                if let Some(request) = release.adjacent(forward) {
+                    self.0.borrow_mut().source_panel = true;
+                    self.panel(ui);
+                    self.tick(ui);
+                    self.browse_task(ui, request);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn jump_chapter(&self, ui: &mut Ui, value: &str) {
+        let Ok(number) = value.trim().parse::<u32>() else {
+            self.0.borrow_mut().note = "Enter a chapter number".into();
+            self.status(ui);
+            return;
+        };
+        let active = self.0.borrow().active.clone();
+        match active {
+            Some(Active::Local { .. }) => {
+                let known = self
+                    .0
+                    .borrow()
+                    .manga
+                    .as_ref()
+                    .is_some_and(|m| m.chapters.contains_key(&number));
+                if known {
+                    self.local_chapter(ui, number, Some(0));
+                } else {
+                    self.0.borrow_mut().note = format!("Chapter {number} is not available");
+                    self.status(ui);
+                }
+            }
+            Some(Active::Online(release)) => {
+                // Online chapters are addressed by their position in the list.
+                let request = match release.browse_back.as_deref() {
+                    Some(Browse::Chapters {
+                        provider,
+                        title,
+                        chapters,
+                    }) => number
+                        .checked_sub(1)
+                        .and_then(|i| chapters.get(i as usize))
+                        .map(|chapter| {
+                            Request::Resolve(
                                 provider.clone(),
                                 title.clone(),
                                 chapters.clone(),
-                                chapter,
-                            ),
-                        );
-                    }
+                                chapter.clone(),
+                            )
+                        }),
+                    _ => None,
+                };
+                if let Some(request) = request {
+                    self.0.borrow_mut().source_panel = true;
+                    self.panel(ui);
+                    self.tick(ui);
+                    self.browse_task(ui, request);
+                } else {
+                    self.0.borrow_mut().note = format!("Chapter {number} is not available");
+                    self.status(ui);
                 }
             }
+            None => {}
         }
     }
 
@@ -1187,22 +1398,22 @@ impl Reader {
                 .align(yoru::layout::Align::Center)
                 .gap(8.0),
             |ui| {
-            theme::text(tr("chapter"))
-                .width(Size::Auto)
-                .selectable(false)
-                .color(theme::muted())
-                .build(ui);
-            let r = self.clone();
-            let input = theme::input(84.0)
-                .on_change(move |_, value| r.0.borrow_mut().link_number = value.into())
-                .build(ui);
-            input.set_text(ui, &number);
-            self.button(ui, tr("associate_folder"), 101.0, |r, ui| {
-                r.pick_link(ui, SourceKind::Folder)
-            });
-            self.button(ui, tr("associate_cbz_zip"), 117.0, |r, ui| {
-                r.pick_link(ui, SourceKind::Cbz)
-            });
+                theme::text(tr("chapter"))
+                    .width(Size::Auto)
+                    .selectable(false)
+                    .color(theme::muted())
+                    .build(ui);
+                let r = self.clone();
+                let input = theme::input(84.0)
+                    .on_change(move |_, value| r.0.borrow_mut().link_number = value.into())
+                    .build(ui);
+                input.set_text(ui, &number);
+                self.button(ui, tr("associate_folder"), 101.0, |r, ui| {
+                    r.pick_link(ui, SourceKind::Folder)
+                });
+                self.button(ui, tr("associate_cbz_zip"), 117.0, |r, ui| {
+                    r.pick_link(ui, SourceKind::Cbz)
+                });
             },
         );
         row(ui, |ui| {
@@ -1214,7 +1425,7 @@ impl Reader {
                 self.button(ui, tr("resume_reading"), 134.0, move |r, ui| {
                     r.browse_task(
                         ui,
-                        online::resume(saved.clone(), provider_preferences::all_ages_only()),
+                        Request::Resume(saved.clone(), provider_preferences::all_ages_only()),
                     )
                 });
             });
@@ -1359,17 +1570,51 @@ impl Reader {
         );
     }
 
-    fn browse_task(
-        &self,
-        ui: &mut Ui,
-        future: impl Future<Output = Result<Browse, String>> + Send + 'static,
-    ) {
+    fn browse_task(&self, ui: &mut Ui, request: Request) {
+        let caption = request.caption();
+        let retained = request.clone();
         self.work(
             ui,
-            "Loading provider results…",
-            future,
-            |r, ui, browse| r.browse(ui, Some(browse)),
+            caption,
+            async move { Ok(request.run().await) },
+            move |r, ui, result| match result {
+                Ok(browse) => {
+                    r.0.borrow_mut().provider_failure = None;
+                    r.browse(ui, Some(browse));
+                }
+                Err(error) => {
+                    {
+                        let mut s = r.0.borrow_mut();
+                        s.note = error.clone();
+                        s.provider_failure = Some((retained, error));
+                    }
+                    r.panel(ui);
+                }
+            },
         );
+    }
+
+    // Offers a retry for the last failed provider request.
+    fn retry_row(&self, ui: &mut Ui) {
+        if self.0.borrow().provider_failure.is_none() {
+            return;
+        }
+        row(ui, |ui| {
+            self.button(ui, "Retry", 96.0, |r, ui| {
+                let request =
+                    r.0.borrow()
+                        .provider_failure
+                        .as_ref()
+                        .map(|(q, _)| q.clone());
+                if let Some(request) = request {
+                    r.browse_task(ui, request);
+                }
+            });
+            self.button(ui, "Dismiss", 96.0, |r, ui| {
+                r.0.borrow_mut().provider_failure = None;
+                r.panel(ui);
+            });
+        });
     }
 
     fn browse(&self, ui: &mut Ui, browse: Option<Browse>) {
@@ -1384,12 +1629,13 @@ impl Reader {
 
     fn provider_panel(&self, ui: &mut Ui, browse: Browse) {
         heading(ui, tr("read_online_manga"));
+        self.retry_row(ui);
         row(ui, |ui| {
             self.button(ui, tr("local_chapter_setup"), 119.0, |r, ui| {
                 r.browse(ui, None)
             });
             self.button(ui, tr("online_reader_pick_provider"), 96.0, |r, ui| {
-                r.browse_task(ui, online::providers())
+                r.browse_task(ui, Request::Providers)
             });
             let release = match &self.0.borrow().active {
                 Some(Active::Online(release)) => release.browse_back.as_deref().cloned(),
@@ -1454,7 +1700,7 @@ impl Reader {
                         tr("online_reader_pick_title"),
                         titles,
                         move |r, ui, title| {
-                            r.browse_task(ui, online::releases(provider.clone(), title))
+                            r.browse_task(ui, Request::Releases(provider.clone(), title))
                         },
                     );
                 }
@@ -1476,7 +1722,7 @@ impl Reader {
                         move |r, ui, chapter| {
                             r.browse_task(
                                 ui,
-                                online::resolve(
+                                Request::Resolve(
                                     provider.clone(),
                                     title.clone(),
                                     list.clone(),
@@ -1555,7 +1801,7 @@ impl Reader {
         }
         self.browse_task(
             ui,
-            online::search(
+            Request::Search(
                 provider,
                 query.into(),
                 provider_preferences::all_ages_only(),
@@ -1599,6 +1845,7 @@ impl State {
                     chapter: *chapter,
                     source: source.clone(),
                     page,
+                    remember: true,
                 })
             }
             Active::Online(release) => {
@@ -1612,6 +1859,7 @@ impl State {
                     key: release.key.clone(),
                     target: release.target.clone(),
                     page,
+                    remember: true,
                 })
             }
         }

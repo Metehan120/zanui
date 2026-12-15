@@ -1,5 +1,5 @@
-use crate::yoru_frontend::action_button;
 use super::share_row;
+use crate::yoru_frontend::action_button;
 use std::{
     cell::{Cell, RefCell},
     cmp::Reverse,
@@ -37,7 +37,6 @@ use crate::yoru_frontend::{
 
 const PAGE_SIZE: usize = 12;
 const TABLE_MIN: f32 = 780.0;
-
 
 #[derive(Default)]
 pub(super) struct Filters {
@@ -137,23 +136,13 @@ impl Screen {
     pub(super) fn list(&self, ui: &mut Ui, library: Library, notice: &str) {
         let language = self.cx.settings.borrow().title_language;
         self.show(ui, |ui| {
-            row(ui, |ui| {
-                if self.shelf == Shelf::Manual {
-                    let screen = self.clone();
-                    let title = tr("add_manually");
-                    modal::primary(title, button_width(ui, title))
-                        .on_click(move |ui| screen.create(ui))
-                        .build(ui);
-                }
+            if self.shelf == Shelf::Manual {
                 let screen = self.clone();
-                action(ui, "Reload", 80.0, move |ui| screen.load(ui));
-                if self.shelf == Shelf::Catalog {
-                    let cx = self.cx.clone();
-                    action(ui, "Discover titles", 120.0, move |ui| {
-                        cx.navigate(ui, Route::Discover)
-                    });
-                }
-            });
+                let title = tr("add_manually");
+                modal::primary(title, button_width(ui, title))
+                    .on_click(move |ui| screen.create(ui))
+                    .build(ui);
+            }
             let status = editor::status_slot(ui);
             if !notice.is_empty() {
                 editor::message(ui, status, notice);
@@ -442,7 +431,10 @@ impl Screen {
                 });
                 return;
             }
-            caption(ui, &format!("{} of {} titles", matching.len(), entries.len()));
+            caption(
+                ui,
+                &format!("{} of {} titles", matching.len(), entries.len()),
+            );
             let shown = ((page + 1) * PAGE_SIZE).min(matching.len());
             let page_entries = matching.into_iter().take(shown);
             match view {
@@ -479,7 +471,11 @@ impl Screen {
                 }
             }
             // Append the next batch when the reader nears the end of what is shown.
-            let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), crate::yoru_frontend::CLEAR));
+            let watcher = ui.frame(Frame::new(
+                Size::Fill,
+                Size::Px(0.0),
+                crate::yoru_frontend::CLEAR,
+            ));
             let (screen, results) = (self.clone(), results.clone());
             ui.on_update(watcher, move |ui, _| screen.append_more(ui, &results));
         });
@@ -533,7 +529,9 @@ impl Screen {
                 frame.geometry.width = Size::Fill;
             }
             ui.on_update(cover, |ui, id| {
-                let Some(mut frame) = ui.frame_mut(id) else { return };
+                let Some(mut frame) = ui.frame_mut(id) else {
+                    return;
+                };
                 let wanted = (frame.geometry.size.x() * 1.3).min(300.0);
                 if wanted > 1.0 && (frame.geometry.height != Size::Px(wanted)) {
                     frame.geometry.height = Size::Px(wanted);
@@ -569,7 +567,9 @@ impl Screen {
                     cell(ui, COLUMN_WIDTHS[0], |ui| status(ui, entry));
                     cell(ui, COLUMN_WIDTHS[1], |ui| self.progress(ui, entry));
                     cell(ui, COLUMN_WIDTHS[2], |ui| score_label(ui, entry, false));
-                    cell(ui, COLUMN_WIDTHS[3], |ui| self.actions(ui, entry, results, false));
+                    cell(ui, COLUMN_WIDTHS[3], |ui| {
+                        self.actions(ui, entry, results, false)
+                    });
                 });
             } else {
                 ui.stack(

@@ -474,17 +474,17 @@ fn external_links(ui: &mut Ui, cx: &Context, page: &AnimePage) {
             .color(accent())
             .change_cursor(Cursor::Click)
             .selectable(false)
-            .on_mouse(move |ui, _, event| {
+            .on_mouse(move |ui, node, event| {
                 if let Some(anchor) = links::context_anchor(event) {
-                    let menu = cx.modals.menu(ui, anchor, Vec2::new(204.0, 60.0));
-                    let host = cx.modals.clone();
                     let url = url.clone();
-                    menu.body.add(ui, |ui| {
-                        crate::yoru_frontend::action(ui, tr("copy_anilist_link"), 188.0, move |ui| {
-                            host.close(ui);
-                            links::copy(ui, notice, &url);
-                        });
-                    });
+                    cx.modals.choose_at(
+                        ui,
+                        node,
+                        anchor.pos,
+                        204.0,
+                        [tr("copy_anilist_link")],
+                        move |ui, _| links::copy(ui, notice, &url),
+                    );
                 }
             })
             .build(ui);

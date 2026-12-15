@@ -1,7 +1,12 @@
 //! Native character and studio discovery backed by AniList's shared catalog cache.
 
 use crate::yoru_frontend::theme;
-use std::{cell::{Cell, RefCell}, collections::BTreeSet, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+    rc::Rc,
+    time::Duration,
+};
 
 use pulldown_cmark::{Event, Parser, TagEnd};
 use yoru::{
@@ -9,8 +14,7 @@ use yoru::{
     layout::{Align, Axis, GridLayout, StackLayout},
     raw_elements::frame::Frame,
     utils::{Cursor, Size, Span, Vec2},
-    widgets::{ScrollArea, ScrollAreaHandle, Text},
-    widgets::{ButtonStyle, TextInputHandle},
+    widgets::{ButtonStyle, Panel, ScrollArea, ScrollAreaHandle, Text, TextInputHandle},
 };
 use zanui::backend::{
     cache::{AnimePage, ImageType, MediaKind},
@@ -21,7 +25,7 @@ use zanui::backend::{
 
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
-use super::{CLEAR, Context, Route, action, heading, i18n::tr, label, motion, row};
+use super::{CLEAR, Context, Route, action, heading, i18n::tr, label, markdown, motion, row};
 
 const APPEARANCES_PER_PAGE: usize = 20;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
@@ -434,31 +438,31 @@ impl Browser {
     }
 
     fn favorites_toggle(&self, ui: &mut Ui, field: TextInputHandle, favorites: usize) {
-                let (page, input) = (self.clone(), field);
-                let selected = matches!(self.listing.borrow().source, Source::Favorites);
-                let tab = Button::new(
-                    &fill(tr("filter_by_favorites"), &[&favorites.to_string()]),
-                    210.0,
-                    34.0,
-                )
-                .style(theme::segment(selected))
-                .on_click(move |ui| {
-                    input.set_text(ui, "");
-                    let favorites = matches!(page.listing.borrow().source, Source::Favorites);
-                    page.load(
-                        ui,
-                        Request::List(Listing {
-                            source: if favorites {
-                                Source::Search(String::new())
-                            } else {
-                                Source::Favorites
-                            },
-                            page: 1,
-                        }),
-                    );
-                })
-                .build(ui);
-                self.favorites_tab.set(Some(tab));
+        let (page, input) = (self.clone(), field);
+        let selected = matches!(self.listing.borrow().source, Source::Favorites);
+        let tab = Button::new(
+            &fill(tr("filter_by_favorites"), &[&favorites.to_string()]),
+            210.0,
+            34.0,
+        )
+        .style(theme::segment(selected))
+        .on_click(move |ui| {
+            input.set_text(ui, "");
+            let favorites = matches!(page.listing.borrow().source, Source::Favorites);
+            page.load(
+                ui,
+                Request::List(Listing {
+                    source: if favorites {
+                        Source::Search(String::new())
+                    } else {
+                        Source::Favorites
+                    },
+                    page: 1,
+                }),
+            );
+        })
+        .build(ui);
+        self.favorites_tab.set(Some(tab));
     }
 
     fn screen(&self, ui: &mut Ui, draw: impl FnOnce(&mut Ui)) -> NodeId {
@@ -782,7 +786,8 @@ impl Browser {
 
     fn studios(&self, ui: &mut Ui, list: Listing, page: StudioPage) {
         self.list_heading(ui, &list, page.items.is_empty());
-        if !page.items.is_empty() && matches!(&list.source, Source::Search(query) if query.is_empty())
+        if !page.items.is_empty()
+            && matches!(&list.source, Source::Search(query) if query.is_empty())
         {
             let count = page.items.len().to_string();
             theme::text(&tr("count_studios_to_explore").replace("{count}", &count))
@@ -855,15 +860,11 @@ impl Browser {
             );
         });
         heading(ui, tr("about"));
-        let description = description(&character.description);
-        self.paragraph(
-            ui,
-            if description.is_empty() {
-                tr("no_description_available_yet")
-            } else {
-                &description
-            },
-        );
+        if let Some(source) = markdown::source(&character.description, false) {
+            markdown::widget(&source, theme::foreground()).build(ui);
+        } else {
+            self.paragraph(ui, tr("no_description_available_yet"));
+        }
         heading(ui, tr("related_titles"));
         if character.media.is_empty() {
             label(ui, tr("no_related_titles_yet"));
@@ -871,7 +872,9 @@ impl Browser {
         }
         let grid = grid(ui, 186.0);
         let shown = Rc::new(Cell::new(APPEARANCES_PER_PAGE.min(character.media.len())));
-        ui.child_of(grid, |ui| self.media_cards(ui, &character.media[..shown.get()]));
+        ui.child_of(grid, |ui| {
+            self.media_cards(ui, &character.media[..shown.get()])
+        });
         let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
         let browser = self.clone();
         ui.on_update(watcher, move |ui, _| {
@@ -881,7 +884,9 @@ impl Browser {
             }
             let end = (start + APPEARANCES_PER_PAGE).min(character.media.len());
             shown.set(end);
-            ui.child_of(grid, |ui| browser.media_cards(ui, &character.media[start..end]));
+            ui.child_of(grid, |ui| {
+                browser.media_cards(ui, &character.media[start..end])
+            });
         });
     }
 
@@ -893,7 +898,10 @@ impl Browser {
             &studio.name,
             &fill(
                 tr("studios_favourites"),
-                &[studio_kind(studio.is_animation_studio), &studio.favourites.to_string()],
+                &[
+                    studio_kind(studio.is_animation_studio),
+                    &studio.favourites.to_string(),
+                ],
             ),
         );
         heading(ui, "Anime · Main studio credits");
@@ -902,26 +910,27 @@ impl Browser {
                 .align(Align::Center)
                 .gap(8.0),
             |ui| {
-            self.favorite(ui, studio.id);
-            theme::text(tr("studios_sort_by"))
-                .width(Size::Auto)
-                .selectable(false)
-                .color(theme::muted())
-                .build(ui);
-            let browser = self.clone();
-            let sorts = StudioAnimeSort::ALL;
-            let selected = sorts
-                .iter()
-                .position(|&sort| sort == listing.sort)
-                .unwrap_or(0);
-            theme::dropdown(sorts.map(StudioAnimeSort::label), 146.0)
-                .selected(selected)
-                .on_change(move |ui, index| {
-                    if let Some(&sort) = sorts.get(index).filter(|&&sort| sort != listing.sort) {
-                        browser.load(ui, Request::Studio(listing.sorted(sort)));
-                    }
-                })
-                .build(ui);
+                self.favorite(ui, studio.id);
+                theme::text(tr("studios_sort_by"))
+                    .width(Size::Auto)
+                    .selectable(false)
+                    .color(theme::muted())
+                    .build(ui);
+                let browser = self.clone();
+                let sorts = StudioAnimeSort::ALL;
+                let selected = sorts
+                    .iter()
+                    .position(|&sort| sort == listing.sort)
+                    .unwrap_or(0);
+                theme::dropdown(sorts.map(StudioAnimeSort::label), 146.0)
+                    .selected(selected)
+                    .on_change(move |ui, index| {
+                        if let Some(&sort) = sorts.get(index).filter(|&&sort| sort != listing.sort)
+                        {
+                            browser.load(ui, Request::Studio(listing.sorted(sort)));
+                        }
+                    })
+                    .build(ui);
             },
         );
         if catalog.page.items.is_empty() {
@@ -940,17 +949,9 @@ impl Browser {
 
     fn title_item(&self, ui: &mut Ui, id: u32, title: &str, kind: &str, image: &str) {
         let cx = self.cx.clone();
-        self.item(
-            ui,
-            title,
-            kind,
-            Some(image),
-            None,
-            0,
-            move |ui| {
-                cx.navigate(ui, Route::Detail(id));
-            },
-        );
+        self.item(ui, title, kind, Some(image), None, 0, move |ui| {
+            cx.navigate(ui, Route::Detail(id));
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1028,8 +1029,7 @@ impl Browser {
                                 );
                                 ui.child_of(badge, |ui| {
                                     ui.stack(
-                                        StackLayout::vertical(Size::Fill, Size::Fill)
-                                            .padding(10.0),
+                                        StackLayout::vertical(Size::Fill, Size::Fill).padding(10.0),
                                         |ui| {
                                             let initial = title
                                                 .chars()
@@ -1070,8 +1070,7 @@ impl Browser {
                     }
                     if let Some(count) = count {
                         ui.stack(
-                            StackLayout::horizontal(Size::Fill, Size::Auto)
-                                .align(Align::Center),
+                            StackLayout::horizontal(Size::Fill, Size::Auto).align(Align::Center),
                             |ui| {
                                 let text = fill(tr("favourites"), &[&count.to_string()]);
                                 theme::text(&text)
@@ -1097,7 +1096,11 @@ impl Browser {
     fn heart(&self, ui: &mut Ui, id: u32) {
         let kind = self.kind;
         let style = |saved: bool| ButtonStyle {
-            background: if saved { theme::alpha(theme::gold(), 28) } else { CLEAR },
+            background: if saved {
+                theme::alpha(theme::gold(), 28)
+            } else {
+                CLEAR
+            },
             hover: theme::alpha(theme::gold(), 30),
             text: if saved { theme::gold() } else { theme::muted() },
             border_color: if saved {
@@ -1112,7 +1115,9 @@ impl Browser {
         };
         let glyph = |saved: bool| if saved { "♥" } else { "♡" };
         let saved = kind.favorites(&self.cx.settings.borrow()).contains(&id);
-        let button = Button::new(glyph(saved), 32.0, 28.0).style(style(saved)).build(ui);
+        let button = Button::new(glyph(saved), 32.0, 28.0)
+            .style(style(saved))
+            .build(ui);
         let browser = self.clone();
         button.set_on_click(ui, move |ui| {
             if let Ok(saved) = browser.toggle_favorite(id) {
@@ -1170,7 +1175,10 @@ impl Browser {
                 );
             },
         );
-        let (button, status) = (button.expect("row builds button"), status.expect("row builds status"));
+        let (button, status) = (
+            button.expect("row builds button"),
+            status.expect("row builds status"),
+        );
         let browser = self.clone();
         button.set_on_click(ui, move |ui| match browser.toggle_favorite(id) {
             Ok(saved) => {
@@ -1242,17 +1250,21 @@ fn detail_name(ui: &mut Ui, title: &str) {
 }
 
 fn panel(ui: &mut Ui, axis: Axis, content: impl FnOnce(&mut Ui)) -> NodeId {
-    let frame = ui.frame(surface());
-    let mut body = frame;
-    ui.child_of(frame, |ui| {
-        body = ui.stack(
-            StackLayout::new(axis, Size::Fill, Size::Auto)
-                .padding(12.0)
-                .gap(8.0),
-            content,
-        );
-    });
-    body
+    let mut body = None;
+    Panel::new(Size::Fill, Size::Auto, theme::surface())
+        .radius(12)
+        .border(1.0, theme::border())
+        .build(ui, |ui| {
+            body = Some(
+                ui.stack(
+                    StackLayout::new(axis, Size::Fill, Size::Auto)
+                        .padding(12.0)
+                        .gap(8.0),
+                    content,
+                ),
+            );
+        });
+    body.expect("panel builds its body stack")
 }
 
 fn favorite_count(ui: &mut Ui, count: u32) {
@@ -1287,28 +1299,7 @@ fn favorite_action(saved: bool) -> &'static str {
 }
 
 pub(super) fn description(source: &str) -> String {
-    // Hide AniList spoilers before parsing markdown, including malformed unclosed spans.
-    let mut safe = String::new();
-    let mut rest = source;
-    let mut depth = 0;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("~!") {
-            if depth == 0 {
-                safe.push_str("[Spoiler hidden]");
-            }
-            depth += 1;
-            rest = after;
-        } else if let Some(after) = rest.strip_prefix("!~").filter(|_| depth > 0) {
-            depth -= 1;
-            rest = after;
-        } else {
-            let ch = rest.chars().next().unwrap();
-            if depth == 0 {
-                safe.push(ch);
-            }
-            rest = &rest[ch.len_utf8()..];
-        }
-    }
+    let safe = markdown::hide_spoilers(source);
     let mut plain = String::new();
     for event in Parser::new(&safe) {
         match event {
@@ -1347,7 +1338,7 @@ mod tests {
     }
 
     #[test]
-    fn character_description_is_plain_and_hides_spoilers() {
+    fn plain_staff_description_hides_spoilers() {
         assert_eq!(
             description("**名前**<br>~!outer ~!inner!~ secret!~ Visible\n\n~!unfinished"),
             "名前\n[Spoiler hidden] Visible\n\n[Spoiler hidden]"

@@ -15,7 +15,7 @@ use yoru::{
     layout::{GridLayout, StackLayout},
     raw_elements::frame::Frame,
     utils::{Size, Vec2},
-    widgets::{Button, CheckboxHandle, DropdownHandle, ScrollAreaHandle, Text},
+    widgets::{Button, CheckboxHandle, DropdownHandle, ScrollAreaHandle, Slider, SliderStyle, Text},
 };
 use zanui::backend::{
     rate_limit::{MAX_REQUEST_INTERVAL, MIN_REQUEST_INTERVAL, set_request_interval},
@@ -82,11 +82,11 @@ thread_local! {
     static SELECTED: Cell<Jump> = const { Cell::new(Jump::Appearance) };
 }
 
-fn save_bar(ui: &mut Ui) -> NodeId {
+fn save_bar(ui: &mut Ui) -> (NodeId, NodeId) {
     let mut notice = None;
     column(ui, |ui| {
         notice = Some(
-            theme::text("Changes are saved automatically.")
+            theme::text(tr("preferences_saved_locally_in_settings_archive"))
                 .color(theme::muted())
                 .width(Size::Fill)
                 .height(Size::Auto)
@@ -94,7 +94,8 @@ fn save_bar(ui: &mut Ui) -> NodeId {
                 .build(ui),
         );
     });
-    notice.expect("save bar mounted")
+    let actions = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
+    (notice.expect("save bar mounted"), actions)
 }
 
 fn pane<T>(
@@ -189,7 +190,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
     area.scroll_to(ui, Vec2::ZERO);
     area.add(ui, |ui| {
         theme::text(tr("settings")).font_size(24.0).bold().build(ui);
-        let notice = save_bar(ui);
+        let (notice, save_actions) = save_bar(ui);
+        let retry = Rc::new(Cell::new(false));
         let navigation = ui.grid(
             GridLayout::new(Size::Fill, Size::Auto)
                 .min_cell(TAB_WIDTH)
@@ -236,7 +238,16 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                             })
                         },
                     );
-                    (language, theme_choice, motion)
+                    divider(ui);
+                    let scale = setting_row(
+                        ui,
+                        tr("interface_scale"),
+                        tr("adjust_the_size_of_the_interface"),
+                        |ui| {
+                            scale_slider(ui, initial.interface_scale)
+                        },
+                    );
+                    (language, theme_choice, motion, scale)
                 });
                 let page = preference_panel(ui, "", tr("page_appearance"), |ui| {
                     summary(ui, tr("customize_translucent_page_surfaces_and_the_home"));
@@ -253,8 +264,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                             .build(ui);
                     (glass, spotlight, tint)
                 });
-                let colors = preference_panel(ui, "", "Custom colors", |ui| {
-                    let custom = theme::checkbox("Use custom colors", FIELD_WIDTH)
+                let colors = preference_panel(ui, "", tr("your_palette"), |ui| {
+                    let custom = theme::checkbox(tr("use_custom_theme"), FIELD_WIDTH)
                         .checked(initial.custom_theme)
                         .build(ui);
                     let palette = palette_fields(ui, cx, area.root, &custom, initial.theme_palette);
@@ -263,7 +274,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                 (interface, page, colors)
             });
             let (
-                (language, theme_choice, motion),
+                (language, theme_choice, motion, scale),
                 (glass, spotlight_background, accent_tint),
                 (custom, palette),
             ) = appearance;
@@ -327,29 +338,80 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                             },
                         )
                     });
-                    preference_panel(ui, "", tr("cache_storage"), |ui| cache::controls(ui, cx, area));
+                    preference_panel(ui, "", tr("cache_storage"), |ui| {
+                        cache::controls(ui, cx, area)
+                    });
                     let automatic = preference_panel(ui, "AniList", tr("automatic_sync"), |ui| {
                         sync_controls(ui, &initial)
                     });
                     (request, automatic)
                 });
-            let (popups, popup_seconds) = pane(ui, &mut nodes, active, Jump::Notifications, |ui| {
-                preference_panel(ui, "", tr("notification_preferences"), |ui| {
-                    summary(ui, tr("notifications_are_kept_for_this_session_changes"));
-                    let popups = theme::checkbox(tr("show_notification_popups"), FIELD_WIDTH)
-                        .checked(initial.show_notification_popups)
-                        .build(ui);
-                    divider(ui);
-                    let seconds = setting_row(ui, tr("notification_popup_duration"), "", |ui| {
-                        dropdown(
+            let (popups, popup_seconds, event_switches) =
+                pane(ui, &mut nodes, active, Jump::Notifications, |ui| {
+                    preference_panel(ui, "", tr("notification_preferences"), |ui| {
+                        summary(ui, tr("notifications_are_kept_for_this_session_changes"));
+                        let popups = theme::checkbox(tr("show_notification_popups"), FIELD_WIDTH)
+                            .checked(initial.show_notification_popups)
+                            .build(ui);
+                        divider(ui);
+                        let seconds = setting_row(
                             ui,
-                            NOTIFICATION_POPUP_SECONDS,
-                            initial.notification_popup_seconds,
-                            |seconds| format!("{seconds}{}", tr("notification_seconds_suffix")),
-                        )
-                    });
-                    (popups, seconds)
-                })
+                            tr("notification_popup_duration"),
+                            tr("notification_popup_duration_hint"),
+                            |ui| {
+                                dropdown(
+                                    ui,
+                                    NOTIFICATION_POPUP_SECONDS,
+                                    initial.notification_popup_seconds,
+                                    |seconds| {
+                                        format!("{seconds}{}", tr("notification_seconds_suffix"))
+                                    },
+                                )
+                            },
+                        );
+                        divider(ui);
+                        let (started, complete) = setting_row(
+                            ui,
+                            tr("sync_activity"),
+                            tr("sync_scheduled_notifications_are_always_shown"),
+                            |ui| {
+                                let started = toggle(
+                                    ui,
+                                    "workspace_sync_started",
+                                    initial.notify_sync_started,
+                                );
+                                let complete =
+                                    toggle(ui, "sync_completed", initial.notify_sync_complete);
+                                summary(ui, tr("sync_failures_and_essential_errors_are_always"));
+                                (started, complete)
+                            },
+                        );
+                        divider(ui);
+                        let episode = setting_row(
+                            ui,
+                            tr("episode_activity"),
+                            tr("choose_whether_new_episodes_appear_in_notifications"),
+                            |ui| toggle(ui, "new_episode_aired", initial.notify_episode_aired),
+                        );
+                        divider(ui);
+                        let metadata = setting_row(
+                            ui,
+                            tr("background_metadata"),
+                            tr("controls_background_refresh_errors_and_timeout_alerts"),
+                            |ui| {
+                                toggle(
+                                    ui,
+                                    "background_metadata_errors",
+                                    initial.notify_background_metadata_errors,
+                                )
+                            },
+                        );
+                        (popups, seconds, (started, complete, episode, metadata))
+                    })
+                });
+            let (started, complete, episode, metadata) = event_switches;
+            pane(ui, &mut nodes, active, Jump::Advanced, |ui| {
+                preference_panel(ui, "", "", |ui| super::backups::mount(ui, cx, area.root));
             });
 
             dropdowns.extend(
@@ -368,36 +430,31 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
             );
             let context = cx.clone();
             let mut baseline = initial;
-            let mut last_error: Option<String> = None;
-            let mut failed: Option<Settings> = None;
+            let mut status = tr("preferences_saved_locally_in_settings_archive").to_owned();
+            let mut failed: Option<(Settings, String)> = None;
             // `on_update` only attaches to frames, so watch from an empty one.
-            let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), theme::alpha(theme::surface(), 0)));
+            let watcher = ui.frame(Frame::new(
+                Size::Fill,
+                Size::Px(0.0),
+                theme::alpha(theme::surface(), 0),
+            ));
             ui.on_update(watcher, move |ui, _| {
                 let min = MIN_REQUEST_INTERVAL.as_millis() as u64;
                 let max = MAX_REQUEST_INTERVAL.as_millis() as u64;
-                let Some(interval) = request
+                let interval = request
                     .text()
                     .trim()
                     .parse::<u64>()
                     .ok()
-                    .filter(|n| (min..=max).contains(n))
-                else {
-                    let error = format!("Request spacing must be between {min} and {max} ms.");
-                    if last_error.as_ref() != Some(&error) {
-                        Text::set_text(ui, notice, &error);
-                        last_error = Some(error);
-                    }
-                    return;
-                };
-                let theme_palette = match read_palette(&palette) {
-                    Ok(palette) => palette,
-                    Err(error) => {
-                        if last_error.as_ref() != Some(&error) {
-                            Text::set_text(ui, notice, &error);
-                            last_error = Some(error);
-                        }
-                        return;
-                    }
+                    .filter(|n| (min..=max).contains(n));
+                let palette_draft = read_palette(&palette);
+                // Invalid text in one category must not block changes in another.
+                let validation = if interval.is_none() {
+                    Some(format!(
+                        "Request spacing must be between {min} and {max} ms."
+                    ))
+                } else {
+                    palette_draft.as_ref().err().cloned()
                 };
                 let mut next = Settings {
                     ui_language: selected(&language, UiLanguage::ALL, baseline.ui_language),
@@ -413,14 +470,21 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                         DefaultAddMode::ALL,
                         baseline.default_add_mode,
                     ),
-                    request_interval_ms: interval,
+                    request_interval_ms: interval.unwrap_or(baseline.request_interval_ms),
                     theme_mode: selected(&theme_choice, ThemeMode::ALL, baseline.theme_mode),
-                    custom_theme: custom.is_checked(),
-                    theme_palette,
+                    custom_theme: custom.is_checked()
+                        && (baseline.custom_theme || palette_draft.is_ok()),
+                    theme_palette: palette_draft.unwrap_or(baseline.theme_palette),
                     motion: selected(&motion, MotionPreference::ALL, baseline.motion),
+                    interface_scale: scale.get(),
+                    show_frame_times: baseline.show_frame_times,
                     glass_home_page: glass.is_checked(),
                     use_spotlight_banner_for_home_background: spotlight_background.is_checked(),
                     show_glass_background_accent_tint: accent_tint.is_checked(),
+                    notify_sync_started: started.is_checked(),
+                    notify_sync_complete: complete.is_checked(),
+                    notify_episode_aired: episode.is_checked(),
+                    notify_background_metadata_errors: metadata.is_checked(),
                     show_notification_popups: popups.is_checked(),
                     notification_popup_seconds: selected(
                         &popup_seconds,
@@ -430,23 +494,43 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                     ..baseline.clone()
                 };
                 read_sync_controls(&sync, &periodic, &mut next);
-                if next == baseline || failed.as_ref() == Some(&next) {
-                    return;
-                }
-                match commit(&context, &baseline, &next) {
-                    Ok(_) => {
-                        baseline = next;
-                        last_error = None;
-                        Text::set_text(ui, notice, "Settings saved.");
-                    }
-                    Err(error) => {
-                        // Retry only after the controls change again.
-                        failed = Some(next);
-                        if last_error.as_ref() != Some(&error) {
-                            Text::set_text(ui, notice, &error);
-                            last_error = Some(error);
+                let retry_requested = retry.replace(false);
+                let had_failure = failed.is_some();
+                if next == baseline {
+                    failed = None;
+                } else if retry_requested || failed.as_ref().is_none_or(|(draft, _)| draft != &next) {
+                    match commit(&context, &baseline, &next) {
+                        Ok(_) => {
+                            if baseline.show_notification_popups && !next.show_notification_popups {
+                                context.notifications.dismiss_popup(ui);
+                            }
+                            if baseline.interface_scale != next.interface_scale {
+                                crate::yoru_frontend::apply_interface_scale(ui, next.interface_scale);
+                            }
+                            baseline = next;
+                            failed = None;
                         }
+                        Err(error) => failed = Some((next, error)),
                     }
+                }
+                match (had_failure, failed.is_some()) {
+                    (true, false) => {
+                        ui.clear_children(save_actions);
+                    }
+                    (false, true) => {
+                        let retry = retry.clone();
+                        ui.child_of(save_actions, |ui| {
+                            action(ui, tr("retry_saving_settings"), FIELD_WIDTH, move |_| retry.set(true));
+                        });
+                    }
+                    _ => {}
+                }
+                let message = failed.as_ref().map(|(_, error)| error.as_str())
+                    .or(validation.as_deref())
+                    .unwrap_or_else(|| tr("preferences_saved_locally_in_settings_archive"));
+                if status != message {
+                    Text::set_text(ui, notice, message);
+                    status = message.to_owned();
                 }
             });
             pane(ui, &mut nodes, active, Jump::Shortcuts, |ui| {
@@ -454,9 +538,6 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
             });
             pane(ui, &mut nodes, active, Jump::MangaProviders, |ui| {
                 providers::mount(ui, cx)
-            });
-            pane(ui, &mut nodes, active, Jump::Advanced, |ui| {
-                preference_panel(ui, "", "", |ui| super::backups::mount(ui, cx, area.root));
             });
         });
         category_navigation(ui, cx, area, navigation, nodes, dropdowns);
@@ -554,6 +635,65 @@ pub(super) fn commit(cx: &Context, before: &Settings, after: &Settings) -> Resul
         }
     }
     Ok(changed)
+}
+
+const SCALE_MIN: f32 = 0.8;
+const SCALE_MAX: f32 = 1.5;
+const SCALE_STEP: f32 = 0.05;
+// Dragging only previews the value. It is applied and saved once the slider rests.
+const SCALE_SETTLE: Duration = Duration::from_millis(350);
+
+fn scale_slider(ui: &mut Ui, initial: f32) -> Rc<Cell<f32>> {
+    let fraction = |scale: f32| (scale.clamp(SCALE_MIN, SCALE_MAX) - SCALE_MIN) / (SCALE_MAX - SCALE_MIN);
+    let describe = |scale: f32| format!("{scale:.2}×");
+    let committed = Rc::new(Cell::new(initial));
+    let generation = Rc::new(Cell::new(0u64));
+    let value = theme::text(&describe(initial))
+        .font_size(13.0)
+        .width(Size::Px(56.0))
+        .selectable(false)
+        .build(ui);
+    let settle = {
+        let (committed, generation) = (committed.clone(), generation.clone());
+        move |ui: &mut Ui, scale: f32| {
+            let ticket = generation.get() + 1;
+            generation.set(ticket);
+            let (committed, generation) = (committed.clone(), generation.clone());
+            ui.after(value, SCALE_SETTLE, move |_, _| {
+                if generation.get() == ticket {
+                    committed.set(scale);
+                }
+            });
+        }
+    };
+    let on_change = settle.clone();
+    let slider = Slider::new(260.0)
+        .value(fraction(initial))
+        .style(SliderStyle {
+            track: theme::border(),
+            fill: theme::accent(),
+            knob: theme::foreground(),
+            ..SliderStyle::default()
+        })
+        .on_change(move |ui, position| {
+            let raw = SCALE_MIN + position * (SCALE_MAX - SCALE_MIN);
+            let scale = ((raw / SCALE_STEP).round() * SCALE_STEP).clamp(SCALE_MIN, SCALE_MAX);
+            Text::set_text(ui, value, &describe(scale));
+            on_change(ui, scale);
+        })
+        .build(ui);
+    action(ui, tr("reset_scale"), FIELD_WIDTH, move |ui| {
+        slider.set_value(ui, fraction(1.0));
+        Text::set_text(ui, value, &describe(1.0));
+        settle(ui, 1.0);
+    });
+    committed
+}
+
+fn toggle(ui: &mut Ui, key: &'static str, checked: bool) -> CheckboxHandle {
+    theme::checkbox(tr(key), FIELD_WIDTH)
+        .checked(checked)
+        .build(ui)
 }
 
 fn divider(ui: &mut Ui) {
@@ -686,11 +826,16 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         custom_theme,
         theme_palette,
         motion,
+        interface_scale,
         sync_after_edits,
         periodic_action,
         glass_home_page,
         use_spotlight_banner_for_home_background,
         show_glass_background_accent_tint,
+        notify_sync_started,
+        notify_sync_complete,
+        notify_episode_aired,
+        notify_background_metadata_errors,
         show_notification_popups,
         notification_popup_seconds,
     );

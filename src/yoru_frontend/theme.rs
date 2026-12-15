@@ -3,8 +3,8 @@ use std::cell::Cell;
 use yoru::{
     utils::Color,
     widgets::{
-        ButtonStyle, Checkbox, CheckboxStyle, Dropdown, DropdownStyle, Text, TextInput,
-        TextInputStyle, Tooltip, TooltipStyle,
+        ButtonStyle, Checkbox, CheckboxStyle, Dropdown, DropdownStyle, PasswordInput, Text,
+        TextInput, TextInputStyle, Tooltip, TooltipStyle,
     },
 };
 use zanui::backend::settings::{Settings, ThemeMode, ThemePalette};
@@ -203,6 +203,10 @@ pub(super) fn input(width: f32) -> TextInput {
     TextInput::new(width).style(input_style())
 }
 
+pub(super) fn password_input(width: f32) -> PasswordInput {
+    PasswordInput::new(width).style(input_style())
+}
+
 pub(super) fn checkbox(label: &str, width: f32) -> Checkbox {
     Checkbox::new(label, width).style(CheckboxStyle {
         empty: surface(),
@@ -231,7 +235,6 @@ pub(super) fn dropdown<T: Into<String>>(
         selected_text: foreground(),
         text: foreground(),
         placeholder: muted(),
-        border_color: border(),
         font_size: 13.0,
         height: 34.0,
         ..DropdownStyle::default()

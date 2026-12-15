@@ -19,7 +19,7 @@ use super::super::{
     detail_hero::{metadata, status_name},
     media_id, replace, slot, styled_text_block, title, wrapped,
 };
-use crate::yoru_frontend::theme;
+use crate::yoru_frontend::{i18n::tr, people, row, theme};
 
 pub(in crate::yoru_frontend::catalog) fn install(
     ui: &mut Ui,
@@ -52,7 +52,7 @@ pub(in crate::yoru_frontend::catalog) fn install(
             }
             _ => {
                 if let Some(anchor) = links::context_anchor(event) {
-                    menu(ui, &cx, &page, anchor);
+                    menu(ui, &cx, node, &page, anchor);
                 }
             }
         });
@@ -63,34 +63,55 @@ fn moved(start: Vec2, end: Vec2) -> bool {
     (end - start).abs().max_element() > 4.0
 }
 
-fn menu(ui: &mut Ui, cx: &Context, page: &Rc<AnimePage>, anchor: Area) {
+fn menu(ui: &mut Ui, cx: &Context, node: NodeId, page: &Rc<AnimePage>, anchor: Area) {
     if hidden(cx, page) {
         return;
     }
-    let Some(id) = media_id(page.id) else {
+    let (Some(id), Some(url)) = (media_id(page.id), links::anilist(page)) else {
         return;
     };
-    let manga = page.media_type == Some(MediaKind::Manga);
-    const WIDTH: f32 = 196.0;
-    let rows = if manga { 5.0 } else { 4.0 };
-    let dialog = cx.modals.menu(ui, anchor, Vec2::new(WIDTH, rows * 42.0 + 16.0));
-    dialog.body.add(ui, |ui| {
-        let context = cx.clone();
-        let preview_page = page.clone();
-        action(ui, "Quick preview", WIDTH - 16.0, move |ui| {
-            show(ui, &context, &preview_page)
-        });
-        detail_action(ui, cx, id, WIDTH - 16.0);
-        if manga {
-            let context = cx.clone();
-            action(ui, "Read manga", WIDTH - 16.0, move |ui| {
-                context.navigate(ui, Route::Reader(id))
-            });
-        }
-        if let Some(url) = links::anilist(page) {
-            links::anilist_actions(ui, cx, &url, WIDTH - 16.0);
-        }
-    });
+    #[derive(Clone, Copy)]
+    enum Action {
+        Preview,
+        Navigate(Route),
+        Open,
+        Copy,
+    }
+    let items = [
+        Some(("Quick preview", Action::Preview)),
+        Some(("View details", Action::Navigate(Route::Detail(id)))),
+        (page.media_type == Some(MediaKind::Manga))
+            .then_some(("Read manga", Action::Navigate(Route::Reader(id)))),
+        Some(("View on AniList ↗", Action::Open)),
+        Some(("Copy AniList link", Action::Copy)),
+    ];
+    let context = cx.clone();
+    let page = page.clone();
+    cx.modals.choose_at(
+        ui,
+        node,
+        anchor.pos,
+        196.0,
+        items.into_iter().flatten().map(|(label, _)| label),
+        move |ui, index| match items.into_iter().flatten().nth(index) {
+            Some((_, Action::Preview)) => show(ui, &context, &page),
+            Some((_, Action::Navigate(route))) => context.navigate(ui, route),
+            Some((_, Action::Open)) => {
+                let notifications = context.notifications.clone();
+                links::open_reporting(ui, &context, node, url.clone(), move |ui, message| {
+                    if let Some(message) = message {
+                        notifications.push(ui, "AniList", message);
+                    }
+                });
+            }
+            Some((_, Action::Copy)) => {
+                context
+                    .notifications
+                    .push(ui, "AniList", links::copy_message(&url));
+            }
+            None => (),
+        },
+    );
 }
 
 fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
@@ -113,7 +134,17 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
     let (body, notice) = (body.unwrap(), notice.unwrap());
     let width = dialog.field_width;
     replace(ui, body, |ui| overview(ui, &context, page, width));
-    ui.child_of(dialog.footer, |ui| detail_action(ui, cx, id, 154.0));
+    ui.child_of(dialog.footer, |ui| {
+        row(ui, |ui| {
+            detail_action(ui, cx, id, 154.0);
+            if page.media_type != Some(MediaKind::Manga) {
+                let cx = cx.clone();
+                action(ui, tr("meet_the_characters"), 190.0, move |ui| {
+                    people::open_cast(ui, &cx, id);
+                });
+            }
+        });
+    });
 
     let view = context.clone();
     let mut cached_at = None;

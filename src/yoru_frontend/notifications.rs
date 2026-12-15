@@ -11,7 +11,7 @@ use zanui::backend::settings::{NOTIFICATION_POPUP_SECONDS, Settings};
 
 use crate::yoru_frontend::controls::Button;
 
-use super::{modal, theme};
+use super::{i18n::tr, modal, theme};
 
 const HISTORY_LIMIT: usize = 100;
 const TOAST_HEIGHT: f32 = 106.0;
@@ -61,6 +61,23 @@ impl State {
     }
 }
 
+/// Optional events. Use `Notifications::push` for essential failures and scheduling.
+
+#[derive(Clone, Copy)]
+pub(super) enum Event {
+    EpisodeAired,
+    BackgroundMetadataError,
+}
+
+impl Event {
+    fn enabled(self, settings: &Settings) -> bool {
+        match self {
+            Self::EpisodeAired => settings.notify_episode_aired,
+            Self::BackgroundMetadataError => settings.notify_background_metadata_errors,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Notifications {
     root: NodeId,
@@ -75,6 +92,24 @@ impl Notifications {
             settings,
             state: Rc::default(),
         }
+    }
+
+    #[allow(dead_code)] // Called by the optional event producers.
+    pub(super) fn push_event(
+        &self,
+        ui: &mut Ui,
+        event: Event,
+        title: &str,
+        detail: impl Into<String>,
+    ) {
+        let enabled = event.enabled(&self.settings.borrow());
+        if enabled {
+            self.push(ui, title, detail);
+        }
+    }
+
+    pub(super) fn dismiss_popup(&self, ui: &mut Ui) {
+        self.remove_toast(ui);
     }
 
     pub(super) fn push(&self, ui: &mut Ui, title: &str, detail: impl Into<String>) {
@@ -100,7 +135,7 @@ impl Notifications {
 
     pub(super) fn show_history(&self, ui: &mut Ui, host: &modal::Host, anchor: Area) {
         self.remove_toast(ui);
-        let dialog = host.popover(ui, anchor, "Notifications", Vec2::new(340.0, 360.0));
+        let dialog = host.popover(ui, anchor, tr("notifications"), Vec2::new(340.0, 360.0));
         self.state.borrow_mut().history_view = Some(dialog.clone());
         self.render_history(ui, &dialog);
     }
@@ -136,7 +171,7 @@ impl Notifications {
         dialog.body.clear(ui);
         dialog.body.add(ui, |ui| {
             if state.history.is_empty() {
-                theme::text("No notifications yet")
+                theme::text(tr("no_notifications_yet"))
                     .color(theme::muted())
                     .selectable(false)
                     .build(ui);
@@ -158,7 +193,7 @@ impl Notifications {
                                 if entry.read { title } else { title.bold() }.build(ui);
                                 if !entry.read {
                                     let history = self.clone();
-                                    Button::new("Mark read", 76.0, 25.0)
+                                    Button::new(tr("mark_read"), 92.0, 25.0)
                                         .style(theme::button())
                                         .on_click(move |ui| {
                                             history.state.borrow_mut().mark_read(Some(index));
@@ -191,7 +226,7 @@ impl Notifications {
                     |ui| {
                         if state.unread() != 0 {
                             let history = self.clone();
-                            Button::new("Mark all read", 100.0, 28.0)
+                            Button::new(tr("mark_all_read"), 132.0, 28.0)
                                 .style(theme::button())
                                 .on_click(move |ui| {
                                     history.state.borrow_mut().mark_read(None);
@@ -200,7 +235,7 @@ impl Notifications {
                                 .build(ui);
                         }
                         let history = self.clone();
-                        Button::new("Clear all", 74.0, 28.0)
+                        Button::new(tr("notifications_clear_all"), 110.0, 28.0)
                             .style(theme::button())
                             .on_click(move |ui| history.clear(ui))
                             .build(ui);
@@ -329,6 +364,33 @@ mod tests {
         state.mark_read(None);
         assert_eq!(state.unread(), 0);
         assert_eq!(state.history.len(), HISTORY_LIMIT);
+    }
+
+    #[test]
+    fn optional_events_are_independent_of_each_other_and_toasts() {
+        let events = [
+            Event::EpisodeAired,
+            Event::BackgroundMetadataError,
+        ];
+        let mut settings = Settings::default();
+        assert!(events.iter().all(|event| event.enabled(&settings)));
+        assert_eq!(toast_duration(&settings), None);
+        let disable: [fn(&mut Settings); 2] = [
+            |s| s.notify_episode_aired = false,
+            |s| s.notify_background_metadata_errors = false,
+        ];
+        for (index, disable) in disable.into_iter().enumerate() {
+            settings = Settings {
+                show_notification_popups: true,
+                ..Settings::default()
+            };
+            disable(&mut settings);
+            assert_eq!(
+                events.map(|event| event.enabled(&settings)),
+                std::array::from_fn(|event| event != index)
+            );
+            assert!(toast_duration(&settings).is_some());
+        }
     }
 
     #[test]

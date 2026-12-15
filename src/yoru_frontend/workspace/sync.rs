@@ -1,7 +1,9 @@
 //! App-lifetime scheduling for the same operation used by Account's Sync and Pull.
 
 use super::{Context, LIBRARY_IO, account, completed};
+use crate::yoru_frontend::{Pending, chrome, i18n::tr};
 use std::{
+    collections::VecDeque,
     sync::{LazyLock, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -14,6 +16,46 @@ use zanui::backend::{
 const EDIT_DEBOUNCE: Duration = Duration::from_secs(3);
 const SYNC_COOLDOWN: Duration = Duration::from_secs(3);
 const PERIODIC_INTERVAL: Duration = Duration::from_secs(450);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Progress {
+    Preparing,
+    Verifying,
+    Uploading { current: usize, total: usize },
+    Pulling,
+    Merging,
+}
+
+impl Progress {
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::Preparing => "Preparing AniList lists…".into(),
+            Self::Verifying => "Verifying the AniList account…".into(),
+            Self::Uploading { current, total } => {
+                format!("Checking and uploading edit {current} of {total}…")
+            }
+            Self::Pulling => tr("pulling_anilist_anime_and_manga_pending_local").into(),
+            Self::Merging => "Merging AniList lists with the current catalog…".into(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Event {
+    Started { push: bool },
+    Finished { success: bool, detail: String },
+    ProfileChanged { signed_out: bool },
+}
+
+impl Event {
+    fn visible(&self, settings: &Settings) -> bool {
+        match self {
+            Self::Started { .. } => settings.notify_sync_started,
+            Self::Finished { success: true, .. } => settings.notify_sync_complete,
+            _ => true,
+        }
+    }
+}
 
 static SCHEDULE: LazyLock<Mutex<Schedule>> = LazyLock::new(Default::default);
 static WAKE: Notify = Notify::const_new();
@@ -36,6 +78,9 @@ struct Schedule {
     periodic_due: Option<Instant>,
     not_before: Option<Instant>,
     result: Option<String>,
+    progress: Option<(u32, Progress)>,
+    events: VecDeque<Event>,
+    waker: Option<yoru::Waker>,
 }
 
 impl Schedule {
@@ -95,6 +140,17 @@ impl Schedule {
         Some((owner, due))
     }
 
+    fn event(&mut self, event: Event) {
+        self.events.push_back(event);
+        self.redraw();
+    }
+
+    fn redraw(&self) {
+        if let Some(waker) = &self.waker {
+            waker.request_redraw();
+        }
+    }
+
     fn finished(&mut self, now: Instant) {
         self.not_before = Some(now + SYNC_COOLDOWN);
         self.reset_periodic(now);
@@ -118,8 +174,53 @@ pub(in crate::yoru_frontend) fn start(cx: &Context) {
         Instant::now(),
     );
     state.started = true;
+    state.waker = Some(cx.waker.clone());
     let runtime = cx.runtime.handle().clone();
     cx.runtime.spawn(run(runtime));
+    // Drain on the app's UI thread, not on a route's completion callback.
+    // The rail itself survives page changes and rail-content rebuilds.
+    if let Some(pending) = cx.pending.upgrade() {
+        let cx = cx.clone();
+        let scope = cx.navigation.borrow().rail;
+        pending.borrow_mut().push(Pending {
+            scope,
+            poll: Box::new(move |ui| {
+                let events = std::mem::take(&mut schedule().events);
+                for event in events {
+                    if !event.visible(&cx.settings.borrow()) {
+                        continue;
+                    }
+                    match event {
+                        Event::Started { push } => cx.notifications.push(
+                            ui,
+                            tr("sync_started"),
+                            if push {
+                                tr("uploading_local_edits_then_pulling_your_anilist")
+                            } else {
+                                tr("pulling_anilist_anime_and_manga_pending_local")
+                            },
+                        ),
+                        Event::Finished { success, detail } => cx.notifications.push(
+                            ui,
+                            tr(if success {
+                                "sync_complete"
+                            } else {
+                                "sync_failed"
+                            }),
+                            detail,
+                        ),
+                        Event::ProfileChanged { signed_out } => {
+                            if signed_out {
+                                cx.notifications.clear(ui);
+                            }
+                            chrome::set_profile(ui, &cx, account::current_sidebar_profile());
+                        }
+                    }
+                }
+                false
+            }),
+        });
+    }
 }
 
 /// Call inside the catalog write job after a successful save. Do not call for
@@ -138,9 +239,15 @@ pub(super) fn configure(settings: &Settings) {
     WAKE.notify_one();
 }
 
-// Account calls this while holding ACTIVE, after saving sign-in or before forgetting it.
+// Account calls this while holding ACTIVE after publishing sign-in, or before
+// clearing it (which updates the in-memory identity before awaiting disk I/O).
 pub(super) fn connected(owner: Option<u32>, initial: bool) {
-    schedule().connect(owner, initial, Instant::now());
+    let mut state = schedule();
+    state.connect(owner, initial, Instant::now());
+    state.events.clear();
+    state.event(Event::ProfileChanged {
+        signed_out: owner.is_none(),
+    });
     WAKE.notify_one();
 }
 
@@ -151,14 +258,31 @@ pub(super) fn last_automatic_result(owner: u32) -> Option<String> {
         .flatten()
 }
 
-// Account's manual operations already hold ACTIVE.
-pub(super) async fn manual(owner: u32, push: bool) -> Result<usize, String> {
+pub(super) fn progress(owner: u32) -> Option<Progress> {
+    schedule()
+        .progress
+        .filter(|(id, _)| *id == owner)
+        .map(|(_, progress)| progress)
+}
+
+fn advance(owner: u32, progress: Progress) {
+    let mut state = schedule();
+    state.progress = Some((owner, progress));
+    state.redraw();
+}
+
+// Account's manual operations already hold ACTIVE. Removal stamps, if
+// requested, were queued at the click, not after waiting for this cooldown.
+pub(super) async fn manual(
+    owner: u32,
+    push: bool,
+    restore: account::Removed,
+) -> Result<usize, String> {
     let cooldown = schedule().not_before;
     if let Some(at) = cooldown {
         time::sleep_until(at.into()).await;
     }
-    let result = account::sync_lists(owner, push).await;
-    schedule().finished(Instant::now());
+    let result = perform(owner, push, restore, false).await;
     WAKE.notify_one();
     result
 }
@@ -220,26 +344,54 @@ async fn run_due(runtime: &Handle, owner: u32, due: Due) {
             Ok(true) => (),
             Ok(false) => return,
             Err(error) => {
-                record_result(push, Err(error));
+                report(push, true, &Err(error));
                 return;
             }
         }
     }
-    let result = account::sync_lists(owner, push).await;
-    schedule().finished(Instant::now());
-    record_result(push, result);
+    let _ = perform(owner, push, Default::default(), true).await;
 }
 
-fn record_result(push: bool, result: Result<usize, String>) {
-    let action = if push { "sync" } else { "pull" };
+async fn perform(
+    owner: u32,
+    push: bool,
+    restore: account::Removed,
+    automatic: bool,
+) -> Result<usize, String> {
+    advance(owner, Progress::Preparing);
+    schedule().event(Event::Started { push });
+    let result =
+        account::sync_lists(owner, push, restore, |progress| advance(owner, progress)).await;
+    schedule().finished(Instant::now());
+    report(push, automatic, &result);
+    result
+}
+
+fn report(push: bool, automatic: bool, result: &Result<usize, String>) {
+    let action = match (automatic, push) {
+        (true, true) => "Automatic sync",
+        (true, false) => "Automatic pull",
+        (false, true) => "Sync",
+        (false, false) => "Pull",
+    };
     let message = match result {
-        Ok(count) => format!("Automatic {action} complete · {count} AniList entries received."),
+        Ok(count) => format!("{action} complete · {count} AniList entries received."),
         Err(error) => {
-            log::warn!("Automatic AniList {action} failed: {error}");
-            format!("Automatic {action} failed: {error}")
+            if automatic {
+                log::warn!("{action} failed: {error}");
+            }
+            format!("{action} failed: {error}")
         }
     };
-    schedule().result = Some(message);
+    let mut state = schedule();
+    state.progress = None;
+    if automatic {
+        state.result = Some(message.clone());
+    }
+    state.event(Event::Finished {
+        success: result.is_ok(),
+        detail: message,
+    });
 }
 
 #[cfg(test)]

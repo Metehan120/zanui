@@ -11,7 +11,7 @@ use zanui::backend::library::{Entry, Library, ListStatus};
 
 use super::{
     Shelf, check_current, edit_entry, entry_title, optional_total, progress_unit, progress_value,
-    total_text,
+    reaches_total, total_text,
 };
 use crate::yoru_frontend::{
     Context, accent,
@@ -91,6 +91,7 @@ impl Editor {
             )
             .build(ui);
             dialog.track_dropdown(&status);
+            let status = Rc::new(status);
             let progress = field(
                 ui,
                 width,
@@ -106,6 +107,41 @@ impl Editor {
                     &entry.volume_progress.to_string(),
                     false,
                 )
+            });
+            let completed = ListStatus::ALL
+                .iter()
+                .position(|&status| status == ListStatus::Completed)
+                .unwrap();
+            let progress_total = entry.progress_total();
+            let volume_total = entry.volumes;
+            let progress_field = progress.clone();
+            let volume_field = volume.clone();
+            let total_field = total.clone();
+            let volumes_field = volumes.clone();
+            status.set_on_change(move |ui, selected| {
+                if selected != completed {
+                    return;
+                }
+                if let Some(max) = known_total(total_field.as_ref(), progress_total) {
+                    progress_field.set_text(ui, &max.to_string());
+                }
+                if let Some(field) = &volume_field
+                    && let Some(max) = known_total(volumes_field.as_ref(), volume_total)
+                {
+                    field.set_text(ui, &max.to_string());
+                }
+            });
+            // The dropdown owns a callback with the progress handle; don't retain it back.
+            let dropdown = Rc::downgrade(&status);
+            let total_field = total.clone();
+            progress.set_on_change(move |ui, text| {
+                let total = known_total(total_field.as_ref(), progress_total);
+                if let Ok(value) = progress_value(text, total, "Progress")
+                    && reaches_total(total, value)
+                    && let Some(status) = dropdown.upgrade()
+                {
+                    status.set_selected(ui, Some(completed));
+                }
             });
             let score = field(
                 ui,
@@ -295,6 +331,16 @@ impl Editor {
                 }
             },
         );
+    }
+}
+
+fn known_total(field: Option<&TextInputHandle>, stored: Option<u32>) -> Option<u32> {
+    match field {
+        Some(field) => optional_total(&field.text(), "Total")
+            .ok()
+            .flatten()
+            .map(|n| n as u32),
+        None => stored.filter(|&total| total > 0),
     }
 }
 

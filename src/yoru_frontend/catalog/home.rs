@@ -295,12 +295,20 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                     calendar::mount(ui, &calendar_context, node);
                 }
             });
-            cx.refresh_action(ui, move |ui| {
-                reload_library(ui);
-                for shelf in &shelves {
-                    shelf.load(ui, true);
-                }
-            });
+            let loading = shelves
+                .iter()
+                .map(|shelf| shelf.busy.clone())
+                .collect::<Vec<_>>();
+            cx.refresh_action(
+                ui,
+                move || loading.iter().any(|busy| busy.get()),
+                move |ui| {
+                    reload_library(ui);
+                    for shelf in &shelves {
+                        shelf.load(ui, true);
+                    }
+                },
+            );
         });
     });
 }
@@ -495,6 +503,12 @@ impl Shelf {
                 }
                 Update::Finished(Err(error)) => {
                     shelf.busy.set(false);
+                    shelf.cx.notifications.push_event(
+                        ui,
+                        crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
+                        "AniList",
+                        error.to_string(),
+                    );
                     if shelf.loaded_at.get().is_none() {
                         shelf.rail.viewport.clear(ui);
                         shelf.rail.set_height(ui, 0.0);
@@ -1105,10 +1119,7 @@ fn spotlight_panel(cx: &Context) -> Frame {
     let glass = cx.settings.borrow().glass_home_page;
     panel(Size::Fill, Size::Auto, panel_fill(cx))
         .radius(if glass { 12 } else { 16 })
-        .border(
-            1.0,
-            theme::border(),
-        )
+        .border(1.0, theme::border())
         .clip(true)
 }
 

@@ -83,7 +83,67 @@ pub(super) struct Release {
     pub(super) browse_back: Option<Box<Browse>>,
 }
 
-pub(super) async fn providers() -> Result<Browse, String> {
+#[derive(Clone)]
+pub(super) enum Request {
+    Providers,
+    Search(Choice, String, bool),
+    Releases(Choice, Choice),
+    Resolve(Choice, Choice, Arc<[Choice]>, Choice),
+    Resume(OnlineResume, bool),
+}
+
+impl Request {
+    pub(super) fn caption(&self) -> &'static str {
+        super::tr(match self {
+            Self::Providers => "manga_plugins_loading",
+            Self::Search(..) => "online_reader_searching",
+            Self::Releases(..) => "online_reader_loading_chapters",
+            Self::Resolve(..) => "online_reader_resolving_pages",
+            Self::Resume(..) => "online_reader_resuming",
+        })
+    }
+
+    pub(super) async fn run(self) -> Result<Browse, String> {
+        match self {
+            Self::Providers => providers().await,
+            Self::Search(provider, query, filter) => search(provider, query, filter).await,
+            Self::Releases(provider, title) => releases(provider, title).await,
+            Self::Resolve(provider, title, chapters, chapter) => {
+                resolve(provider, title, chapters, chapter).await
+            }
+            Self::Resume(saved, filter) => resume(saved, filter).await,
+        }
+    }
+}
+
+impl Release {
+    pub(super) fn adjacent(&self, forward: bool) -> Option<Request> {
+        let Some(Browse::Chapters {
+            provider,
+            title,
+            chapters,
+        }) = self.browse_back.as_deref()
+        else {
+            return None;
+        };
+        let index = chapters
+            .iter()
+            .position(|row| row.id == self.target.chapter_id)?;
+        let index = if forward {
+            index + 1
+        } else {
+            index.checked_sub(1)?
+        };
+        Some(Request::Resolve(
+            provider.clone(),
+            title.clone(),
+            chapters.clone(),
+            chapters.get(index)?.clone(),
+        ))
+    }
+}
+
+async fn providers() -> Result<Browse, String> {
     blocking(|| {
         let choices = PluginStore::open()?
             .list()
@@ -148,23 +208,30 @@ pub(super) async fn resolve(
 pub(super) async fn resume(saved: OnlineResume, all_ages_only: bool) -> Result<Browse, String> {
     let plugin = verified(&saved.provider_id).await?;
     // A bookmark never bypasses current verification or the catalog filter.
-    let title = titles(&plugin, &saved.title, all_ages_only)
-        .await?
-        .iter()
-        .find(|row| row.id == saved.title_id)
-        .cloned()
-        .ok_or("The saved title is no longer available with the current catalog filter")?;
+    let titles = titles(&plugin, &saved.title, all_ages_only).await?;
+    let title = saved_choice(
+        &titles,
+        &saved.title_id,
+        "online_reader_saved_title_unavailable",
+    )?;
     let chapters = chapters(&plugin, &title.id).await?;
-    let chapter = chapters
-        .iter()
-        .find(|row| row.id == saved.chapter_id)
-        .cloned()
-        .ok_or("The saved release is no longer available")?;
+    let chapter = saved_choice(
+        &chapters,
+        &saved.chapter_id,
+        "online_reader_saved_chapter_missing",
+    )?;
     let provider = Choice {
         id: saved.provider_id,
         label: plugin.manifest().name.clone(),
     };
     resolve_with(&plugin, provider, title, chapters, chapter).await
+}
+
+fn saved_choice(rows: &[Choice], id: &str, missing: &'static str) -> Result<Choice, String> {
+    rows.iter()
+        .find(|row| row.id == id)
+        .cloned()
+        .ok_or_else(|| super::tr(missing).to_owned())
 }
 
 async fn titles(

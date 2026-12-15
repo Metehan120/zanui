@@ -5,18 +5,19 @@ use std::{
 };
 
 use yoru::{
-    NodeId, Ui,
+    HookId, NodeId, Ui,
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
     utils::{Area, Color, Size, Vec2},
-    widgets::{ButtonStyle, DropdownHandle, ScrollArea, ScrollAreaHandle},
+    widgets::{
+        ButtonStyle, DropdownHandle, Menu, MenuHandle, MenuStyle, Modal, ModalHandle, ModalStyle,
+        ScrollArea, ScrollAreaHandle,
+    },
 };
-
-use zanui::backend::settings::{MotionPreference, Settings};
 
 use crate::yoru_frontend::controls::Button;
 
-use super::{CLEAR, accent, motion};
+use super::{CLEAR, accent};
 
 const WIDTH: f32 = 460.0;
 const MARGIN: f32 = 12.0;
@@ -24,6 +25,8 @@ const DANGER: Color = Color::rgb(245, 115, 115);
 /// Where a fitted panel waits, laid out but out of sight, until it has been measured.
 const PARKED: Vec2 = Vec2::new(-20000.0, -20000.0);
 const SCRIM: Color = Color::rgba(0, 0, 0, 96);
+// Above page motion, below the dropdowns that dialogs can open.
+const LAYER: u16 = 96;
 
 #[derive(Clone, Copy)]
 enum Presentation {
@@ -50,18 +53,43 @@ impl Presentation {
 pub(super) struct Host {
     root: NodeId,
     active: Rc<RefCell<Option<Dialog>>>,
-    settings: Option<Rc<RefCell<Settings>>>,
+    choices: Rc<RefCell<Option<MenuHandle>>>,
 }
 
 #[derive(Clone)]
 pub(super) struct Dialog {
-    root: NodeId,
+    surface: Surface,
+    layout: Option<HookId>,
     pub(super) body: ScrollAreaHandle,
     pub(super) footer: NodeId,
     pub(super) leading: Option<NodeId>,
     pub(super) field_width: f32,
     pub(super) busy: Rc<Cell<bool>>,
     dropdown: Rc<RefCell<Option<DropdownHandle>>>,
+}
+
+#[derive(Clone)]
+enum Surface {
+    Native(ModalHandle),
+    Positioned(NodeId),
+}
+
+impl Surface {
+    fn root(&self) -> NodeId {
+        match self {
+            Self::Native(handle) => handle.root,
+            Self::Positioned(root) => *root,
+        }
+    }
+
+    fn remove(self, ui: &mut Ui) {
+        match self {
+            Self::Native(handle) => handle.remove(ui),
+            Self::Positioned(root) => {
+                ui.remove_element(root);
+            }
+        }
+    }
 }
 
 impl Dialog {
@@ -75,20 +103,29 @@ impl Host {
         Self {
             root,
             active: Rc::default(),
-            settings: None,
+            choices: Rc::default(),
         }
-    }
-
-    pub(super) fn with_settings(mut self, settings: Rc<RefCell<Settings>>) -> Self {
-        self.settings = Some(settings);
-        self
     }
 
     pub(super) fn is_open(&self) -> bool {
         self.active.borrow().is_some()
+            || self
+                .choices
+                .borrow()
+                .as_ref()
+                .is_some_and(MenuHandle::is_open)
     }
 
     pub(super) fn cancel(&self, ui: &mut Ui) {
+        if self
+            .choices
+            .borrow()
+            .as_ref()
+            .is_some_and(MenuHandle::is_open)
+        {
+            self.close(ui);
+            return;
+        }
         let can_close = self.active.borrow().as_ref().is_some_and(|dialog| {
             !dialog.busy.get()
                 && !dialog
@@ -103,13 +140,19 @@ impl Host {
     }
 
     pub(super) fn close(&self, ui: &mut Ui) {
+        if let Some(menu) = self.choices.borrow_mut().take() {
+            menu.close(ui);
+        }
         let dialog = self.active.borrow_mut().take();
         if let Some(dialog) = dialog {
             if let Some(dropdown) = dialog.dropdown.borrow_mut().take() {
                 dropdown.close(ui);
             }
+            if let Some(layout) = dialog.layout {
+                ui.remove_on_layout(layout);
+            }
             ui.blur();
-            ui.remove_element(dialog.root);
+            dialog.surface.remove(ui);
         }
     }
 
@@ -155,6 +198,85 @@ impl Host {
         self.present(ui, Some(anchor), title, size, Presentation::Standard)
     }
 
+    /// A native menu for plain choices. Custom content still uses `menu`.
+    pub(super) fn choose<const N: usize>(
+        &self,
+        ui: &mut Ui,
+        anchor: NodeId,
+        width: f32,
+        labels: [&str; N],
+        select: impl FnMut(&mut Ui, usize) + 'static,
+    ) {
+        self.choose_from(ui, anchor, None, width, labels, select);
+    }
+
+    pub(super) fn choose_at<'a>(
+        &self,
+        ui: &mut Ui,
+        anchor: NodeId,
+        point: Vec2,
+        width: f32,
+        labels: impl IntoIterator<Item = &'a str>,
+        select: impl FnMut(&mut Ui, usize) + 'static,
+    ) {
+        self.choose_from(ui, anchor, Some(point), width, labels, select);
+    }
+
+    fn choose_from<'a>(
+        &self,
+        ui: &mut Ui,
+        anchor: NodeId,
+        point: Option<Vec2>,
+        width: f32,
+        labels: impl IntoIterator<Item = &'a str>,
+        select: impl FnMut(&mut Ui, usize) + 'static,
+    ) {
+        self.close(ui);
+        ui.blur();
+        let menu = labels
+            .into_iter()
+            .fold(Menu::new(width.min(ui.window_size().x())), Menu::item)
+            .style(MenuStyle {
+                background: opaque_surface(),
+                hover: theme::control_hover(),
+                text: theme::foreground(),
+                border_color: theme::border(),
+                font_size: 14.0,
+                item_height: 38.0,
+                ..MenuStyle::default()
+            })
+            .on_select(select)
+            .build();
+        if let Some(point) = point {
+            menu.open_at(ui, point);
+        } else {
+            menu.open_below(ui, anchor);
+        }
+        if !menu.is_open() {
+            return;
+        }
+        *self.choices.borrow_mut() = Some(menu.clone());
+        // The native menu owns a separate root and closes itself on outside clicks.
+        let active = Rc::downgrade(&self.choices);
+        let hook = Rc::new(Cell::new(None));
+        let remove = hook.clone();
+        hook.set(Some(ui.add_on_draw(move |ui| {
+            if menu.is_open() && ui.root_of(anchor).is_some() {
+                return;
+            }
+            menu.close(ui);
+            if let Some(active) = active.upgrade() {
+                let mut active = active.borrow_mut();
+                if active.as_ref().is_some_and(|menu| !menu.is_open()) {
+                    active.take();
+                }
+            }
+            if let Some(hook) = remove.take() {
+                ui.remove_on_draw(hook);
+            }
+        })));
+    }
+
     pub(super) fn menu(&self, ui: &mut Ui, anchor: Area, size: Vec2) -> Dialog {
         self.present(ui, Some(anchor), "", size, Presentation::Menu)
     }
@@ -189,12 +311,7 @@ impl Host {
         let menu = matches!(presentation, Presentation::Menu);
         let page = matches!(presentation, Presentation::Page);
         let fit = !palette && !page;
-        // The setup page swaps steps in place, so it never fades or slides in.
-        let animate = !page
-            && !self
-            .settings
-            .as_ref()
-            .is_some_and(|settings| settings.borrow().motion == MotionPreference::Reduced);
+
         let scrim = if page {
             theme::background()
         } else if anchor.is_some() {
@@ -202,204 +319,193 @@ impl Host {
         } else {
             SCRIM
         };
-        let progress = Rc::new(Cell::new(if animate { 0.0 } else { 1.0 }));
-        let mut dialog = None;
-        ui.child_of(self.root, |ui| {
-            let mut backdrop =
-                Frame::new(Size::Fill, Size::Fill, if animate { CLEAR } else { scrim })
-                    .block_input(true);
-            // Above the page motion veil, below Yoru’s own dropdown popups.
-            backdrop.geometry.layer = 96;
-            let host = self.clone();
-            backdrop.set_on_click(move |ui, _| host.cancel(ui));
-            let root = ui.frame(backdrop);
-            ui.child_of(root, |ui| {
-                let panel = ui.frame(
-                    Frame::new(
-                        Size::Px(area.size.x()),
-                        Size::Px(area.size.y()),
-                        opaque_surface(),
-                    )
-                    .at(if fit {
-                        PARKED
-                    } else {
-                        entrance_position(area, window, progress.get())
-                    })
-                    .radius(if menu {
-                        8
-                    } else if page {
-                        24
-                    } else if anchor.is_some() {
-                        12
-                    } else {
-                        16
-                    })
-                    .border(1.0, theme::border())
-                    .shadow(Vec2::new(0.0, 6.0), 20.0, Color::rgba(0, 0, 0, 48))
-                    .block_input(true),
-                );
-                ui.child_of(panel, |ui| {
-                    ui.stack(
-                        StackLayout::vertical(Size::Fill, Size::Fill)
-                            .padding(if menu {
-                                8.0
-                            } else if page {
-                                28.0
-                            } else {
-                                16.0
-                            })
-                            .gap(if menu { 0.0 } else { 10.0 }),
-                        |ui| {
-                            if !menu && !page {
-                                ui.stack(
-                                    StackLayout::horizontal(Size::Fill, Size::Auto)
-                                        .align(Align::Center)
-                                        .gap(12.0),
-                                    |ui| {
-                                        theme::text(title)
-                                            .font_size(19.0)
-                                            .width(Size::Fill)
-                                            .max_lines(1)
-                                            .ellipsis()
-                                            .selectable(false)
-                                            .build(ui);
-                                        let host = self.clone();
-                                        Button::new(
-                                            if palette { "Esc" } else { "×" },
-                                            if palette { 40.0 } else { 28.0 },
-                                            30.0,
-                                        )
-                                        .style(if palette {
-                                            theme::button()
-                                        } else {
-                                            close_style()
-                                        })
-                                        .on_click(move |ui| host.cancel(ui))
-                                        .build(ui);
-                                    },
-                                );
-                            }
-                            let leading = if palette || page {
-                                Some(
-                                    ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {}),
-                                )
-                            } else {
-                                if !menu {
-                                    divider(ui);
-                                }
-                                None
-                            };
-                            let body = ScrollArea::new(Size::Fill, Size::Fill)
-                                .padding(Padding {
-                                    right: if palette {
-                                        4.0
-                                    } else if menu || fit {
-                                        0.0
-                                    } else {
-                                        12.0
-                                    },
-                                    ..Padding::ZERO
-                                })
-                                .gap(if palette || menu { 4.0 } else { 8.0 })
-                                .scroll_bar(true)
-                                .build(ui, |_| {});
-                            if !menu {
-                                divider(ui);
-                            }
-                            let footer = ui.stack(
-                                StackLayout::vertical(Size::Fill, Size::Auto).gap(7.0),
-                                |_| {},
-                            );
-                            dialog = Some(Dialog {
-                                root,
-                                body,
-                                footer,
-                                leading,
-                                field_width: (area.size.x()
-                                    - if page {
-                                        68.0
-                                    } else if palette {
-                                        32.0
-                                    } else {
-                                        44.0
-                                    })
-                                    .max(1.0),
-                                busy: Rc::default(),
-                                dropdown: Rc::default(),
-                            });
-                        },
+        let native = anchor.is_none() && !palette;
+        let width = Size::Px(area.size.x());
+        let height = Size::Px(area.size.y());
+        let radius = if menu {
+            8
+        } else if page {
+            24
+        } else if anchor.is_some() {
+            12
+        } else {
+            16
+        };
+        let shadow = Color::rgba(0, 0, 0, 48);
+        let (surface, panel) = if native {
+            let modal = Modal::new(width, height)
+                .style(ModalStyle {
+                    backdrop: scrim,
+                    card: opaque_surface(),
+                    border_color: theme::border(),
+                    border_width: 1.0,
+                    radius,
+                    shadow,
+                })
+                .layer(LAYER)
+                .open(true)
+                // The host must be able to veto dismissal for busy dialogs and open dropdowns.
+                .close_on_backdrop(false)
+                .close_on_escape(false)
+                .build(ui, |_| {});
+            let card = modal.card;
+            (Surface::Native(modal), card)
+        } else {
+            // Native Modal centers its card; anchored panels and the palette need custom placement.
+            let mut backdrop = Frame::new(Size::Fill, Size::Fill, scrim).block_input(true);
+            backdrop.geometry.layer = LAYER;
+            let mut nodes = None;
+            ui.child_of(self.root, |ui| {
+                let root = ui.frame(backdrop);
+                ui.child_of(root, |ui| {
+                    let panel = ui.frame(
+                        Frame::new(width, height, opaque_surface())
+                            .at(if fit { PARKED } else { area.pos })
+                            .radius(radius)
+                            .border(1.0, theme::border())
+                            .shadow(Vec2::new(0.0, 6.0), 20.0, shadow)
+                            .block_input(true),
                     );
-                });
-                let mut last = (window, progress.get());
-                let fitted = Rc::new(Cell::new(size.y()));
-                let mut settled = !fit;
-                let mut placed = !fit;
-                let mut frames = 0_u8;
-                let body_node = dialog.as_ref().map(|dialog: &Dialog| dialog.body.root);
-                if animate {
-                    motion::modal(
-                        ui,
-                        panel,
-                        root,
-                        scrim,
-                        progress.clone(),
-                        self.settings.clone(),
-                    );
-                }
-                ui.on_update(panel, move |ui, id| {
-                    if fit
-                        && let Some(body) = body_node
-                        && let Some(frame) = ui.frame_mut(body)
-                    {
-                        let geometry = frame.geometry;
-                        drop(frame);
-                        let viewport = geometry.size.y();
-                        if viewport > 0.0 && geometry.content.y() > 0.0 {
-                            let want = (fitted.get() - viewport + geometry.content.y())
-                                .clamp(1.0, if menu { ui.window_size().y() * 0.9 } else { size.y() });
-                            if (want - fitted.get()).abs() > 0.5 {
-                                fitted.set(want);
-                                last.0 = Vec2::ZERO;
-                            } else {
-                                settled = true;
-                            }
-                        }
-                    }
-                    // Stay hidden until the first measurement so the panel never flashes at full size.
-                    frames = frames.saturating_add(1);
-                    if !settled && frames > 4 {
-                        settled = true;
-                    }
-                    // A hidden frame is never laid out, so the panel waits off-screen instead.
-                    if settled && !placed {
-                        placed = true;
-                        last.0 = Vec2::ZERO;
-                    }
-                    if !placed {
-                        return;
-                    }
-                    let next = (ui.window_size(), progress.get());
-                    if last == next {
-                        return;
-                    }
-                    last = next;
-                    let (window, progress) = next;
-                    let area = presentation.position(window, anchor, Vec2::new(size.x(), fitted.get()));
-                    if let Some(mut panel) = ui.frame_mut(id) {
-                        panel.geometry.offset = entrance_position(area, window, progress);
-                        panel.geometry.set_px(area.size.x(), area.size.y());
-                    }
+                    nodes = Some((Surface::Positioned(root), panel));
                 });
             });
+            nodes.expect("modal host exists")
+        };
+        let root = surface.root();
+        let host = self.clone();
+        if let Some(mut backdrop) = ui.frame_mut(root) {
+            backdrop.set_on_click(move |ui, _| host.cancel(ui));
+        }
+        let mut dialog = None;
+        ui.child_of(panel, |ui| {
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Fill)
+                    .padding(if menu {
+                        8.0
+                    } else if page {
+                        28.0
+                    } else {
+                        16.0
+                    })
+                    .gap(if menu { 0.0 } else { 10.0 }),
+                |ui| {
+                    if !menu && !page {
+                        ui.stack(
+                            StackLayout::horizontal(Size::Fill, Size::Auto)
+                                .align(Align::Center)
+                                .gap(12.0),
+                            |ui| {
+                                theme::text(title)
+                                    .font_size(19.0)
+                                    .width(Size::Fill)
+                                    .max_lines(1)
+                                    .ellipsis()
+                                    .selectable(false)
+                                    .build(ui);
+                                let host = self.clone();
+                                Button::new(
+                                    if palette { "Esc" } else { "×" },
+                                    if palette { 40.0 } else { 28.0 },
+                                    30.0,
+                                )
+                                .style(if palette {
+                                    theme::button()
+                                } else {
+                                    close_style()
+                                })
+                                .on_click(move |ui| host.cancel(ui))
+                                .build(ui);
+                            },
+                        );
+                    }
+                    let leading = if palette || page {
+                        Some(ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {}))
+                    } else {
+                        if !menu {
+                            divider(ui);
+                        }
+                        None
+                    };
+                    let body = ScrollArea::new(Size::Fill, Size::Fill)
+                        .padding(Padding {
+                            right: if palette {
+                                4.0
+                            } else if menu || fit {
+                                0.0
+                            } else {
+                                12.0
+                            },
+                            ..Padding::ZERO
+                        })
+                        .gap(if palette || menu { 4.0 } else { 8.0 })
+                        .scroll_bar(true)
+                        .build(ui, |_| {});
+                    if !menu {
+                        divider(ui);
+                    }
+                    let footer = ui.stack(
+                        StackLayout::vertical(Size::Fill, Size::Auto).gap(7.0),
+                        |_| {},
+                    );
+                    dialog = Some(Dialog {
+                        surface: surface.clone(),
+                        layout: None,
+                        body,
+                        footer,
+                        leading,
+                        field_width: (area.size.x()
+                            - if page {
+                                68.0
+                            } else if palette {
+                                32.0
+                            } else {
+                                44.0
+                            })
+                        .max(1.0),
+                        busy: Rc::default(),
+                        dropdown: Rc::default(),
+                    });
+                },
+            );
         });
-        let dialog = dialog.expect("modal host exists");
+        let mut dialog = dialog.expect("modal card exists");
+        let body = dialog.body.root;
+        let mut fitted = size.y();
+        dialog.layout = Some(ui.add_on_layout(move |ui| {
+            let window = ui.window_size();
+            let measured = if fit {
+                ui.frame_mut(body).map(|body| body.geometry)
+            } else {
+                None
+            };
+            let Some(mut panel) = ui.frame_mut(panel) else {
+                return;
+            };
+            if let Some(body) = measured
+                && body.size.y() > 0.0
+                && body.content.y() > 0.0
+            {
+                let max = if menu { window.y() * 0.9 } else { size.y() };
+                let want = (panel.geometry.size.y() - body.size.y() + body.content.y())
+                    .clamp(1.0, max.max(1.0));
+                if (want - fitted).abs() > 0.5 {
+                    fitted = want;
+                }
+            }
+            let area = presentation.position(window, anchor, Vec2::new(size.x(), fitted));
+            // Only dirty layout when dimensions or placement really change.
+            if panel.geometry.width != Size::Px(area.size.x())
+                || panel.geometry.height != Size::Px(area.size.y())
+            {
+                panel.geometry.set_px(area.size.x(), area.size.y());
+            }
+            if !native && panel.geometry.offset != area.pos {
+                panel.geometry.offset = area.pos;
+            }
+        }));
         *self.active.borrow_mut() = Some(dialog.clone());
         dialog
     }
-}
-
-fn entrance_position(area: Area, window: Vec2, progress: f32) -> Vec2 {
-    area.pos + motion::modal_offset(progress, window.y() - area.end().y() - MARGIN)
 }
 
 fn placement(window: Vec2, anchor: Option<Area>, size: Vec2) -> Area {

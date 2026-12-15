@@ -20,8 +20,8 @@ use yoru::{
     NodeId, Ui,
     layout::StackLayout,
     raw_elements::frame::Frame,
-    utils::{Area, Color, Size, Vec2},
-    widgets::ScrollAreaHandle,
+    utils::{Color, Size, Vec2},
+    widgets::{Panel, ScrollAreaHandle},
 };
 use zanui::backend::{
     cache::{AnimePage, MediaKind, storage::now},
@@ -86,16 +86,20 @@ struct Screen {
     area: ScrollAreaHandle,
     shelf: Shelf,
     filters: Rc<RefCell<collection::Filters>>,
+    loading: Rc<Cell<bool>>,
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle, shelf: Shelf) {
-    Screen {
+    let screen = Screen {
         cx: cx.clone(),
         area,
         shelf,
         filters: Default::default(),
-    }
-    .load(ui);
+        loading: Rc::default(),
+    };
+    screen.load(ui);
+    let loading = screen.loading.clone();
+    cx.refresh_action(ui, move || loading.get(), move |ui| screen.load(ui));
 }
 
 impl Screen {
@@ -122,6 +126,9 @@ impl Screen {
     }
 
     fn load(&self, ui: &mut Ui) {
+        if self.loading.replace(true) {
+            return;
+        }
         self.show(ui, |ui| label(ui, "Opening your local library…"));
         let shelf = self.shelf;
         let screen = self.clone();
@@ -131,39 +138,49 @@ impl Screen {
             &self.cx,
             self.area.root,
             move || shelf.load(),
-            move |ui, result| match result {
-                Ok(library) => {
-                    screen.list(ui, library, "");
-                    if shelf == Shelf::Catalog {
-                        let area = screen.area;
-                        let filters = Rc::downgrade(&screen.filters);
-                        crate::yoru_frontend::jumps::register(
-                            ui,
-                            &screen.cx,
-                            crate::yoru_frontend::jumps::Jump::MyLists,
-                            area.root,
-                            move |ui, cx| {
-                                if let Some(filters) = filters.upgrade() {
-                                    Screen {
-                                        cx: cx.clone(),
-                                        area,
-                                        shelf,
-                                        filters,
-                                    }
-                                    .open_my_lists(ui);
-                                }
-                            },
-                        );
-                    }
-                }
-                Err(error) => screen.show(ui, |ui| {
-                    label(ui, &error);
-                    label(ui, "No changes were made to your library.");
-                    let screen = screen.clone();
-                    action(ui, "Retry", 90.0, move |ui| screen.load(ui));
-                }),
+            move |ui, result| {
+                screen.loading.set(false);
+                screen.loaded(ui, result);
             },
         );
+    }
+
+    fn loaded(&self, ui: &mut Ui, result: Result<Library, String>) {
+        match result {
+            Ok(library) => {
+                self.list(ui, library, "");
+                let shelf = self.shelf;
+                if shelf == Shelf::Catalog {
+                    let area = self.area;
+                    let filters = Rc::downgrade(&self.filters);
+                    let loading = self.loading.clone();
+                    crate::yoru_frontend::jumps::register(
+                        ui,
+                        &self.cx,
+                        crate::yoru_frontend::jumps::Jump::MyLists,
+                        area.root,
+                        move |ui, cx| {
+                            if let Some(filters) = filters.upgrade() {
+                                Screen {
+                                    cx: cx.clone(),
+                                    area,
+                                    shelf,
+                                    filters,
+                                    loading: loading.clone(),
+                                }
+                                .open_my_lists(ui);
+                            }
+                        },
+                    );
+                }
+            }
+            Err(error) => self.show(ui, |ui| {
+                label(ui, &error);
+                label(ui, "No changes were made to your library.");
+                let screen = self.clone();
+                action(ui, "Retry", 90.0, move |ui| screen.load(ui));
+            }),
+        }
     }
 
     fn link(&self, ui: &mut Ui, title: &str, route: impl Fn() -> Route + 'static) {
@@ -272,19 +289,17 @@ pub(super) fn panel(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
 }
 
 pub(super) fn surface(ui: &mut Ui, height: Size, padding: f32, body: impl FnOnce(&mut Ui)) {
-    let surface = ui.frame(
-        Frame::new(Size::Fill, height, theme::surface())
-            .radius(10)
-            .border(1.0, theme::border()),
-    );
-    ui.child_of(surface, |ui| {
-        ui.stack(
-            StackLayout::vertical(Size::Fill, Size::Auto)
-                .padding(padding)
-                .gap(6.0),
-            body,
-        );
-    });
+    Panel::new(Size::Fill, height, theme::surface())
+        .radius(10)
+        .border(1.0, theme::border())
+        .build(ui, |ui| {
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto)
+                    .padding(padding)
+                    .gap(6.0),
+                body,
+            );
+        });
 }
 
 pub(super) fn caption(ui: &mut Ui, text: &str) {
@@ -412,50 +427,53 @@ fn detail_edit(
         },
     );
     ui.child_of(controls.quick, |ui| {
-        ui.stack(StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0), |ui| {
-            theme::text(tr("your_rating"))
+        ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
+            |ui| {
+                theme::text(tr("your_rating"))
+                    .font_size(12.0)
+                    .color(theme::muted())
+                    .build(ui);
+                let change = detail_change(cx, controls, page, id);
+                let cx_for_rating = cx.clone();
+                let rating = theme::input(68.0)
+                    .on_submit(move |ui, value| {
+                        if let Ok(score) = value.trim().parse::<f32>()
+                            && (0.0..=10.0).contains(&score)
+                        {
+                            change(ui, DetailEdit::Score((score * 10.0).round() / 10.0));
+                        } else {
+                            cx_for_rating.notifications.push(
+                                ui,
+                                tr("your_rating"),
+                                "Enter a rating from 0 to 10.",
+                            );
+                        }
+                    })
+                    .build(ui);
+                rating.set_text(ui, &format!("{:.1}", entry.score));
+                let unit = if manga { "ch." } else { "ep." };
+                theme::text(&format!(
+                    "{} {unit}",
+                    count(entry.progress, entry.progress_total())
+                ))
                 .font_size(12.0)
                 .color(theme::muted())
                 .build(ui);
-            let change = detail_change(cx, controls, page, id);
-            let cx_for_rating = cx.clone();
-            let rating = theme::input(68.0)
-                .on_submit(move |ui, value| {
-                    if let Ok(score) = value.trim().parse::<f32>()
-                        && (0.0..=10.0).contains(&score)
-                    {
-                        change(ui, DetailEdit::Score((score * 10.0).round() / 10.0));
+                for (step, sign) in [(ProgressStep::Back, "−"), (ProgressStep::Forward, "+")] {
+                    let label = format!("{sign}1 {unit}");
+                    let button = action_button(&label, 62.0);
+                    if step.next(entry).is_some() {
+                        let change = detail_change(cx, controls, page, id);
+                        button
+                            .on_click(move |ui| change(ui, DetailEdit::Progress(step)))
+                            .build(ui);
                     } else {
-                        cx_for_rating.notifications.push(
-                            ui,
-                            tr("your_rating"),
-                            "Enter a rating from 0 to 10.",
-                        );
+                        button.disabled().build(ui);
                     }
-                })
-                .build(ui);
-            rating.set_text(ui, &format!("{:.1}", entry.score));
-            let unit = if manga { "ch." } else { "ep." };
-            theme::text(&format!(
-                "{} {unit}",
-                count(entry.progress, entry.progress_total())
-            ))
-            .font_size(12.0)
-            .color(theme::muted())
-            .build(ui);
-            for (step, sign) in [(ProgressStep::Back, "−"), (ProgressStep::Forward, "+")] {
-                let label = format!("{sign}1 {unit}");
-                let button = action_button(&label, 62.0);
-                if step.next(entry).is_some() {
-                    let change = detail_change(cx, controls, page, id);
-                    button
-                        .on_click(move |ui| change(ui, DetailEdit::Progress(step)))
-                        .build(ui);
-                } else {
-                    button.disabled().build(ui);
                 }
-            }
-        });
+            },
+        );
     });
 }
 
@@ -542,7 +560,15 @@ impl ProgressStep {
             entry.last_watched_at = Some(now());
         }
         entry.progress = next;
-        entry.mark_dirty(SyncFields::PROGRESS);
+        let mut fields = SyncFields::PROGRESS;
+        if matches!(self, Self::Forward)
+            && reaches_total(entry.progress_total(), next)
+            && entry.status != ListStatus::Completed
+        {
+            entry.status = ListStatus::Completed;
+            fields |= SyncFields::STATUS;
+        }
+        entry.mark_dirty(fields);
         Ok(true)
     }
 }
@@ -586,6 +612,10 @@ fn optional_total(input: &str, label: &str) -> Result<Option<i32>, String> {
         .filter(|&n| n > 0)
         .map(Some)
         .ok_or_else(|| format!("{label} must be a positive whole number or blank"))
+}
+
+fn reaches_total(total: Option<u32>, progress: u32) -> bool {
+    progress > 0 && total == Some(progress)
 }
 
 fn progress_limit(total: Option<u32>) -> u32 {
@@ -804,26 +834,18 @@ fn detail_add(ui: &mut Ui, cx: &Context, controls: DetailControls, page: &Rc<Ani
     let menu = alternatives.unwrap_or(primary);
     let cx = cx.clone();
     menu.set_on_click(ui, move |ui| {
-        let Some(anchor): Option<Area> = ui.frame_mut(menu.root).map(|frame| frame.geometry.area())
-        else {
-            return;
-        };
         let width = ui
             .frame_mut(primary.root)
             .map_or(170.0, |frame| frame.geometry.size.x())
             .max(150.0);
-        let dialog = cx.modals.menu(ui, anchor, Vec2::new(width, 96.0));
-        dialog.body.add(ui, |ui| {
-            for (text, local_only) in [(tr("add_with_sync"), false), (tr("add_without_sync"), true)]
-            {
-                let add = add.clone();
-                let host = cx.modals.clone();
-                action(ui, text, width - 16.0, move |ui| {
-                    host.close(ui);
-                    add(ui, local_only);
-                });
-            }
-        });
+        let add = add.clone();
+        cx.modals.choose(
+            ui,
+            menu.root,
+            width,
+            [tr("add_with_sync"), tr("add_without_sync")],
+            move |ui, index| add(ui, index == 1),
+        );
     });
 }
 
@@ -832,7 +854,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quick_progress_respects_bounds_without_changing_status_or_volumes() {
+    fn quick_progress_completes_at_the_known_total_without_changing_volumes() {
         let mut library = Library::default();
         let entry = library.add(&AnimePage {
             id: 42,
@@ -848,9 +870,9 @@ mod tests {
         assert_eq!(ProgressStep::Forward.apply(&mut library, 42), Ok(true));
         let entry = library.entry(42).unwrap();
         assert_eq!(entry.progress, 2);
-        assert_eq!(entry.status, ListStatus::Watching);
+        assert_eq!(entry.status, ListStatus::Completed);
         assert_eq!(entry.volume_progress, 1);
-        assert_eq!(entry.sync_fields, SyncFields::PROGRESS);
+        assert_eq!(entry.sync_fields, SyncFields::PROGRESS | SyncFields::STATUS);
         let watched_at = entry.last_watched_at;
         let revision = entry.revision;
         assert!(watched_at.is_some());
@@ -862,7 +884,7 @@ mod tests {
         let entry = library.entry(42).unwrap();
         assert_eq!(entry.progress, 0);
         assert_eq!(entry.last_watched_at, watched_at);
-        assert_eq!(entry.status, ListStatus::Watching);
+        assert_eq!(entry.status, ListStatus::Completed);
     }
 
     #[test]
@@ -877,6 +899,7 @@ mod tests {
         assert_eq!(ProgressStep::Forward.apply(&mut library, id), Ok(false));
         let entry = library.entry(id).unwrap();
         assert_eq!(entry.progress, i32::MAX as u32);
+        assert_ne!(entry.status, ListStatus::Completed);
         assert!(!entry.pending_sync());
         assert!(ProgressStep::Forward.apply(&mut library, 42).is_err());
     }

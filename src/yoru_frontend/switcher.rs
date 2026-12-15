@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use yoru::{
     NodeId, Ui,
@@ -6,7 +9,7 @@ use yoru::{
     layout::{Align, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Cursor, Size, Vec2, Wrap},
-    widgets::{ScrollAreaHandle, TextInputStyle},
+    widgets::{ScrollAreaHandle, TextInputHandle, TextInputStyle},
 };
 use zanui::backend::{
     cache::MediaKind,
@@ -21,6 +24,7 @@ use super::{
     i18n::tr,
     jumps::{self, Jump},
     theme,
+    topbar::suggest::{Draft, Lookup, Source},
 };
 
 const ROW_HEIGHT: f32 = 36.0;
@@ -33,12 +37,14 @@ enum Destination {
     Section(Jump),
     Recent(u32),
     Title(u32),
+    Suggestion(MediaKind, Source),
     Search(MediaKind),
 }
 
 impl Destination {
     fn group(self) -> &'static str {
         tr(match self {
+            Self::Suggestion(_, source) => return source.heading(),
             Self::Page(_) | Self::Section(_) => "navigate",
             Self::Recent(_) => "quick_switcher_recently_viewed",
             Self::Title(_) => "your_library",
@@ -51,26 +57,254 @@ impl Destination {
             Self::Page(route) => route,
             Self::Section(jump) => jump.icon(),
             Self::Recent(_) | Self::Title(_) => Route::Library,
-            Self::Search(_) => Route::Search,
+            Self::Search(_) | Self::Suggestion(..) => Route::Search,
         }
     }
 }
 
 type Choice = (String, Destination);
 
-#[derive(Default)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Scope {
+    preferred: MediaKind,
+    language: TitleLanguage,
+    adult_enabled: bool,
+    search_allows_adult: bool,
+}
+
+impl Scope {
+    fn read(cx: &Context) -> Self {
+        let (preferred, search_allows_adult) = catalog::browser::title_scope(cx);
+        let settings = cx.settings.borrow();
+        Self {
+            preferred,
+            language: settings.title_language,
+            adult_enabled: settings.enable_hentai,
+            search_allows_adult,
+        }
+    }
+
+    fn media(self) -> [MediaKind; 2] {
+        use MediaKind::{Anime, Manga};
+        [
+            self.preferred,
+            if self.preferred == Anime {
+                Manga
+            } else {
+                Anime
+            },
+        ]
+    }
+
+    fn drafts(self, query: &str) -> [Draft; 2] {
+        self.media().map(|kind| Draft {
+            query: query.to_owned(),
+            kind,
+            language: self.language,
+            // Switching search media resets the topbar's adult-only filters.
+            allow_adult: kind == self.preferred && self.search_allows_adult,
+        })
+    }
+}
+
 struct Model {
+    scope: Scope,
     library: Library,
+    library_loaded: bool,
     query: String,
+    typed: bool,
+    lookups: [Lookup; 2],
+    has_local_matches: bool,
+    suggestions: Vec<Choice>,
     choices: Vec<Choice>,
     selected: usize,
 }
 
+type SuggestionRows<'a> = Option<(Source, &'a [String])>;
+
+impl Model {
+    fn new(scope: Scope) -> Self {
+        Self {
+            scope,
+            library: Library::default(),
+            library_loaded: false,
+            query: String::new(),
+            typed: false,
+            lookups: Default::default(),
+            has_local_matches: false,
+            suggestions: Vec::new(),
+            choices: Vec::new(),
+            selected: 0,
+        }
+    }
+
+    fn set_query(&mut self, text: &str, typed: bool) -> bool {
+        let query = text.trim();
+        if self.query == query && self.typed == typed {
+            return false;
+        }
+        if self.query != query {
+            self.query = query.to_owned();
+            self.lookups.iter_mut().for_each(Lookup::clear);
+        }
+        self.typed = typed;
+        true
+    }
+
+    fn local_status(&self, drafts: &[Draft; 2]) -> [Option<bool>; 2] {
+        std::array::from_fn(|i| {
+            let lookup = &self.lookups[i];
+            lookup
+                .matches(&drafts[i])
+                .then(|| lookup.local_exact())
+                .flatten()
+        })
+    }
+
+    fn matching_rows(&self, drafts: &[Draft; 2]) -> [SuggestionRows<'_>; 2] {
+        std::array::from_fn(|i| {
+            let lookup = &self.lookups[i];
+            lookup.matches(&drafts[i]).then(|| lookup.rows()).flatten()
+        })
+    }
+
+    fn online_allowed(&self, drafts: &[Draft; 2]) -> bool {
+        self.library_loaded
+            && fallback_allowed(
+                self.typed,
+                self.has_local_matches,
+                self.local_status(drafts),
+                self.matching_rows(drafts),
+            )
+    }
+
+    fn title_suggestions(&self) -> Vec<Choice> {
+        if self.query.is_empty() {
+            return Vec::new();
+        }
+        let drafts = self.scope.drafts(&self.query);
+        let local = self.local_status(&drafts);
+        let rows = self.matching_rows(&drafts);
+        collect_suggestions(
+            self.scope.media(),
+            rows,
+            self.library_loaded && !self.has_local_matches && local.iter().all(Option::is_some),
+            self.library_loaded
+                && fallback_allowed(self.typed, self.has_local_matches, local, rows),
+        )
+    }
+}
+
+fn fallback_allowed(
+    typed: bool,
+    has_local_matches: bool,
+    local: [Option<bool>; 2],
+    rows: [SuggestionRows<'_>; 2],
+) -> bool {
+    // Both cache lookups must finish; an exact preferred-media match needs no fallback.
+    typed
+        && !has_local_matches
+        && matches!(local, [Some(false), Some(_)])
+        && rows
+            .into_iter()
+            .flatten()
+            .all(|(source, _)| source == Source::Online)
+}
+
+fn collect_suggestions(
+    media: [MediaKind; 2],
+    rows: [SuggestionRows<'_>; 2],
+    allow_correction: bool,
+    allow_online: bool,
+) -> Vec<Choice> {
+    let wanted = if rows
+        .into_iter()
+        .flatten()
+        .any(|(source, _)| source == Source::Cached)
+    {
+        Source::Cached
+    } else if allow_correction
+        && rows
+            .into_iter()
+            .flatten()
+            .any(|(source, _)| source == Source::Correction)
+    {
+        Source::Correction
+    } else if allow_online {
+        Source::Online
+    } else {
+        return Vec::new();
+    };
+    rows.into_iter()
+        .zip(media)
+        .enumerate()
+        .filter_map(|(i, (row, kind))| {
+            let (source, titles) = row?;
+            (source == wanted && (source != Source::Online || i == 0)).then_some((kind, titles))
+        })
+        .flat_map(|(kind, titles)| {
+            titles
+                .iter()
+                .map(move |title| (title.clone(), Destination::Suggestion(kind, wanted)))
+        })
+        .take(5)
+        .collect()
+}
+
+fn completion((title, destination): &Choice) -> Option<&str> {
+    matches!(
+        destination,
+        Destination::Title(_) | Destination::Suggestion(..)
+    )
+    .then_some(title)
+}
+
+fn search_query<'a>((title, destination): &'a Choice, input: &'a str) -> &'a str {
+    if matches!(destination, Destination::Suggestion(..)) {
+        title
+    } else {
+        input
+    }
+}
+
+fn selection_after_refresh(old: Option<&Choice>, rows: &[Choice], reset: bool) -> usize {
+    if reset {
+        return 0;
+    }
+    old.and_then(|old| rows.iter().position(|row| row == old))
+        .unwrap_or(0)
+}
+
+fn media_label(media: MediaKind) -> &'static str {
+    tr(match media {
+        MediaKind::Anime => "anime",
+        MediaKind::Manga => "manga",
+    })
+}
+
+fn raw_searches(query: &str, media: [MediaKind; 2]) -> [Choice; 2] {
+    media.map(|kind| {
+        (
+            tr("search_for_input")
+                .replacen(
+                    "{}",
+                    tr(match kind {
+                        MediaKind::Anime => "media_anime",
+                        MediaKind::Manga => "media_manga",
+                    }),
+                    1,
+                )
+                .replace("{input}", query),
+            Destination::Search(kind),
+        )
+    })
+}
+
 pub(super) fn open(ui: &mut Ui, cx: &Context) {
     let (dialog, input) = cx.modals.command_palette(ui, tr("quick_switcher"));
-    let model = Rc::new(RefCell::new(Model::default()));
+    let model = Rc::new(RefCell::new(Model::new(Scope::read(cx))));
     let mut controls = None;
-    let keyboard = Rc::new(RefCell::new(None::<Screen>));
+    let keyboard = Rc::new(RefCell::new(None::<(Screen, TextInputHandle)>));
     let keys = keyboard.clone();
     ui.child_of(input, |ui| {
         let search = theme::input(dialog.field_width)
@@ -81,11 +315,16 @@ pub(super) fn open(ui: &mut Ui, cx: &Context) {
             })
             .on_key(move |ui, _, key| {
                 if key.state == ElementState::Pressed
-                    && let Some(screen) = keys.borrow().as_ref()
+                    && let Some((screen, field)) = keys.borrow().as_ref()
                 {
                     match key.logical_key {
                         Key::Named(NamedKey::ArrowUp) => screen.step(ui, -1),
                         Key::Named(NamedKey::ArrowDown) => screen.step(ui, 1),
+                        Key::Named(NamedKey::Tab)
+                            if !key.repeat && !ui.shortcut() && !ui.word_jump() && !ui.shift() =>
+                        {
+                            screen.complete(ui, field);
+                        }
                         _ => (),
                     }
                 }
@@ -108,6 +347,7 @@ pub(super) fn open(ui: &mut Ui, cx: &Context) {
                 for (key, caption) in [
                     ("↑ ↓", tr("select")),
                     ("Enter", tr("open")),
+                    ("Tab", tr("fill")),
                     (shortcut, tr("search")),
                 ] {
                     let width = ui
@@ -145,32 +385,38 @@ pub(super) fn open(ui: &mut Ui, cx: &Context) {
     };
     screen.refresh(ui, true);
     let changed = screen.clone();
-    field.set_on_change(move |ui, query| {
-        changed.model.borrow_mut().query = query.trim().to_owned();
-        changed.refresh(ui, true);
-    });
+    field.set_on_change(move |ui, query| changed.set_query(ui, query, true));
     let submitted = screen.clone();
     field.set_on_submit(move |ui, _| {
         let choice = {
             let model = submitted.model.borrow();
             if ui.shortcut() && !model.query.is_empty() {
-                Some(Destination::Search(
-                    catalog::browser::title_scope(&submitted.cx).0,
+                Some((
+                    String::new(),
+                    Destination::Search(Scope::read(&submitted.cx).preferred),
                 ))
             } else {
-                model
-                    .choices
-                    .get(model.selected)
-                    .map(|(_, destination)| *destination)
+                model.choices.get(model.selected).cloned()
             }
         };
-        if let Some(destination) = choice {
-            submitted.activate(ui, destination);
+        if let Some(choice) = choice {
+            submitted.activate(ui, &choice);
         }
     });
-    *keyboard.borrow_mut() = Some(screen.clone());
+    *keyboard.borrow_mut() = Some((screen.clone(), field.clone()));
     let root = field.root;
     field.focus(ui);
+
+    let suggest = screen.clone();
+    let hook = Rc::new(Cell::new(None));
+    let cleanup = hook.clone();
+    hook.set(Some(ui.add_on_draw(move |ui| {
+        if ui.root_of(root).is_some() {
+            suggest.update_suggestions(ui, root);
+        } else if let Some(hook) = cleanup.take() {
+            ui.remove_on_draw(hook);
+        }
+    })));
 
     cx.task(
         ui,
@@ -182,10 +428,11 @@ pub(super) fn open(ui: &mut Ui, cx: &Context) {
                 .and_then(Result::ok)
         },
         move |ui, library| {
-            if let Some(library) = library {
-                screen.model.borrow_mut().library = library;
-                screen.refresh(ui, false);
-            }
+            let mut model = screen.model.borrow_mut();
+            model.library = library.unwrap_or_default();
+            model.library_loaded = true;
+            drop(model);
+            screen.refresh(ui, false);
         },
     );
 }
@@ -206,14 +453,69 @@ struct RowView {
 }
 
 impl Screen {
+    fn set_query(&self, ui: &mut Ui, text: &str, typed: bool) {
+        let mut model = self.model.borrow_mut();
+        if !model.set_query(text, typed) {
+            return;
+        }
+        drop(model);
+        self.refresh(ui, true);
+    }
+
+    fn complete(&self, ui: &mut Ui, field: &TextInputHandle) {
+        let title = {
+            let model = self.model.borrow();
+            let Some(choice) = model.choices.get(model.selected) else {
+                return;
+            };
+            if !self.is_current(&model, choice) {
+                return;
+            }
+            completion(choice)
+                .filter(|title| *title != model.query)
+                .map(str::to_owned)
+        };
+        if let Some(title) = title {
+            // Yoru's programmatic edit moves the caret to the end without firing on_change.
+            field.set_text(ui, &title);
+            field.focus(ui);
+            self.set_query(ui, &field.text(), false);
+        }
+    }
+
+    fn update_suggestions(&self, ui: &mut Ui, root: NodeId) {
+        if self.model.borrow().scope != Scope::read(&self.cx) {
+            self.refresh(ui, false);
+        }
+        let mut model = self.model.borrow_mut();
+        if model.query.is_empty() {
+            return;
+        }
+        let drafts = model.scope.drafts(&model.query);
+        let allow_online = model.online_allowed(&drafts) && ui.focused() == Some(root);
+        for (index, draft) in drafts.into_iter().enumerate() {
+            let state = self.model.clone();
+            model.lookups[index].update_with_fallback(
+                ui,
+                &self.cx,
+                root,
+                draft,
+                index == 0 && allow_online,
+                move |outcome| state.borrow_mut().lookups[index].receive(outcome),
+            );
+        }
+        if model.suggestions != model.title_suggestions() {
+            drop(model);
+            self.refresh(ui, false);
+        }
+    }
+
     fn refresh(&self, ui: &mut Ui, reset: bool) {
         let mut model = self.model.borrow_mut();
-        let old = model
-            .choices
-            .get(model.selected)
-            .map(|(_, destination)| *destination);
-        let settings = self.cx.settings.borrow();
-        let (query, language) = (model.query.to_lowercase(), settings.title_language);
+        let old = model.choices.get(model.selected).cloned();
+        model.scope = Scope::read(&self.cx);
+        let scope = model.scope;
+        let (query, language) = (model.query.to_lowercase(), scope.language);
         let mut rows = Vec::new();
         if query.is_empty() {
             for page in self
@@ -221,7 +523,7 @@ impl Screen {
                 .recent
                 .borrow()
                 .iter()
-                .filter(|page| settings.enable_hentai || page.is_adult != Some(true))
+                .filter(|page| scope.adult_enabled || page.is_adult != Some(true))
             {
                 let title = language.select(
                     &page.title,
@@ -260,24 +562,21 @@ impl Screen {
                 .into_iter()
                 .map(|(jump, label)| (label, Destination::Section(jump))),
             );
-            rows.extend(titles(&model.library, language, &query));
-            rows.push((
-                format!("Search anime for ‘{}’", model.query),
-                Destination::Search(MediaKind::Anime),
-            ));
-            rows.push((
-                format!("Search manga for ‘{}’", model.query),
-                Destination::Search(MediaKind::Manga),
+            rows.extend(titles(
+                &model.library,
+                language,
+                &query,
+                scope.adult_enabled,
             ));
         }
-        model.selected = if reset {
-            0
-        } else {
-            old.and_then(|old| rows.iter().position(|(_, dest)| *dest == old))
-                .unwrap_or(0)
-        };
+        model.has_local_matches = !rows.is_empty();
+        model.suggestions = model.title_suggestions();
+        rows.extend(model.suggestions.iter().cloned());
+        if !query.is_empty() {
+            rows.extend(raw_searches(&model.query, scope.media()));
+        }
+        model.selected = selection_after_refresh(old.as_ref(), &rows, reset);
         model.choices = rows;
-        drop(settings);
         drop(model);
         self.draw(ui);
         if reset {
@@ -292,14 +591,18 @@ impl Screen {
         rows.clear();
         let mut last_group = None;
         let mut y = 0.0;
-        for (index, (text, &destination)) in model
-            .choices
-            .iter()
-            .map(|(text, dest)| (text, dest))
-            .enumerate()
-        {
+        for (index, choice) in model.choices.iter().enumerate() {
+            let (text, destination) = choice;
+            let destination = *destination;
             let screen = self.clone();
+            let clicked = choice.clone();
             let group = destination.group();
+            let label = match destination {
+                Destination::Suggestion(kind, _) => {
+                    std::borrow::Cow::Owned(format!("{text} · {}", media_label(kind)))
+                }
+                _ => std::borrow::Cow::Borrowed(text.as_str()),
+            };
             self.results.add(ui, |ui| {
                 if last_group != Some(group) {
                     theme::text(group)
@@ -313,11 +616,11 @@ impl Screen {
                 }
                 rows.push(build_row(
                     ui,
-                    text,
+                    &label,
                     destination,
                     model.selected == index,
                     y,
-                    move |ui| screen.activate(ui, destination),
+                    move |ui| screen.activate(ui, &clicked),
                 ));
                 y += ROW_HEIGHT + ROW_GAP;
             });
@@ -349,16 +652,33 @@ impl Screen {
         }
     }
 
-    fn activate(&self, ui: &mut Ui, destination: Destination) {
-        let query = self.model.borrow().query.clone();
+    fn is_current(&self, model: &Model, choice: &Choice) -> bool {
+        match choice.1 {
+            Destination::Suggestion(..) => {
+                model.scope == Scope::read(&self.cx) && model.title_suggestions().contains(choice)
+            }
+            Destination::Title(_) | Destination::Recent(_) => model.scope == Scope::read(&self.cx),
+            _ => true,
+        }
+    }
+
+    fn activate(&self, ui: &mut Ui, choice: &Choice) {
+        let model = self.model.borrow();
+        if !self.is_current(&model, choice) {
+            return;
+        }
+        let query = search_query(choice, &model.query).to_owned();
+        drop(model);
         self.cx.modals.close(ui);
-        match destination {
+        match choice.1 {
             Destination::Page(route) => self.cx.navigate(ui, route),
             Destination::Section(jump) => jump.activate(ui, &self.cx),
             Destination::Recent(id) | Destination::Title(id) => {
                 self.cx.navigate(ui, Route::Detail(id))
             }
-            Destination::Search(media) => catalog::search_as(ui, &self.cx, &query, media),
+            Destination::Search(media) | Destination::Suggestion(media, _) => {
+                catalog::search_as(ui, &self.cx, &query, media);
+            }
         }
     }
 }
@@ -471,6 +791,159 @@ fn reveal_row(scroll: f32, height: f32, top: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use MediaKind::{Anime, Manga};
+    use zanui::backend::cache::AnimePage;
+
+    fn scope() -> Scope {
+        Scope {
+            preferred: Manga,
+            language: TitleLanguage::English,
+            adult_enabled: true,
+            search_allows_adult: true,
+        }
+    }
+
+    #[test]
+    fn searches_follow_preferred_media_and_suggestions_follow_its_adult_filter() {
+        let mut scope = scope();
+        let [preferred, other] = scope.drafts("Trigun");
+        assert_eq!(preferred.kind, Manga);
+        assert!(preferred.allow_adult);
+        assert_eq!(other.kind, Anime);
+        assert!(!other.allow_adult);
+        scope.search_allows_adult = false;
+        assert!(
+            scope
+                .drafts("Trigun")
+                .iter()
+                .all(|draft| !draft.allow_adult)
+        );
+        let [manga, anime] = raw_searches("Trigun", scope.media());
+        assert!(matches!(manga.1, Destination::Search(Manga)));
+        assert!(matches!(anime.1, Destination::Search(Anime)));
+    }
+
+    #[test]
+    fn cached_matches_beat_corrections_and_can_accompany_library_matches() {
+        let manga = ["Frieren".into()];
+        let anime = ["Frieren: Beyond Journey’s End".into()];
+        let mixed = [
+            Some((Source::Correction, manga.as_slice())),
+            Some((Source::Cached, anime.as_slice())),
+        ];
+        let cached = collect_suggestions([Manga, Anime], mixed, true, false);
+        assert_eq!(cached.len(), 1);
+        assert!(matches!(
+            cached[0].1,
+            Destination::Suggestion(Anime, Source::Cached)
+        ));
+        assert_eq!(completion(&cached[0]), Some(anime[0].as_str()));
+        assert_eq!(
+            collect_suggestions([Manga, Anime], mixed, false, false).len(),
+            1
+        );
+        let correction = [mixed[0], None];
+        let choices = collect_suggestions([Manga, Anime], correction, true, false);
+        assert!(matches!(
+            choices[0].1,
+            Destination::Suggestion(Manga, Source::Correction)
+        ));
+        assert_eq!(search_query(&choices[0], "frierne"), "Frieren");
+        assert!(collect_suggestions([Manga, Anime], correction, false, false).is_empty());
+    }
+
+    #[test]
+    fn anilist_is_only_a_typed_preferred_media_fallback_after_local_misses() {
+        let settled = [Some(false); 2];
+        let titles = ["Trigun".to_owned()];
+        let online = Some((Source::Online, titles.as_slice()));
+        assert!(fallback_allowed(true, false, settled, [online, None]));
+        assert!(!fallback_allowed(
+            true,
+            false,
+            [Some(false), None],
+            [None; 2]
+        ));
+        assert!(!fallback_allowed(
+            true,
+            false,
+            [Some(true), Some(false)],
+            [None; 2]
+        ));
+        assert!(!fallback_allowed(false, false, settled, [online, None]));
+        assert!(!fallback_allowed(true, true, settled, [online, None]));
+        assert!(!fallback_allowed(
+            true,
+            false,
+            settled,
+            [None, Some((Source::Correction, titles.as_slice()))]
+        ));
+        let choices = collect_suggestions([Manga, Anime], [online; 2], true, true);
+        assert_eq!(choices.len(), 1);
+        assert!(matches!(
+            choices[0].1,
+            Destination::Suggestion(Manga, Source::Online)
+        ));
+    }
+
+    #[test]
+    fn completion_fills_the_title_and_is_not_treated_as_typing_or_an_explicit_search() {
+        let mut model = Model::new(scope());
+        assert!(model.set_query("  trigun stmpede  ", true));
+        let suggestion = (
+            "Trigun Stampede".to_owned(),
+            Destination::Suggestion(Anime, Source::Online),
+        );
+        let raw = raw_searches(&model.query, scope().media());
+        assert_eq!(completion(&raw[0]), None);
+        assert_eq!(search_query(&raw[0], &model.query), "trigun stmpede");
+        assert!(model.set_query(completion(&suggestion).unwrap(), false));
+        assert_eq!(model.query, "Trigun Stampede");
+        assert!(!model.typed);
+        assert!(model.title_suggestions().is_empty());
+    }
+
+    #[test]
+    fn background_updates_keep_the_selected_action_not_just_its_media() {
+        let first = (
+            "Trigun".to_owned(),
+            Destination::Suggestion(Manga, Source::Cached),
+        );
+        let second = (
+            "Trigun Maximum".to_owned(),
+            Destination::Suggestion(Manga, Source::Cached),
+        );
+        let rows = [first, second.clone()];
+        assert_eq!(selection_after_refresh(Some(&second), &rows, false), 1);
+        assert_eq!(selection_after_refresh(Some(&second), &rows, true), 0);
+    }
+
+    #[test]
+    fn library_titles_keep_fuzzy_aliases_and_hide_known_adult_entries() {
+        let mut entry = Entry::from_page(&AnimePage {
+            id: 1,
+            title: "Sousou no Frieren".into(),
+            title_english: Some("Beyond Journey’s End".into()),
+            ..Default::default()
+        });
+        let mut adult = entry.clone();
+        adult.media_id = 2;
+        adult.genres = vec!["Hentai".into()];
+        entry.media_kind = Manga;
+        let library = Library {
+            entries: vec![entry, adult],
+            ..Default::default()
+        };
+        let matches: Vec<_> =
+            titles(&library, TitleLanguage::English, "sousou no frierne", false).collect();
+        assert_eq!(matches.len(), 1);
+        assert!(matches!(matches[0].1, Destination::Title(1)));
+        assert_eq!(completion(&matches[0]), Some("Beyond Journey’s End"));
+        assert_eq!(
+            titles(&library, TitleLanguage::English, "sousou no frierne", true).count(),
+            2
+        );
+    }
 
     #[test]
     fn keyboard_selection_scrolls_only_enough_to_reveal_the_row() {
@@ -490,12 +963,22 @@ fn entry_title(entry: &Entry, language: TitleLanguage) -> &str {
     )
 }
 
-fn titles(library: &Library, language: TitleLanguage, query: &str) -> impl Iterator<Item = Choice> {
+fn titles(
+    library: &Library,
+    language: TitleLanguage,
+    query: &str,
+    allow_adult: bool,
+) -> impl Iterator<Item = Choice> {
     let typo = TypoQuery::new(query);
     let mut rows: Vec<_> = library
         .entries
         .iter()
         .filter_map(|entry| {
+            if entry.media_id == 0
+                || (!allow_adult && entry.genres.iter().any(|genre| genre == "Hentai"))
+            {
+                return None;
+            }
             let title = entry_title(entry, language);
             let key = title.to_lowercase();
             let aliases = title_aliases(

@@ -244,11 +244,19 @@ pub(super) struct View {
 }
 
 impl View {
-    pub(super) fn mount(ui: &mut Ui, frame: Frame) -> Self {
+    pub(super) fn mount(
+        ui: &mut Ui,
+        frame: Frame,
+        wheel: impl FnMut(&mut Ui, f32) -> bool + 'static,
+    ) -> Self {
         let viewport = ui.frame(frame);
         let mut extent = viewport;
         ui.child_of(viewport, |ui| {
-            extent = ui.frame(Frame::new(Size::Px(0.0), Size::Px(0.0), BLACK))
+            // The extent covers the viewport and handles Ctrl-wheel before the scrollable
+            // parent. Returning false lets Yoru route normal and horizontal scrolling.
+            let mut frame = Frame::new(Size::Px(0.0), Size::Px(0.0), BLACK);
+            frame.set_on_wheel(wheel);
+            extent = ui.frame(frame);
         });
         Self {
             viewport,
@@ -331,7 +339,8 @@ impl View {
             } else {
                 (self.active, 0.0)
             };
-            let reset = self.count != count || self.mode != mode || jump.is_some();
+            let reset = self.count != count || self.mode.webtoon != mode.webtoon || jump.is_some();
+            let reset_paged = reset || self.mode != mode;
             self.active = jump.unwrap_or(anchor.0).min(count.saturating_sub(1));
             self.size = size;
             self.mode = mode;
@@ -341,7 +350,7 @@ impl View {
                 let top = self.layout.bands[self.active];
                 let next = self.layout.bands[self.active + 1];
                 Vec2::new(0.0, top + if reset { 0.0 } else { anchor.1 * (next - top) })
-            } else if reset {
+            } else if reset_paged {
                 Vec2::ZERO
             } else {
                 scroll
@@ -410,6 +419,13 @@ impl View {
                 frame.geometry.offset = p.at;
             }
         }
+    }
+
+    pub(super) fn displayed_scale(&self, page: usize) -> Option<f32> {
+        (self.size.x() > 1.0 && self.size.y() > 1.0).then(|| {
+            let native = self.sizes.get(&page).copied().unwrap_or(ESTIMATE);
+            self.page_size(page).x() / native.x()
+        })
     }
 
     fn page_size(&self, page: usize) -> Vec2 {

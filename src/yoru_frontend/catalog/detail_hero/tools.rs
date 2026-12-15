@@ -136,26 +136,22 @@ fn read_menu(ui: &mut Ui, cx: &Context, id: u32) -> NodeId {
     let button = detail_action(ui, tr("read_manga"), DetailIcon::Library, true, true);
     let cx = cx.clone();
     button.set_on_click(ui, move |ui| {
-        let Some(anchor) = ui.frame_mut(button.root).map(|frame| frame.geometry.area()) else {
-            return;
-        };
         let width = ui
             .frame_mut(button.root)
             .map_or(184.0, |frame| frame.geometry.size.x())
             .max(184.0);
-        let menu = cx.modals.menu(ui, anchor, Vec2::new(width, 96.0));
-        menu.body.add(ui, |ui| {
-            for (label, route) in [
-                (tr("read_local_manga"), Route::Reader(id)),
-                (tr("read_online_manga"), Route::OnlineReader(id)),
-            ] {
-                let (cx, host) = (cx.clone(), cx.modals.clone());
-                crate::yoru_frontend::action(ui, label, width - 16.0, move |ui| {
-                    host.close(ui);
-                    cx.navigate(ui, route);
-                });
-            }
-        });
+        let context = cx.clone();
+        cx.modals.choose(
+            ui,
+            button.root,
+            width,
+            [tr("read_local_manga"), tr("read_online_manga")],
+            move |ui, index| {
+                if let Some(&route) = [Route::Reader(id), Route::OnlineReader(id)].get(index) {
+                    context.navigate(ui, route);
+                }
+            },
+        );
     });
     button.root
 }

@@ -8,6 +8,7 @@ mod title_matching;
 mod yoru_frontend;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let started = std::time::Instant::now();
     env_logger::builder()
         .filter_level(log::LevelFilter::Warn)
         .init();
@@ -22,5 +23,5 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     let runtime = Arc::new(tokio::runtime::Runtime::new()?);
-    yoru_frontend::run(runtime)
+    yoru_frontend::run(runtime, started)
 }

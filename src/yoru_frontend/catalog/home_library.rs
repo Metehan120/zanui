@@ -690,7 +690,7 @@ fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId
                                         .color(theme::accent())
                                         .selectable(false)
                                         .build(ui);
-                                    refresh_countdown(ui, caption, target);
+                                    refresh_countdown(ui, cx.clone(), caption, target, name.to_owned(), airing.episode);
                                 }
                             },
                         );
@@ -781,7 +781,14 @@ fn airing_text(target: i64, timestamp: u64) -> String {
     }
 }
 
-fn refresh_countdown(ui: &mut Ui, caption: NodeId, target: i64) {
+fn refresh_countdown(
+    ui: &mut Ui,
+    cx: Context,
+    caption: NodeId,
+    target: i64,
+    title: String,
+    episode: u32,
+) {
     let delay = u64::try_from(target)
         .unwrap_or_default()
         .saturating_sub(now())
@@ -791,7 +798,15 @@ fn refresh_countdown(ui: &mut Ui, caption: NodeId, target: i64) {
     }
     ui.after(caption, Duration::from_secs(delay), move |ui, caption| {
         yoru::widgets::Text::set_text(ui, caption, &airing_text(target, now()));
-        refresh_countdown(ui, caption, target);
+        if u64::try_from(target).is_ok_and(|target| target <= now()) {
+            cx.notifications.push_event(
+                ui,
+                crate::yoru_frontend::notifications::Event::EpisodeAired,
+                &title,
+                format!("Episode {episode} has aired."),
+            );
+        }
+        refresh_countdown(ui, cx, caption, target, title, episode);
     });
 }
 

@@ -1,8 +1,8 @@
 use super::{Screen, action, preference_panel, row, summary, theme};
 use crate::yoru_frontend::{
-    Route, action_button,
+    Route,
     catalog::styled_text_block,
-    chrome, column,
+    chrome, column, drag_scroll,
     i18n::tr,
     rail_width,
     workspace::{LIBRARY_IO, library::Shelf, settings, storage_task, sync},
@@ -11,7 +11,7 @@ use yoru::{
     NodeId, Ui,
     layout::{Axis, GridLayout, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Size, Vec2, Wrap},
+    utils::{Cursor, Size, Vec2, Wrap},
     widgets::Text,
 };
 use zanui::backend::{cache::storage::now, community::Viewer};
@@ -22,7 +22,11 @@ const INSET: f32 = 14.0;
 const AVATAR: f32 = 88.0;
 const OVERLAP: f32 = 32.0;
 
-pub(super) fn connected(ui: &mut Ui, screen: &Screen, viewer: &Viewer) {
+pub(super) fn connected(ui: &mut Ui, screen: &Screen, profile: &super::operation::Profile) {
+    let viewer = &*profile.viewer;
+    if let Some(warning) = &profile.storage_warning {
+        preference_panel(ui, "AniList", "Session only", |ui| summary(ui, warning));
+    }
     hero(ui, screen, viewer);
     columns(
         ui,
@@ -41,10 +45,6 @@ pub(super) fn connected(ui: &mut Ui, screen: &Screen, viewer: &Viewer) {
                 });
                 summary(ui, tr("signing_out_keeps_your_local_library_and"));
                 screen.forget_button(ui);
-            });
-            preference_panel(ui, "", tr("how_sync_works"), |ui| {
-                summary(ui, tr("sync_uploads_pending_edits_then_pulls_your"));
-                summary(ui, tr("expand_how_list_sync_works_for_details"));
             });
         },
     );
@@ -202,20 +202,22 @@ fn hero(ui: &mut Ui, screen: &Screen, viewer: &Viewer) {
             }
         });
         summary(ui, tr("anime_profile_snapshot_from_the_latest_successful"));
-        let owner = viewer.id;
-        let notice = status_text(ui, "", false);
-        row(ui, |ui| {
-            let refresh = screen.clone();
-            action(ui, "Refresh profile", 142.0, move |ui| {
-                refresh.refresh(ui, owner)
-            });
-            if let Some(url) = profile_url(&viewer.site_url) {
-                let screen = screen.clone();
-                action(ui, tr("open_profile"), 142.0, move |ui| {
-                    screen.open_in_browser(ui, notice, url.clone())
+        if let Some(url) = profile_url(&viewer.site_url) {
+            let link = theme::text(tr("open_profile"))
+                .width(Size::Auto)
+                .color(theme::accent())
+                .selectable(false)
+                .change_cursor(Cursor::Click)
+                .build(ui);
+            let notice = status_text(ui, "", false);
+            let screen = screen.clone();
+            if let Some(mut text) = ui.text_mut(link) {
+                text.set_on_click(move |ui, _| {
+                    let (screen, url) = (screen.clone(), url.clone());
+                    drag_scroll::click(ui, link, move |ui| screen.open_in_browser(ui, notice, url));
                 });
             }
-        });
+        }
     });
 }
 
@@ -238,14 +240,23 @@ fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
     preference_panel(ui, "AniList", tr("list_synchronization"), |ui| {
         summary(ui, tr("anime_and_manga_are_synchronized_together"));
         inset(ui, false, |ui| snapshot(ui, screen, owner));
+        if let Some(progress) = sync::progress(owner) {
+            summary(ui, &progress.message());
+        }
         if let Some(notice) = sync::last_automatic_result(owner) {
             summary(ui, &notice);
         }
         row(ui, |ui| {
             let push = screen.clone();
-            action(ui, tr("sync"), 92.0, move |ui| push.sync(ui, owner, true));
+            action(ui, tr("sync"), 92.0, move |ui| push.sync(ui, owner, true, false));
             let pull = screen.clone();
-            action(ui, tr("pull"), 92.0, move |ui| pull.sync(ui, owner, false));
+            action(ui, tr("pull"), 92.0, move |ui| pull.sync(ui, owner, false, false));
+        });
+        row(ui, |ui| {
+            let push = screen.clone();
+            action(ui, "Sync With Removed", 150.0, move |ui| push.sync(ui, owner, true, true));
+            let pull = screen.clone();
+            action(ui, "Pull With Removed", 150.0, move |ui| pull.sync(ui, owner, false, true));
         });
         divider(ui);
         inset(ui, true, |ui| {
@@ -278,25 +289,16 @@ fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
                 ui.child_of(notice, |ui| summary(ui, &message));
             });
         });
-        let toggle = action_button(tr("how_list_sync_works"), 178.0).build(ui);
-        let detail = ui.frame(Frame::new(Size::Fill, Size::Auto, transparent()).visible(false));
-        ui.child_of(detail, |ui| {
-            column(ui, |ui| {
-                for line in [
-                    "pull_merges_both_anilist_anime_and_manga",
-                    "account_view_favorites_stay_on_this_device_and_are",
-                    "exclude_from_sync_in_an_entry_s",
-                    "removing_a_title_is_local_only_normal",
-                ] {
-                    summary(ui, tr(line));
-                }
-            });
-        });
-        toggle.set_on_click(ui, move |ui| {
-            if let Some(mut frame) = ui.frame_mut(detail) {
-                frame.visible = !frame.visible;
-            }
-        });
+        styled_text_block(ui, tr("how_list_sync_works"), 14.0, |text| text.bold());
+        for line in [
+            "sync_uploads_pending_edits_then_pulls_your",
+            "pull_merges_both_anilist_anime_and_manga",
+            "account_view_favorites_stay_on_this_device_and_are",
+            "exclude_from_sync_in_an_entry_s",
+            "removing_a_title_is_local_only_normal",
+        ] {
+            summary(ui, tr(line));
+        }
     });
 }
 

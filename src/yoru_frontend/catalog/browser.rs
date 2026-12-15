@@ -39,10 +39,8 @@ thread_local! {
 
 /// Filter columns and cell width, from the same breakpoints as the egui search form.
 fn filter_layout(window: f32) -> (usize, f32) {
-    let available = window
-        - crate::yoru_frontend::rail_width(window)
-        - 2.0 * page_inset(window)
-        - 34.0;
+    let available =
+        window - crate::yoru_frontend::rail_width(window) - 2.0 * page_inset(window) - 34.0;
     let columns = if available >= 860.0 {
         4
     } else if available >= 620.0 {
@@ -308,6 +306,7 @@ struct Browser {
     validation: NodeId,
     results_header: NodeId,
     results: NodeId,
+    loading: Rc<RefCell<Rc<Cell<bool>>>>,
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
@@ -340,6 +339,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
             validation: slot(ui),
             results_header: slot(ui),
             results: slot(ui),
+            loading: Rc::default(),
         };
         view.build_form(ui);
         if parse_year(&view.state.borrow().year_input).is_none() {
@@ -364,10 +364,15 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
                 form.build_form(ui);
             }
         });
-        cx.refresh_action(ui, move |ui| {
-            ui.set_scroll(view.scroll, Vec2::ZERO);
-            view.load(ui, true);
-        });
+        let loading = view.loading.clone();
+        cx.refresh_action(
+            ui,
+            move || loading.borrow().get(),
+            move |ui| {
+                ui.set_scroll(view.scroll, Vec2::ZERO);
+                view.load(ui, true);
+            },
+        );
     });
 }
 
@@ -395,7 +400,7 @@ impl Browser {
                 heading(ui, "Search results");
             }
         });
-        feed::mount(
+        let loading = feed::mount(
             ui,
             &self.context,
             self.results,
@@ -403,6 +408,7 @@ impl Browser {
             PageTarget::Media(criteria),
             refresh,
         );
+        self.loading.replace(loading);
     }
 
     fn invalid_year(&self, ui: &mut Ui) {
@@ -485,11 +491,14 @@ impl Browser {
                     super::row(ui, |ui| {
                         let state = self.state.clone();
                         let view = self.clone();
-                        let input = theme::input((cell * columns as f32 + 12.0 * (columns - 1) as f32 - 108.0).max(120.0))
-                            .placeholder(&format!("Search by title…"))
-                            .on_change(move |_, text| state.borrow_mut().draft.query = text.to_owned())
-                            .on_submit(move |ui, _| view.submit(ui))
-                            .build(ui);
+                        let input = theme::input(
+                            (cell * columns as f32 + 12.0 * (columns - 1) as f32 - 108.0)
+                                .max(120.0),
+                        )
+                        .placeholder(&format!("Search by title…"))
+                        .on_change(move |_, text| state.borrow_mut().draft.query = text.to_owned())
+                        .on_submit(move |ui, _| view.submit(ui))
+                        .build(ui);
                         input.set_text(ui, &draft.query);
                         let view = self.clone();
                         modal::primary("Search", 100.0)
@@ -497,7 +506,11 @@ impl Browser {
                             .build(ui);
                     });
                     let toggle = Button::new(
-                        if FILTERS_OPEN.get() { "Filters ▾" } else { "Filters ▸" },
+                        if FILTERS_OPEN.get() {
+                            "Filters ▾"
+                        } else {
+                            "Filters ▸"
+                        },
                         100.0,
                         32.0,
                     )
@@ -802,7 +815,11 @@ fn choice<T: Copy + PartialEq>(
         StackLayout::vertical(Size::Fill, Size::Auto).gap(3.0),
         |ui| {
             label(ui, name);
-            handle = Some(theme::dropdown(names, CELL_WIDTH.get()).selected(selected).build(ui));
+            handle = Some(
+                theme::dropdown(names, CELL_WIDTH.get())
+                    .selected(selected)
+                    .build(ui),
+            );
         },
     );
     handle.expect("the stack builds its controls synchronously")

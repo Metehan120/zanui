@@ -224,20 +224,83 @@ pub(super) enum Preference {
     Fit(Fit),
     Zoom(f32),
     Webtoon(bool),
+    Rtl(bool),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SaveTarget {
+    Local(u32),
+    Online(String),
+    Fit,
+    Zoom,
+    Webtoon,
+    Rtl,
+}
+
+impl SaveTarget {
+    pub(super) fn is_progress(&self) -> bool {
+        matches!(self, Self::Local(_) | Self::Online(_))
+    }
+}
+
+#[derive(Clone)]
 pub(super) enum Save {
     Local {
         chapter: u32,
         source: LocalManga,
         page: usize,
+        remember: bool,
     },
     Online {
         key: String,
         target: OnlineResume,
         page: usize,
+        remember: bool,
     },
     Preference(Preference),
+}
+
+impl Save {
+    pub(super) fn target(&self) -> SaveTarget {
+        match self {
+            Self::Local { chapter, .. } => SaveTarget::Local(*chapter),
+            Self::Online { key, .. } => SaveTarget::Online(key.clone()),
+            Self::Preference(preference) => match preference {
+                Preference::Fit(_) => SaveTarget::Fit,
+                Preference::Zoom(_) => SaveTarget::Zoom,
+                Preference::Webtoon(_) => SaveTarget::Webtoon,
+                Preference::Rtl(_) => SaveTarget::Rtl,
+            },
+        }
+    }
+
+    pub(super) fn description(&self) -> String {
+        match self {
+            Self::Local { chapter, page, .. } => format!("Chapter {chapter}, page {}", page + 1),
+            Self::Online { target, page, .. } => {
+                format!("{}, online page {}", target.title, page + 1)
+            }
+            Self::Preference(_) => format!("Reader preference ({:?})", self.target()),
+        }
+    }
+
+    // Retrying an old position must not replace the currently remembered chapter.
+    pub(super) fn keep_current_bookmark(&mut self, prefs: &Preferences, media: Media) {
+        match self {
+            Self::Local {
+                chapter, remember, ..
+            } => {
+                *remember = prefs.last_chapters.get(&media.key) == Some(chapter);
+            }
+            Self::Online { key, remember, .. } => {
+                *remember = prefs
+                    .online_resume
+                    .get(&media.key)
+                    .is_some_and(|target| target.key() == *key);
+            }
+            Self::Preference(_) => {}
+        }
+    }
 }
 
 // Updated by the store worker before the next ordered operation starts.
@@ -245,10 +308,6 @@ pub(super) enum Save {
 pub(super) struct ProgressFailures(Arc<Mutex<BTreeSet<u32>>>);
 
 impl ProgressFailures {
-    pub(super) fn contains(&self, chapter: u32) -> bool {
-        self.0.lock().unwrap().contains(&chapter)
-    }
-
     pub(super) fn affected_by(&self, scan: &ChapterDiscovery) -> Option<u32> {
         self.0
             .lock()
@@ -384,6 +443,7 @@ fn write(media: Media, save: Save, failures: &ProgressFailures) -> Result<(), St
         chapter,
         ref source,
         page,
+        ..
     } = save
     {
         let progress = store.as_ref().map_err(Clone::clone).and_then(|store| {
@@ -405,6 +465,15 @@ fn write(media: Media, save: Save, failures: &ProgressFailures) -> Result<(), St
         });
         failures.record(chapter, progress.is_err());
         progress?;
+    }
+    if matches!(
+        save,
+        Save::Local {
+            remember: false,
+            ..
+        }
+    ) {
+        return Ok(());
     }
     update(&settings_path(&store?), media, save)
 }
@@ -545,18 +614,28 @@ fn update(path: &Path, media: Media, save: Save) -> Result<(), String> {
     let mut prefs = read(path)?;
     let mut keep_position = None;
     match save {
-        Save::Local { chapter, .. } => {
-            if prefs.last_chapters.insert(media.key, chapter) == Some(chapter) {
+        Save::Local {
+            chapter, remember, ..
+        } => {
+            if !remember || prefs.last_chapters.insert(media.key, chapter) == Some(chapter) {
                 return Ok(());
             }
         }
-        Save::Online { key, page, target } => {
+        Save::Online {
+            key,
+            page,
+            target,
+            remember,
+        } => {
             prefs.online_positions.insert(key.clone(), page);
-            prefs.online_resume.insert(media.key, target);
+            if remember {
+                prefs.online_resume.insert(media.key, target);
+            }
             keep_position = Some(key);
         }
         Save::Preference(Preference::Fit(fit)) => prefs.fit = fit,
         Save::Preference(Preference::Zoom(zoom)) => prefs.zoom = zoom,
+        Save::Preference(Preference::Rtl(rtl)) => prefs.rtl = rtl,
         Save::Preference(Preference::Webtoon(true)) => {
             prefs.webtoon_manga.insert(media.key);
         }

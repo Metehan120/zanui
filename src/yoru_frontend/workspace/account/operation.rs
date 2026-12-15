@@ -1,10 +1,15 @@
-use super::super::{ACCOUNT_IO, Job, LIBRARY_IO, Queue, completed};
-use std::{collections::VecDeque, future::Future, time::Duration};
+use super::super::{ACCOUNT_IO, LIBRARY_IO, Queue, completed, sync::Progress};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
 use tokio::{runtime::Handle, sync::oneshot};
 use zanui::backend::{
     account::{AccountStore, SavedAccount, Token},
     community::{AccountClient, Viewer},
-    library::{Entry, Library, LibraryStore},
+    library::{Entry, Library, LibraryStore, RemovalStamp},
 };
 
 pub(super) const CLIENT_ID: &str = "54801";
@@ -16,20 +21,7 @@ async fn queued<T: Send + 'static>(
     queue: &'static Queue,
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let (send, receive) = oneshot::channel();
-    let job: Job = Box::new(move || {
-        let _ = send.send(work());
-    });
-    {
-        let mut jobs = queue.0.lock().unwrap_or_else(|error| error.into_inner());
-        if let Some(jobs) = jobs.as_mut() {
-            jobs.push_back(job);
-        } else {
-            *jobs = Some(VecDeque::from([job]));
-            Handle::current().spawn_blocking(move || queue.drain());
-        }
-    }
-    completed(receive).await
+    completed(queue.submit(&Handle::current(), work)).await
 }
 
 fn store() -> Result<AccountStore, String> {
@@ -38,26 +30,104 @@ fn store() -> Result<AccountStore, String> {
     ))
 }
 
-pub(super) async fn load() -> Result<Option<Viewer>, String> {
-    queued(&ACCOUNT_IO, || {
-        Ok(store()?.load()?.map(|profile| profile.viewer))
-    })
-    .await
+#[derive(Clone)]
+pub(super) struct Profile {
+    pub(super) viewer: Arc<Viewer>,
+    pub(super) storage_warning: Option<String>,
+}
+
+#[derive(Clone)]
+struct Identity {
+    client: AccountClient,
+    profile: Profile,
+}
+
+#[derive(Default)]
+enum Session {
+    #[default]
+    Unrestored,
+    SignedOut,
+    Connected(Identity),
+}
+
+static SESSION: Mutex<Session> = Mutex::new(Session::Unrestored);
+
+fn session() -> MutexGuard<'static, Session> {
+    SESSION.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+impl Identity {
+    fn new(client: AccountClient, viewer: Viewer, saved: Result<(), String>) -> Self {
+        let storage_warning = saved.err().map(|error| format!(
+            "Signed in for this session. Secure storage could not confirm the save: {error} No plaintext token was saved. A previous or partially saved sign-in may still exist."
+        ));
+        Self {
+            client,
+            profile: Profile {
+                viewer: Arc::new(viewer),
+                storage_warning,
+            },
+        }
+    }
+}
+
+impl Session {
+    fn identity(&self, owner: u32) -> Result<Identity, String> {
+        match self {
+            Self::Connected(identity) if identity.profile.viewer.id == owner => {
+                Ok(identity.clone())
+            }
+            _ => Err("The AniList sign-in changed. Reopen the account page.".into()),
+        }
+    }
+
+    fn update(&mut self, previous: &Profile, viewer: Viewer) -> Result<Profile, String> {
+        if viewer.id != previous.viewer.id {
+            return Err(
+                "The credential belongs to a different AniList account. Sign out and reconnect."
+                    .into(),
+            );
+        }
+        match self {
+            Self::Connected(current) if Arc::ptr_eq(&current.profile.viewer, &previous.viewer) => {
+                current.profile.viewer = Arc::new(viewer);
+                Ok(current.profile.clone())
+            }
+            _ => Err("The AniList profile changed while refreshing.".into()),
+        }
+    }
+}
+
+pub(super) fn current() -> Option<Profile> {
+    match &*session() {
+        Session::Connected(identity) => Some(identity.profile.clone()),
+        _ => None,
+    }
+}
+
+// The callers hold ACTIVE while restoring, replacing, or forgetting a session.
+pub(super) async fn load() -> Result<Option<Profile>, String> {
+    if !matches!(*session(), Session::Unrestored) {
+        return Ok(current());
+    }
+    if let Some(saved) = queued(&ACCOUNT_IO, || store()?.load()).await? {
+        let client = AccountClient::new(&saved.access_token)?;
+        catalog(saved.viewer.id, |_| ((), false)).await?;
+        *session() = Session::Connected(Identity::new(client, saved.viewer, Ok(())));
+    } else {
+        *session() = Session::SignedOut;
+    }
+    Ok(current())
+}
+
+pub(super) fn sign_out() {
+    // Never fall back to disk after signing out in this process, even if deleting
+    // a previously saved credential fails. The storage error still reaches the UI.
+    *session() = Session::SignedOut;
 }
 
 pub(super) async fn forget() -> Result<(), String> {
     queued(&ACCOUNT_IO, || store()?.clear()).await
-}
-
-async fn client(owner: u32) -> Result<AccountClient, String> {
-    queued(&ACCOUNT_IO, move || {
-        let profile = store()?
-            .load()?
-            .filter(|profile| profile.viewer.id == owner)
-            .ok_or("The saved sign-in changed. Reopen the account page.")?;
-        AccountClient::new(&profile.access_token)
-    })
-    .await
 }
 
 async fn request<T>(
@@ -70,20 +140,19 @@ async fn request<T>(
         .map_err(|_| failure.into())
 }
 
-pub(super) async fn refresh(owner: u32) -> Result<Viewer, String> {
-    let client = client(owner).await?;
+pub(super) async fn refresh(profile: Profile) -> Result<Profile, String> {
+    let identity = session().identity(profile.viewer.id)?;
+    if !Arc::ptr_eq(&identity.profile.viewer, &profile.viewer) {
+        return Err("The AniList profile changed before refreshing.".into());
+    }
     let viewer = request(
-        client.viewer(),
-        "Could not refresh the saved AniList profile.",
+        identity.client.viewer(),
+        "Could not refresh the AniList profile.",
     )
     .await?;
-    if viewer.id != owner {
-        return Err(
-            "The saved credential belongs to a different AniList account. Sign out and reconnect."
-                .into(),
-        );
-    }
-    Ok(viewer)
+    // Startup refresh doesn't hold ACTIVE across the network. A sign-out,
+    // reconnect, or newer refresh must not be overwritten by a late reply.
+    session().update(&profile, viewer)
 }
 
 pub(super) fn access_token(input: &str) -> Result<Token, String> {
@@ -107,7 +176,7 @@ pub(super) fn access_token(input: &str) -> Result<Token, String> {
     }
 }
 
-pub(super) async fn sign_in(token: Token) -> Result<(), String> {
+pub(super) async fn sign_in(token: Token) -> Result<Profile, String> {
     let client = AccountClient::new(&token)?;
     let viewer = request(
         client.viewer(),
@@ -119,14 +188,14 @@ pub(super) async fn sign_in(token: Token) -> Result<(), String> {
     catalog(viewer.id, |_| ((), false)).await?;
     let profile = SavedAccount {
         access_token: token.into(),
-        viewer,
+        viewer: viewer.clone(),
         client_id: CLIENT_ID.into(),
     };
-    queued(&ACCOUNT_IO, move || {
-        store()?.save(&profile).map_err(|error| {
-            format!("The catalog is bound to account #{}, but saving the sign-in reported an error: {error}", profile.viewer.id)
-        })
-    }).await
+    let saved = queued(&ACCOUNT_IO, move || store()?.save(&profile)).await;
+    let identity = Identity::new(client, viewer, saved);
+    let profile = identity.profile.clone();
+    *session() = Session::Connected(identity);
+    Ok(profile)
 }
 
 // All binding, acknowledgement and merge writes are fresh read-modify-writes
@@ -155,9 +224,28 @@ fn pending_at(library: &Library, id: u32, revision: u64) -> Option<&Entry> {
         .filter(|entry| entry.pending_sync() && entry.revision == revision)
 }
 
-pub(super) async fn sync(owner: u32, push: bool) -> Result<usize, String> {
-    let client = client(owner).await?;
-    request(client.verify_owner(owner), "Could not verify the saved AniList sign-in. Refresh the profile or sign out and reconnect.").await?;
+pub(in crate::yoru_frontend::workspace) type Removed = BTreeMap<u32, RemovalStamp>;
+
+// Submit synchronously at the click, before cooldown or network work. FIFO
+// order includes edits already submitted, but not removals submitted later.
+pub(super) fn snapshot_removed(
+    runtime: &Handle,
+    owner: u32,
+) -> oneshot::Receiver<Result<Removed, String>> {
+    LIBRARY_IO.submit(runtime, move || {
+        let mut library = LibraryStore::open()?.load()?;
+        library.bind_owner(owner)?;
+        Ok(library.removed)
+    })
+}
+
+pub(super) async fn sync(
+    owner: u32,
+    push: bool,
+    restore: Removed,
+    progress: impl Fn(Progress),
+) -> Result<usize, String> {
+    let client = session().identity(owner)?.client;
     let pending = catalog(owner, move |library| {
         let entries = library
             .entries
@@ -169,7 +257,18 @@ pub(super) async fn sync(owner: u32, push: bool) -> Result<usize, String> {
     })
     .await?;
 
-    for (id, revision) in pending {
+    progress(Progress::Verifying);
+    request(
+        client.verify_owner(owner),
+        "Could not verify the AniList sign-in. Refresh the profile or sign out and reconnect.",
+    )
+    .await?;
+    let total = pending.len();
+    for (index, (id, revision)) in pending.into_iter().enumerate() {
+        progress(Progress::Uploading {
+            current: index + 1,
+            total,
+        });
         // Recheck after previous requests: edits, exclusions, and removals can
         // invalidate a queued upload without stopping library writes.
         let entry = catalog(owner, move |library| {
@@ -192,16 +291,18 @@ pub(super) async fn sync(owner: u32, push: bool) -> Result<usize, String> {
         .await?;
     }
 
+    progress(Progress::Pulling);
     let remote = request(
         client.list(owner),
         "Could not pull the AniList lists. Pending local edits were not discarded.",
     )
     .await?;
     let count = remote.len();
+    progress(Progress::Merging);
     catalog(owner, move |library| {
-        // Merge into the current catalog, not the upload snapshot. Use ordinary
-        // pull semantics: never restore a locally removed title implicitly.
-        library.merge_remote(remote);
+        // Merge only a completed pull, into the current catalog. The backend
+        // compares removal stamps and preserves dirty and excluded entries.
+        library.merge_remote_with_removed(remote, &restore);
         (count, true)
     })
     .await
@@ -250,5 +351,35 @@ mod tests {
         assert!(pending_at(&library, 12, original).is_none());
         assert!(pending_at(&library, 12, edited).is_none());
         assert!(pending_at(&library, 12, excluded).is_none());
+    }
+
+    #[test]
+    fn session_only_sign_in_keeps_a_usable_session_for_sync_and_warns() {
+        let viewer = Viewer {
+            id: 7,
+            name: "test".into(),
+            avatar: String::new(),
+            banner: String::new(),
+            site_url: String::new(),
+            anime_count: 0,
+            episodes_watched: 0,
+            minutes_watched: 0,
+            mean_score: 0.0,
+        };
+        let client = AccountClient::new("token").unwrap();
+        let identity = Identity::new(client, viewer, Err("keyring unavailable".into()));
+        let warning = identity.profile.storage_warning.clone().unwrap();
+        assert!(warning.contains("keyring unavailable"));
+        assert!(warning.contains("No plaintext token was saved"));
+        let session = Session::Connected(identity);
+        // Manual and automatic sync both resolve their client through this lookup.
+        assert!(session.identity(7).is_ok());
+        assert!(session.identity(8).is_err());
+        let saved = Identity::new(
+            AccountClient::new("token").unwrap(),
+            session.identity(7).unwrap().profile.viewer.as_ref().clone(),
+            Ok(()),
+        );
+        assert!(saved.profile.storage_warning.is_none());
     }
 }

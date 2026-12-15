@@ -5,7 +5,7 @@ use yoru::{
 };
 use zanui::backend::cache::{AnimePage, MediaKind};
 
-use crate::yoru_frontend::catalog::{Context, action, media_id, replace, slot, wrapped};
+use crate::yoru_frontend::catalog::{Context, media_id, replace, wrapped};
 
 pub(in crate::yoru_frontend::catalog) fn context_anchor(event: &MouseEvent) -> Option<Area> {
     released_inside(event, MouseButton::Right).then(|| Area::new(event.cursor, Vec2::ZERO))
@@ -51,41 +51,17 @@ pub(in crate::yoru_frontend::catalog) fn anilist(page: &AnimePage) -> Option<Str
     ))
 }
 
-pub(in crate::yoru_frontend::catalog) fn anilist_actions(
-    ui: &mut Ui,
-    cx: &Context,
-    url: &str,
-    width: f32,
-) {
-    // The status line sits below the buttons, so it is created last and read by the handlers.
-    let notice: std::rc::Rc<std::cell::Cell<Option<NodeId>>> = Default::default();
-    let context = cx.clone();
-    let target = url.to_owned();
-    let line = notice.clone();
-    action(ui, "View on AniList ↗", width, move |ui| {
-        if let Some(node) = line.get() {
-            open(ui, &context, node, target.clone());
-        }
-    });
-    let target = url.to_owned();
-    let line = notice.clone();
-    action(ui, "Copy AniList link", width, move |ui| {
-        if let Some(node) = line.get() {
-            copy(ui, node, &target)
-        }
-    });
-    notice.set(Some(slot(ui)));
+pub(in crate::yoru_frontend::catalog) fn copy_message(url: &str) -> String {
+    if yoru::clipboard::set(url) {
+        "AniList link copied.".into()
+    } else {
+        format!("Could not copy the link: {url}")
+    }
 }
 
 pub(in crate::yoru_frontend::catalog) fn copy(ui: &mut Ui, notice: NodeId, url: &str) {
-    let copied = yoru::clipboard::set(url);
-    replace(ui, notice, |ui| {
-        if copied {
-            wrapped(ui, "AniList link copied.");
-        } else {
-            wrapped(ui, &format!("Could not copy the link: {url}"));
-        }
-    });
+    let message = copy_message(url);
+    replace(ui, notice, |ui| wrapped(ui, &message));
 }
 
 pub(in crate::yoru_frontend::catalog) fn open(
@@ -94,9 +70,25 @@ pub(in crate::yoru_frontend::catalog) fn open(
     notice: NodeId,
     url: String,
 ) {
+    open_reporting(ui, cx, notice, url, move |ui, message| {
+        replace(ui, notice, |ui| {
+            if let Some(message) = message {
+                wrapped(ui, &message);
+            }
+        });
+    });
+}
+
+pub(in crate::yoru_frontend::catalog) fn open_reporting(
+    ui: &mut Ui,
+    cx: &Context,
+    scope: NodeId,
+    url: String,
+    report: impl FnOnce(&mut Ui, Option<String>) + 'static,
+) {
     cx.task(
         ui,
-        notice,
+        scope,
         async move {
             tokio::task::spawn_blocking(move || {
                 #[cfg(target_os = "macos")]
@@ -119,11 +111,12 @@ pub(in crate::yoru_frontend::catalog) fn open(
             .await
         },
         move |ui, result| {
-            replace(ui, notice, |ui| match result {
-                Ok(Ok(())) => (),
-                Ok(Err(url)) => wrapped(ui, &format!("Could not open your browser. Link: {url}")),
-                Err(error) => wrapped(ui, &format!("Could not open the link: {error}")),
-            });
+            let message = match result {
+                Ok(Ok(())) => None,
+                Ok(Err(url)) => Some(format!("Could not open your browser. Link: {url}")),
+                Err(error) => Some(format!("Could not open the link: {error}")),
+            };
+            report(ui, message);
         },
     );
 }
