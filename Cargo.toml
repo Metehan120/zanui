@@ -86,7 +86,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 xxhash-rust.workspace = true
-yoru = { git = "https://github.com/metehan120/yoru", rev = "b23de9cea163868dd250b7aa86f683139644b761", default-features = false, optional = true, features = ["profile"] }
+yoru = { git = "https://github.com/metehan120/yoru", rev = "f202d1de0052ac5c9b824891efa20666f46b9207", default-features = false, optional = true, features = ["profile"] }
 
 [build-dependencies]
 serde_json.workspace = true

@@ -477,7 +477,9 @@ impl MonthView {
                 day_preview(ui, date, date == today, episodes, ink, date_ink)
             });
             if in_month && edge == 0.0 {
-                let mut highlight = Frame::new(Size::Fill, Size::Fill, CLEAR).radius(6);
+                let mut highlight = Frame::new(Size::Fill, Size::Fill, CLEAR)
+                    .radius(6)
+                    .block_under(false);
                 highlight.geometry.layer = 2;
                 let highlight = ui.frame(highlight);
                 motion::poster_hover(ui, highlight, &cx.settings);

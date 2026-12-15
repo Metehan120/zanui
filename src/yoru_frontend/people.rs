@@ -981,8 +981,12 @@ impl Browser {
             });
         }
         ui.child_of(card, |ui| {
-            // Keep the outline below the card's own hover target.
-            let outline = ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR).radius(12));
+            // The outline handles hover only; clicks must reach the card underneath.
+            let outline = ui.frame(
+                Frame::new(Size::Fill, Size::Fill, CLEAR)
+                    .radius(12)
+                    .block_under(false),
+            );
             motion::poster_hover(ui, outline, &self.cx.settings);
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto)

@@ -51,6 +51,15 @@ impl Kind {
         let url = url.to_owned();
         let filename = format!("anilist-{}-{}", page.id, self.suffix());
         if let Some(mut frame) = ui.frame_mut(node) {
+            // Don't swallow input the artwork doesn't handle on the detail page.
+            frame.block_under = false;
+            let (context, source, file) = (cx.clone(), url.clone(), filename.clone());
+            frame.set_on_click(move |ui, _| {
+                let (context, source, file) = (context.clone(), source.clone(), file.clone());
+                crate::yoru_frontend::drag_scroll::click(ui, node, move |ui| {
+                    self.preview(ui, &context, &source, &file);
+                });
+            });
             let cx = cx.clone();
             frame.set_on_mouse(move |ui, _, event| {
                 let Some(anchor) = context_anchor(event) else {
@@ -80,10 +89,7 @@ impl Kind {
             Self::Banner => {
                 let width = (window.x() * 0.92).min(1600.0);
                 let height = window.y() * 0.88;
-                (
-                    cx.modals.show_wide(ui, self.title(), width, height),
-                    height,
-                )
+                (cx.modals.show_wide(ui, self.title(), width, height), height)
             }
         };
         dialog.body.add(ui, |ui| {
@@ -222,6 +228,7 @@ mod tests {
         assert!(Kind::Poster.url(&page).is_some());
         assert!(Kind::Banner.url(&page).is_none());
         page.banner = Some(page.image.clone());
+        assert!(Kind::Banner.url(&page).is_some());
         page.is_adult = Some(true);
         assert!(Kind::Poster.url(&page).is_none());
         assert!(Kind::Banner.url(&page).is_none());
