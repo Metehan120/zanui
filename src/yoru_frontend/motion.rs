@@ -101,6 +101,12 @@ pub(super) fn rail_tint(
     true
 }
 
+/// Adds a hover-only outline above another hit target without swallowing its clicks.
+pub(super) fn poster_hover_overlay(ui: &mut Ui, outline: Frame, settings: &Rc<RefCell<Settings>>) {
+    let node = ui.frame(outline.block_under(false));
+    poster_hover(ui, node, settings);
+}
+
 pub(super) fn poster_hover(ui: &mut Ui, node: NodeId, settings: &Rc<RefCell<Settings>>) {
     let Some(mut frame) = ui.frame_mut(node) else {
         return;

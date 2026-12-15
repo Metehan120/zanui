@@ -22,6 +22,7 @@ use zanui::backend::{
 
 use super::{Context, Route, Update, cache_first, label, poster, replace, slot};
 use crate::yoru_frontend::{
+    CLEAR,
     jumps::{self, Anchor, Jump},
     theme,
     workspace::{completed, submit_library},
@@ -879,53 +880,57 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
                 .padding(12.0)
                 .gap(5.0),
             |ui| {
-                let body = ui.stack(
-                    StackLayout::horizontal(Size::Fill, Size::Auto).gap(12.0),
-                    |ui| {
-                        poster(ui, cx, &cover(entry), 60.0, 85.0);
-                        ui.stack(
-                            StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
-                            |ui| {
-                                eyebrow(ui, tag);
-                                theme::text(entry_title(
-                                    entry,
-                                    cx.settings.borrow().title_language,
-                                ))
-                                .bold()
-                                .max_lines(2)
-                                .height(Size::Px(36.0))
-                                .selectable(false)
-                                .build(ui);
-                                theme::text(&caption)
-                                    .font_size(12.0)
-                                    .max_lines(1)
-                                    .color(theme::muted())
+                let body = |ui: &mut Ui| {
+                    ui.stack(
+                        StackLayout::horizontal(Size::Fill, Size::Auto).gap(12.0),
+                        |ui| {
+                            poster(ui, cx, &cover(entry), 60.0, 85.0);
+                            ui.stack(
+                                StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+                                |ui| {
+                                    eyebrow(ui, tag);
+                                    theme::text(entry_title(
+                                        entry,
+                                        cx.settings.borrow().title_language,
+                                    ))
+                                    .bold()
+                                    .max_lines(2)
+                                    .height(Size::Px(36.0))
                                     .selectable(false)
                                     .build(ui);
-                                match reason {
-                                    Reason::Resume => super::link(
-                                        ui,
-                                        cx,
-                                        "Resume",
-                                        74.0,
-                                        Route::Reader(entry.media_id),
-                                    ),
-                                    Reason::Backlog => super::link(
-                                        ui,
-                                        cx,
-                                        "Details",
-                                        74.0,
-                                        Route::Detail(entry.media_id),
-                                    ),
-                                    Reason::Release(_) => {}
-                                }
-                            },
-                        );
-                    },
-                );
+                                    theme::text(&caption)
+                                        .font_size(12.0)
+                                        .max_lines(1)
+                                        .color(theme::muted())
+                                        .selectable(false)
+                                        .build(ui);
+                                    match reason {
+                                        Reason::Resume => super::link(
+                                            ui,
+                                            cx,
+                                            "Resume",
+                                            74.0,
+                                            Route::Reader(entry.media_id),
+                                        ),
+                                        Reason::Backlog => super::link(
+                                            ui,
+                                            cx,
+                                            "Details",
+                                            74.0,
+                                            Route::Detail(entry.media_id),
+                                        ),
+                                        Reason::Release(_) => {}
+                                    }
+                                },
+                            );
+                        },
+                    );
+                };
                 if let Reason::Release(release) = reason {
-                    // Keep the log button outside the card's details click target.
-                    open_on_click(ui, body, cx, entry.media_id);
+                    // A stack lays out the body, but a frame is needed to receive clicks.
+                    let hit = ui.frame(Frame::new(Size::Fill, Size::Auto, CLEAR));
+                    open_on_click(ui, hit, cx, entry.media_id);
+                    ui.child_of(hit, body);
                     super::row(ui, |ui| {
                         let button = super::super::action_button(
                             &format!("Log episode {}", release.episode),
@@ -942,6 +947,8 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
                         }
                         super::link(ui, cx, "Details", 74.0, Route::Detail(entry.media_id));
                     });
+                } else {
+                    body(ui);
                 }
             },
         );

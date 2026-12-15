@@ -981,13 +981,11 @@ impl Browser {
             });
         }
         ui.child_of(card, |ui| {
-            // The outline handles hover only; clicks must reach the card underneath.
-            let outline = ui.frame(
-                Frame::new(Size::Fill, Size::Fill, CLEAR)
-                    .radius(12)
-                    .block_under(false),
+            motion::poster_hover_overlay(
+                ui,
+                Frame::new(Size::Fill, Size::Fill, CLEAR).radius(12),
+                &self.cx.settings,
             );
-            motion::poster_hover(ui, outline, &self.cx.settings);
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto)
                     .padding(if image.is_some() { 12.0 } else { 16.0 })
