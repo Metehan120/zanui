@@ -157,6 +157,8 @@ impl Navigation {
 
 struct Pending {
     scope: NodeId,
+    /// Housekeeping that never finishes or is not a request; the loading bar ignores it.
+    quiet: bool,
     poll: Box<dyn FnMut(&mut Ui) -> bool>,
 }
 
@@ -233,6 +235,12 @@ impl Context {
         drag_scroll::stop_coasting(ui);
         self.shortcut_capture.borrow_mut().take();
         self.navigation.borrow_mut().refresh = None;
+        {
+            let nav = self.navigation.borrow();
+            if let Some(bar) = &nav.topbar {
+                bar.clear_sync(ui, &nav);
+            }
+        }
         self.modals.close(ui);
         *self.jumps.borrow_mut() = Default::default();
         let (route, parent) = {
@@ -336,6 +344,7 @@ impl Context {
         let mut apply = Some(apply);
         pending.borrow_mut().push(Pending {
             scope,
+            quiet: false,
             poll: Box::new(move |ui| match receive.try_recv() {
                 Ok(result) => {
                     if let Some(apply) = apply.take() {

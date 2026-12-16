@@ -23,6 +23,56 @@ mod operation;
 // callback. A remounted Account waits for the operation before reading sign-in.
 pub(super) static ACTIVE: Mutex<()> = Mutex::const_new(());
 
+/// The signed-in AniList account id, restoring the saved session without a network call.
+pub(in crate::yoru_frontend) async fn session_owner() -> Option<u32> {
+    let _active = ACTIVE.lock().await;
+    operation::load().await.ok().flatten().map(|p| p.viewer.id)
+}
+
+/// Starts a manual sync or pull from outside the Account page. Progress and the
+/// result reach the user through the sync notifications; `done` runs afterwards.
+/// Returns false, without running `done`, if another AniList operation holds the lock.
+pub(in crate::yoru_frontend) fn run_sync(
+    ui: &mut Ui,
+    cx: &Context,
+    scope: yoru::NodeId,
+    owner: u32,
+    push: bool,
+    with_removed: bool,
+    done: impl FnOnce(&mut Ui) + 'static,
+) -> bool {
+    let Ok(active) = ACTIVE.try_lock() else {
+        cx.notifications.push(
+            ui,
+            "AniList",
+            "Another AniList operation was already running. Please try again.",
+        );
+        return false;
+    };
+    let snapshot = with_removed.then(|| operation::snapshot_removed(cx.runtime.handle(), owner));
+    let notify = cx.clone();
+    cx.task(
+        ui,
+        scope,
+        async move {
+            let _active = active;
+            let restore = match snapshot {
+                Some(snapshot) => super::completed(snapshot).await?,
+                None => Removed::default(),
+            };
+            // A failure inside the sync itself is already reported by its own event.
+            Ok::<_, String>(sync::manual(owner, push, restore).await)
+        },
+        move |ui, result| {
+            if let Err(error) = result {
+                notify.notifications.push(ui, "AniList", error);
+            }
+            done(ui);
+        },
+    );
+    true
+}
+
 /// The signed-in profile for the sidebar, or `None` when signed out or unreadable.
 pub(in crate::yoru_frontend) async fn saved_viewer() -> Option<Viewer> {
     let profile = {
@@ -332,23 +382,33 @@ impl Screen {
     }
 
     fn confirm_forget(&self, ui: &mut Ui) {
-        self.show(ui, |ui| preference_panel(ui, "Sign-in security", "Forget this device’s AniList sign-in?", |ui| {
+        let dialog = self
+            .cx
+            .modals
+            .show_wide(ui, "Forget this device’s AniList sign-in?", 440.0, 260.0);
+        dialog.body.add(ui, |ui| {
             summary(ui, "This signs you out and removes any saved sign-in from your credential manager. Local libraries, pending edits and library ownership remain unchanged.");
+        });
+        ui.child_of(dialog.footer, |ui| {
             row(ui, |ui| {
                 let screen = self.clone();
-                action(ui, "Forget sign-in", 140.0, move |ui| {
-                    screen.run(ui, "Removing saved sign-in…", forget, |screen, ui, result| {
-                        let message = match result {
-                            Ok(()) => "Signed out of AniList.".into(),
-                            Err(error) => error,
-                        };
-                        screen.load(ui, message);
-                    });
-                });
-                let screen = self.clone();
-                action(ui, "Cancel", 88.0, move |ui| screen.load(ui, String::new()));
+                let host = self.cx.modals.clone();
+                crate::yoru_frontend::modal::danger("Forget sign-in", 140.0)
+                    .on_click(move |ui| {
+                        host.close(ui);
+                        screen.run(ui, "Removing saved sign-in…", forget, |screen, ui, result| {
+                            let message = match result {
+                                Ok(()) => "Signed out of AniList.".into(),
+                                Err(error) => error,
+                            };
+                            screen.load(ui, message);
+                        });
+                    })
+                    .build(ui);
+                let host = self.cx.modals.clone();
+                action(ui, "Cancel", 88.0, move |ui| host.close(ui));
             });
-        }));
+        });
     }
 }
 
@@ -413,16 +473,21 @@ fn open_browser(cx: &Context, ui: &mut Ui, notice: yoru::NodeId, url: String) {
 }
 
 fn token_field(ui: &mut Ui) -> yoru::widgets::TextInputHandle {
-    let field = theme::password_input(super::FIELD_WIDTH)
-        .placeholder(tr("paste_token_or_authorization_url"))
-        .build(ui);
-    let input = field.clone();
-    let mut shown = false;
-    action(ui, tr("show_token"), 124.0, move |ui| {
-        shown = !shown;
-        input.set_secret(ui, !shown);
+    let mut field = None;
+    // The toggle sits right beside the input it reveals.
+    row(ui, |ui| {
+        let input = theme::password_input(super::FIELD_WIDTH)
+            .placeholder(tr("paste_token_or_authorization_url"))
+            .build(ui);
+        let reveal = input.clone();
+        let mut shown = false;
+        action(ui, tr("show_token"), 124.0, move |ui| {
+            shown = !shown;
+            reveal.set_secret(ui, !shown);
+        });
+        field = Some(input);
     });
-    field
+    field.expect("token input mounted")
 }
 
 /// The sign-in steps for first-launch setup. A verified session is sufficient.

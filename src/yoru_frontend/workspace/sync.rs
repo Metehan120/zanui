@@ -184,6 +184,7 @@ pub(in crate::yoru_frontend) fn start(cx: &Context) {
         let scope = cx.navigation.borrow().rail;
         pending.borrow_mut().push(Pending {
             scope,
+            quiet: true,
             poll: Box::new(move |ui| {
                 let events = std::mem::take(&mut schedule().events);
                 for event in events {

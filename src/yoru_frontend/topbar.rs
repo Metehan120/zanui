@@ -56,6 +56,8 @@ pub(super) struct TopBar {
     hints: RefCell<Vec<TooltipHandle>>,
     submit_width: f32,
     refresh: NodeId,
+    sync: NodeId,
+    sync_width: Cell<f32>,
     refresh_view: Cell<Option<RefreshView>>,
     pub(super) search: TextInputHandle,
     popup: popup::Popup,
@@ -88,6 +90,13 @@ impl TopBar {
                         .build(ui);
 
                     let refresh = ui.stack(StackLayout::horizontal(Size::Auto, Size::Auto), |_| {});
+                    let sync = ui.stack(
+                        StackLayout::horizontal(Size::Auto, Size::Auto)
+                            .gap(4.0)
+                            .align(Align::Center)
+                            .visible(false),
+                        |_| {},
+                    );
                     let mut trail = None;
                     ui.stack(
                         StackLayout::horizontal(Size::Fill, Size::Auto).align(Align::Center),
@@ -149,6 +158,8 @@ impl TopBar {
                         hints: RefCell::default(),
                         submit_width,
                         refresh,
+                        sync,
+                        sync_width: Cell::new(0.0),
                         refresh_view: Cell::new(None),
                         search,
                         popup,
@@ -267,8 +278,15 @@ impl TopBar {
             }
         }
         // Breadcrumbs, search, recent and submit always contribute three gaps.
-        let gaps =
-            3 + if compact { 0 } else { 2 } + u8::from(media_width > 0.0) + u8::from(show_refresh);
+        let sync_width = self.sync_width.get();
+        if let Some(mut sync) = ui.stack_mut(self.sync) {
+            sync.visible = sync_width > 0.0;
+        }
+        let gaps = 3
+            + if compact { 0 } else { 2 }
+            + u8::from(media_width > 0.0)
+            + u8::from(show_refresh)
+            + u8::from(sync_width > 0.0);
         let available = window
             - rail_width(window)
             - 2.0 * inset
@@ -277,7 +295,8 @@ impl TopBar {
             - media_width
             - CONTROL_HEIGHT
             - self.submit_width
-            - refresh_width;
+            - refresh_width
+            - sync_width;
         let breadcrumb_width = if home || compact { 68.0 } else { 130.0 };
         let search_width =
             (available - breadcrumb_width).clamp(48.0, if compact { 240.0 } else { 340.0 });
@@ -368,6 +387,27 @@ impl TopBar {
             });
         });
         self.resize(ui, ui.window_size().x(), nav);
+    }
+
+    /// Fills the slot beside Refresh. `build` returns the width it used.
+    pub(super) fn set_sync(
+        &self,
+        ui: &mut Ui,
+        nav: &Navigation,
+        build: impl FnOnce(&mut Ui) -> f32,
+    ) {
+        ui.clear_children(self.sync);
+        let mut width = 0.0;
+        ui.child_of(self.sync, |ui| width = build(ui));
+        self.sync_width.set(width);
+        self.resize(ui, ui.window_size().x(), nav);
+    }
+
+    pub(super) fn clear_sync(&self, ui: &mut Ui, nav: &Navigation) {
+        if self.sync_width.replace(0.0) > 0.0 {
+            ui.clear_children(self.sync);
+            self.resize(ui, ui.window_size().x(), nav);
+        }
     }
 
     pub(super) fn clear_refresh(&self, ui: &mut Ui, nav: &Navigation) {

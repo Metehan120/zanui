@@ -217,7 +217,7 @@ pub(super) fn loading_bar(ui: &mut Ui, cx: &super::Context) {
     ui.on_update(track, move |ui, id| {
         let busy = pending
             .upgrade()
-            .is_some_and(|jobs| !jobs.borrow().is_empty());
+            .is_some_and(|jobs| jobs.borrow().iter().any(|job| !job.quiet));
         let Some(mut frame) = ui.frame_mut(id) else {
             return;
         };

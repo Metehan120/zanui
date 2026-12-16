@@ -99,7 +99,81 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle, shelf: Sh
     };
     screen.load(ui);
     let loading = screen.loading.clone();
+    if shelf == Shelf::Catalog {
+        mount_sync(ui, &screen);
+    }
     cx.refresh_action(ui, move || loading.get(), move |ui| screen.load(ui));
+}
+
+/// A "Sync" button with a menu of one-shot variants beside Refresh, as in the old GUI.
+/// Shown only while an AniList account is signed in.
+fn mount_sync(ui: &mut Ui, screen: &Screen) {
+    let screen = screen.clone();
+    let scope = screen.area.root;
+    let cx = screen.cx.clone();
+    cx.task(ui, scope, super::account::session_owner(), move |ui, owner| {
+        let Some(owner) = owner else {
+            return;
+        };
+        let busy = Rc::new(Cell::new(false));
+        let start = {
+            let (screen, busy) = (screen.clone(), busy.clone());
+            move |ui: &mut Ui, push: bool, with_removed: bool| {
+                if busy.replace(true) {
+                    return;
+                }
+                let (reload, release) = (screen.clone(), busy.clone());
+                let started = super::account::run_sync(
+                    ui,
+                    &screen.cx,
+                    screen.area.root,
+                    owner,
+                    push,
+                    with_removed,
+                    move |ui| {
+                        release.set(false);
+                        reload.load(ui);
+                    },
+                );
+                if !started {
+                    busy.set(false);
+                }
+            }
+        };
+        let nav = screen.cx.navigation.borrow();
+        let Some(bar) = &nav.topbar else {
+            return;
+        };
+        bar.set_sync(ui, &nav, |ui| {
+            const SYNC_WIDTH: f32 = 72.0;
+            const MENU_WIDTH: f32 = 28.0;
+            let click = start.clone();
+            Button::new(tr("sync"), SYNC_WIDTH, theme::ACTION_HEIGHT)
+                .style(theme::button())
+                .on_click(move |ui| click(ui, true, false))
+                .build(ui);
+            let host = screen.cx.modals.clone();
+            let click = start.clone();
+            let menu = Button::new("▾", MENU_WIDTH, theme::ACTION_HEIGHT)
+                .style(theme::button())
+                .build(ui);
+            menu.set_on_click(ui, move |ui| {
+                let click = click.clone();
+                host.choose(
+                    ui,
+                    menu.root,
+                    200.0,
+                    ["Sync With Removed", "Pull From AniList", "Pull With Removed"],
+                    move |ui, index| match index {
+                        0 => click(ui, true, true),
+                        1 => click(ui, false, false),
+                        _ => click(ui, false, true),
+                    },
+                );
+            });
+            SYNC_WIDTH + MENU_WIDTH + 4.0
+        });
+    });
 }
 
 impl Screen {
