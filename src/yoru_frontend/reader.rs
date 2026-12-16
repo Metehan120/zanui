@@ -1443,22 +1443,16 @@ impl Reader {
             } else {
                 None
             };
-            let missing = view
-                .visible
-                .clone()
-                .any(|p| !view.has(p) && !s.failed.contains_key(&p));
+            let missing = view.missing(&s.failed);
             if s.flight.as_ref().is_some_and(|flight| {
-                !view.wants(flight.page) || (missing && !view.visible.contains(&flight.page))
+                !view.wants(flight.page)
+                    || (missing.is_some() && !view.visible.contains(&flight.page))
             }) {
                 s.flight = None;
             }
             request = if s.flight.is_none() {
-                std::iter::once(page)
-                    .chain(view.visible.clone())
-                    .find(|p| {
-                        view.visible.contains(p) && !view.has(*p) && !s.failed.contains_key(p)
-                    })
-                    .or_else(|| view.ahead_wanted().filter(|p| !s.failed.contains_key(p)))
+                missing
+                    .or_else(|| view.ahead_wanted(&s.failed))
                     .map(|page| {
                         s.serial = s.serial.wrapping_add(1);
                         let (send, recv) = watch::channel(());
@@ -1548,6 +1542,7 @@ impl Reader {
                         });
                         if let Err(error) = result {
                             s.failed.insert(page, error);
+                            s.view.as_mut().unwrap().invalidate();
                         }
                     }
                     r.tick(ui);
@@ -1865,6 +1860,7 @@ impl Reader {
             }
         }
         s.buffer.reset();
+        s.view.as_mut().unwrap().invalidate();
         drop(s);
         self.tick(ui);
     }

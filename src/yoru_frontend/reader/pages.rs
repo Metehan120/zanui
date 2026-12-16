@@ -25,15 +25,13 @@ const MAX_DECODE_PIXELS: u64 = 32 * 1024 * 1024;
 const MAX_TEXTURE_EDGE: u32 = 8192;
 const TEXTURE_PIXELS: u32 = 16 * 1024 * 1024;
 const WEB_TEXTURE_PIXELS: u32 = 4 * 1024 * 1024;
-// Switching modes can retain the paged texture plus two new strip textures.
-const VISIBLE_PAGES: usize = 3;
-const _: () = assert!(
-    4 * (TEXTURE_PIXELS as usize + (VISIBLE_PAGES - 1) * WEB_TEXTURE_PIXELS as usize)
-        <= 96 * 1024 * 1024
-);
-// Pages decoded past the visible ones may hold at most half of the texture limit
-// above (and at most this many pages), so reading never outgrows the budget.
-const AHEAD_BYTES: usize = 48 * 1024 * 1024;
+// Thin pages sit flush, so many can be visible at once. All held textures
+// (visible and look-ahead) stay within TEXTURE_LIMIT.
+const VISIBLE_PAGES: usize = 24;
+const TEXTURE_LIMIT: usize = 128 * 1024 * 1024;
+const _: () = assert!(4 * TEXTURE_PIXELS as usize <= TEXTURE_LIMIT / 2);
+// Look-ahead decodes only while the held textures are under half the limit.
+const AHEAD_BYTES: usize = TEXTURE_LIMIT / 2;
 const AHEAD_PAGES: usize = 6;
 const GAP: f32 = 6.0;
 const ESTIMATE: Vec2 = Vec2::new(800.0, 1200.0);
@@ -238,7 +236,17 @@ pub(super) struct View {
     extent: NodeId,
     nodes: BTreeMap<usize, NodeId>,
     bytes: BTreeMap<usize, usize>,
-    declined: std::collections::BTreeSet<usize>,
+    /// Texture bytes held by `nodes`, kept incrementally.
+    total: usize,
+    /// First visible page that is neither held nor failed; recomputed only when
+    /// the visible range changes or `stale` is set, never per frame.
+    missing: Option<usize>,
+    checked: Range<usize>,
+    stale: bool,
+    /// Look-ahead page that did not fit the budget; retried when the range moves.
+    declined: Option<usize>,
+    /// Range last applied to node visibility (paged mode hides look-ahead).
+    shown: Range<usize>,
     sizes: BTreeMap<usize, Vec2>,
     layout: Layout,
     size: Vec2,
@@ -269,7 +277,12 @@ impl View {
             extent,
             nodes: BTreeMap::new(),
             bytes: BTreeMap::new(),
-            declined: Default::default(),
+            total: 0,
+            missing: None,
+            checked: 0..0,
+            stale: true,
+            declined: None,
+            shown: 0..0,
             sizes: BTreeMap::new(),
             layout: Layout::default(),
             size: Vec2::ZERO,
@@ -299,16 +312,16 @@ impl View {
     }
 
     pub(super) fn park(&mut self, ui: &mut Ui, active: usize) {
-        self.declined.clear();
         // Keeping the active texture while Sources is open avoids reloading
         // or downloading the same image if the user returns to it.
         self.evict(ui, active..active + 1);
+        self.stale = true;
         self.visible = 0..0;
     }
 
     pub(super) fn clear(&mut self, ui: &mut Ui) {
-        self.declined.clear();
         self.evict(ui, 0..0);
+        self.stale = true;
         self.visible = 0..0;
         ui.set_scroll(self.viewport, Vec2::ZERO);
         self.sizes.clear();
@@ -353,6 +366,15 @@ impl View {
             let reset_paged = reset || self.mode != mode;
             self.active = jump.unwrap_or(anchor.0).min(count.saturating_sub(1));
             self.size = size;
+            if self.mode != mode {
+                // Rare: a mode switch starts over from the active page.
+                self.evict(ui, self.active..self.active + 1);
+                if let Some(mut frame) = self.nodes.get(&self.active).and_then(|n| ui.frame_mut(*n)) {
+                    frame.visible = true;
+                }
+                self.shown = self.active..self.active + 1;
+                self.stale = true;
+            }
             self.mode = mode;
             self.count = count;
             self.reflow(ui);
@@ -378,40 +400,100 @@ impl View {
             self.visible = self.active..self.active + 1;
         }
         self.visible.end = self.visible.end.min(self.visible.start + VISIBLE_PAGES);
-        let keep = self.visible.start..self.visible.end + self.ahead_held();
-        self.evict(ui, keep);
-        // Pages kept only for look-ahead stay hidden; in paged mode they would
-        // otherwise be drawn over the current page.
-        for (page, node) in &self.nodes {
-            let shown = self.visible.contains(page);
-            if let Some(mut frame) = ui.frame_mut(*node) {
-                frame.visible = shown;
-            }
-        }
+        self.trim(ui);
         Some(self.active)
     }
 
-    /// Pages after the visible ones that are already decoded, within the budget.
-    fn ahead_held(&self) -> usize {
-        let sizes = (self.visible.end..self.count.min(self.visible.end + AHEAD_PAGES))
-            .map(|page| self.bytes.get(&page).copied());
-        ahead_count(sizes, AHEAD_BYTES)
+    /// Drops everything outside `keep`. Used on rare events (mode switch, park,
+    /// clear), not per frame.
+    fn evict(&mut self, ui: &mut Ui, keep: Range<usize>) {
+        self.nodes.retain(|page, node| {
+            if keep.contains(page) {
+                true
+            } else {
+                ui.remove_element(*node);
+                self.total -= self.bytes.remove(page).unwrap_or(0);
+                false
+            }
+        });
     }
 
-    /// The pages worth decoding early: visible ones are never in this range.
-    pub(super) fn ahead_wanted(&self) -> Option<usize> {
-        if self.visible.is_empty() {
+    fn drop_page(&mut self, ui: &mut Ui, page: usize) {
+        if let Some(node) = self.nodes.remove(&page) {
+            ui.remove_element(node);
+            self.total -= self.bytes.remove(&page).unwrap_or(0);
+            self.stale = true;
+        }
+    }
+
+    /// Per-frame upkeep without scanning: at most one page leaves from each end,
+    /// first what left the window, then the farthest look-ahead while over budget.
+    fn trim(&mut self, ui: &mut Ui) {
+        let window = self.visible.start..self.visible.end + AHEAD_PAGES;
+        if let Some(&page) = self.nodes.keys().next().filter(|p| **p < window.start) {
+            self.drop_page(ui, page);
+        }
+        let over = self.total > AHEAD_BYTES;
+        let end = self.visible.end;
+        if let Some(&page) = self
+            .nodes
+            .keys()
+            .next_back()
+            .filter(|p| **p >= window.end || (over && **p >= end))
+        {
+            self.drop_page(ui, page);
+        }
+        if self.shown != self.visible {
+            if self.declined.is_some_and(|p| p < self.visible.end) {
+                self.declined = None;
+            }
+            // Paged mode shows one page; look-ahead pages are hidden so they do
+            // not draw over it. Continuous mode lays them out below the view.
+            if !self.mode.webtoon {
+                for (page, shown) in [(self.shown.start, false), (self.visible.start, true)] {
+                    if let Some(mut frame) = self.nodes.get(&page).and_then(|n| ui.frame_mut(*n)) {
+                        frame.visible = shown;
+                    }
+                }
+            }
+            self.shown = self.visible.clone();
+        }
+    }
+
+    /// First visible page that still needs decoding. Scans the (small) visible
+    /// range only when it changed or a page was installed, dropped or failed.
+    pub(super) fn missing(&mut self, failed: &BTreeMap<usize, String>) -> Option<usize> {
+        if self.stale || self.checked != self.visible {
+            self.stale = false;
+            self.checked = self.visible.clone();
+            self.missing = self
+                .visible
+                .clone()
+                .find(|p| !self.nodes.contains_key(p) && !failed.contains_key(p));
+        }
+        self.missing
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.stale = true;
+    }
+
+    /// The page to decode early: right after the last one held, while the held
+    /// textures are under budget. Never a visible page.
+    pub(super) fn ahead_wanted(&self, failed: &BTreeMap<usize, String>) -> Option<usize> {
+        if self.visible.is_empty() || self.total >= AHEAD_BYTES {
             return None;
         }
-        let held = self.ahead_held();
-        let next = self.visible.end + held;
-        let used: usize = (self.visible.end..next)
-            .filter_map(|page| self.bytes.get(&page))
-            .sum();
+        let next = self
+            .nodes
+            .keys()
+            .next_back()
+            .map_or(self.visible.end, |last| last + 1)
+            .max(self.visible.end);
         (next < self.count
-            && held < AHEAD_PAGES
-            && used < AHEAD_BYTES
-            && !self.declined.contains(&next))
+            && next < self.visible.end + AHEAD_PAGES
+            && self.declined != Some(next)
+            && !failed.contains_key(&next))
         .then_some(next)
     }
 
@@ -423,29 +505,19 @@ impl View {
                 && page < self.visible.end + AHEAD_PAGES)
     }
 
-    fn evict(&mut self, ui: &mut Ui, keep: Range<usize>) {
-        self.bytes.retain(|page, _| keep.contains(page));
-        self.nodes.retain(|page, node| {
-            if keep.contains(page) {
-                true
-            } else {
-                ui.remove_element(*node);
-                false
-            }
-        });
-    }
-
     fn reflow(&mut self, ui: &mut Ui) {
         self.layout.bands.clear();
         if self.mode.webtoon {
             let mut top = 0.0;
             self.layout.bands.push(top);
             for page in 0..self.count {
-                // This floor also bounds the number of intersecting bands to three,
-                // even when a source contains unusually thin, wide images.
+                // Undecoded pages get a floor so a run of them cannot all become
+                // visible at once; decoded pages sit flush at their size.
                 let size = self.page_size(page);
                 let min = if page + 1 == self.count {
                     self.size.y()
+                } else if self.sizes.contains_key(&page) {
+                    0.0
                 } else {
                     self.size.y() * 0.5
                 };
@@ -577,18 +649,18 @@ impl View {
             size,
         );
         let bytes = image.width as usize * image.height as usize * 4;
-        if !self.visible.contains(&page) {
-            let held: usize = (self.visible.end..self.count)
-                .filter(|held| self.nodes.contains_key(held))
-                .filter_map(|held| self.bytes.get(&held))
-                .sum();
-            if held + bytes > AHEAD_BYTES {
-                // Too big for the look-ahead share; it is decoded when it is reached.
-                self.declined.insert(page);
-                return Ok(());
+        let visible = self.visible.contains(&page);
+        if self.total + bytes > if visible { TEXTURE_LIMIT } else { AHEAD_BYTES } {
+            if visible {
+                return Err("Page is too large for the reader's memory budget".into());
             }
+            // Decoded when it is reached instead.
+            self.declined = Some(page);
+            return Ok(());
         }
+        self.total += bytes;
         self.bytes.insert(page, bytes);
+        self.stale = true;
         self.sizes.insert(page, image.size);
         self.dirty = true;
         let p = self.placement(page);
@@ -596,41 +668,18 @@ impl View {
             let node =
                 ui.frame(Frame::new(Size::Px(p.size.x()), Size::Px(p.size.y()), BLACK).at(p.at));
             Image::set_gpu_texture_in_place(ui, node, texture, image.width, image.height);
+            if let Some(mut frame) = ui.frame_mut(node) {
+                frame.visible = self.mode.webtoon || visible;
+            }
             self.nodes.insert(page, node);
         });
         Ok(())
     }
 }
 
-/// How many leading pages fit the budget; a missing size ends the run.
-fn ahead_count(sizes: impl Iterator<Item = Option<usize>>, budget: usize) -> usize {
-    let mut used = 0;
-    let mut count = 0;
-    for size in sizes {
-        match size {
-            Some(size) if used + size <= budget => {
-                used += size;
-                count += 1;
-            }
-            _ => break,
-        }
-    }
-    count
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn look_ahead_stops_at_the_budget_or_the_first_gap() {
-        let mb = 1024 * 1024;
-        let sizes = |list: &[Option<usize>]| ahead_count(list.iter().copied(), 48 * mb);
-        assert_eq!(sizes(&[Some(16 * mb), Some(16 * mb), Some(16 * mb), Some(mb)]), 3);
-        assert_eq!(sizes(&[Some(4 * mb), None, Some(4 * mb)]), 1);
-        assert_eq!(sizes(&[Some(64 * mb)]), 0);
-        assert_eq!(sizes(&[]), 0);
-    }
 
     #[test]
     fn extreme_aspect_ratio_stays_inside_texture_budget() {
