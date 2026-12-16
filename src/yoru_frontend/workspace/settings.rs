@@ -648,40 +648,46 @@ fn scale_slider(ui: &mut Ui, initial: f32) -> Rc<Cell<f32>> {
     let describe = |scale: f32| format!("{scale:.2}×");
     let committed = Rc::new(Cell::new(initial));
     let generation = Rc::new(Cell::new(0u64));
-    let value = theme::text(&describe(initial))
-        .font_size(13.0)
-        .width(Size::Px(56.0))
-        .selectable(false)
-        .build(ui);
-    let settle = {
-        let (committed, generation) = (committed.clone(), generation.clone());
-        move |ui: &mut Ui, scale: f32| {
-            let ticket = generation.get() + 1;
-            generation.set(ticket);
+    let mut controls = None;
+    // The slider and its value share a line; the reset button sits below them.
+    row(ui, |ui| {
+        let value = theme::text(&describe(initial))
+            .font_size(13.0)
+            .width(Size::Px(48.0))
+            .selectable(false)
+            .build(ui);
+        let settle = {
             let (committed, generation) = (committed.clone(), generation.clone());
-            ui.after(value, SCALE_SETTLE, move |_, _| {
-                if generation.get() == ticket {
-                    committed.set(scale);
-                }
-            });
-        }
-    };
-    let on_change = settle.clone();
-    let slider = Slider::new(260.0)
-        .value(fraction(initial))
-        .style(SliderStyle {
-            track: theme::border(),
-            fill: theme::accent(),
-            knob: theme::foreground(),
-            ..SliderStyle::default()
-        })
-        .on_change(move |ui, position| {
-            let raw = SCALE_MIN + position * (SCALE_MAX - SCALE_MIN);
-            let scale = ((raw / SCALE_STEP).round() * SCALE_STEP).clamp(SCALE_MIN, SCALE_MAX);
-            Text::set_text(ui, value, &describe(scale));
-            on_change(ui, scale);
-        })
-        .build(ui);
+            move |ui: &mut Ui, scale: f32| {
+                let ticket = generation.get() + 1;
+                generation.set(ticket);
+                let (committed, generation) = (committed.clone(), generation.clone());
+                ui.after(value, SCALE_SETTLE, move |_, _| {
+                    if generation.get() == ticket {
+                        committed.set(scale);
+                    }
+                });
+            }
+        };
+        let on_change = settle.clone();
+        let slider = Slider::new(260.0)
+            .value(fraction(initial))
+            .style(SliderStyle {
+                track: theme::border(),
+                fill: theme::accent(),
+                knob: theme::foreground(),
+                ..SliderStyle::default()
+            })
+            .on_change(move |ui, position| {
+                let raw = SCALE_MIN + position * (SCALE_MAX - SCALE_MIN);
+                let scale = ((raw / SCALE_STEP).round() * SCALE_STEP).clamp(SCALE_MIN, SCALE_MAX);
+                Text::set_text(ui, value, &describe(scale));
+                on_change(ui, scale);
+            })
+            .build(ui);
+        controls = Some((slider, value, settle));
+    });
+    let (slider, value, settle) = controls.expect("scale controls mounted");
     action(ui, tr("reset_scale"), FIELD_WIDTH, move |ui| {
         slider.set_value(ui, fraction(1.0));
         Text::set_text(ui, value, &describe(1.0));
@@ -737,7 +743,8 @@ fn setting_row<T>(
                         summary(ui, description);
                     }
                 });
-                result = Some(control(ui));
+                // One cell for the whole control, however many widgets it has.
+                column(ui, |ui| result = Some(control(ui)));
             },
         );
     });
