@@ -31,6 +31,10 @@ const _: () = assert!(
     4 * (TEXTURE_PIXELS as usize + (VISIBLE_PAGES - 1) * WEB_TEXTURE_PIXELS as usize)
         <= 96 * 1024 * 1024
 );
+// Pages decoded past the visible ones may hold at most half of the texture limit
+// above (and at most this many pages), so reading never outgrows the budget.
+const AHEAD_BYTES: usize = 48 * 1024 * 1024;
+const AHEAD_PAGES: usize = 6;
 const GAP: f32 = 6.0;
 const ESTIMATE: Vec2 = Vec2::new(800.0, 1200.0);
 const BLACK: Color = Color::hex(0x121215);
@@ -233,6 +237,8 @@ pub(super) struct View {
     pub(super) viewport: NodeId,
     extent: NodeId,
     nodes: BTreeMap<usize, NodeId>,
+    bytes: BTreeMap<usize, usize>,
+    declined: std::collections::BTreeSet<usize>,
     sizes: BTreeMap<usize, Vec2>,
     layout: Layout,
     size: Vec2,
@@ -262,6 +268,8 @@ impl View {
             viewport,
             extent,
             nodes: BTreeMap::new(),
+            bytes: BTreeMap::new(),
+            declined: Default::default(),
             sizes: BTreeMap::new(),
             layout: Layout::default(),
             size: Vec2::ZERO,
@@ -291,6 +299,7 @@ impl View {
     }
 
     pub(super) fn park(&mut self, ui: &mut Ui, active: usize) {
+        self.declined.clear();
         // Keeping the active texture while Sources is open avoids reloading
         // or downloading the same image if the user returns to it.
         self.evict(ui, active..active + 1);
@@ -298,6 +307,7 @@ impl View {
     }
 
     pub(super) fn clear(&mut self, ui: &mut Ui) {
+        self.declined.clear();
         self.evict(ui, 0..0);
         self.visible = 0..0;
         ui.set_scroll(self.viewport, Vec2::ZERO);
@@ -368,11 +378,53 @@ impl View {
             self.visible = self.active..self.active + 1;
         }
         self.visible.end = self.visible.end.min(self.visible.start + VISIBLE_PAGES);
-        self.evict(ui, self.visible.clone());
+        let keep = self.visible.start..self.visible.end + self.ahead_held();
+        self.evict(ui, keep);
+        // Pages kept only for look-ahead stay hidden; in paged mode they would
+        // otherwise be drawn over the current page.
+        for (page, node) in &self.nodes {
+            let shown = self.visible.contains(page);
+            if let Some(mut frame) = ui.frame_mut(*node) {
+                frame.visible = shown;
+            }
+        }
         Some(self.active)
     }
 
+    /// Pages after the visible ones that are already decoded, within the budget.
+    fn ahead_held(&self) -> usize {
+        let sizes = (self.visible.end..self.count.min(self.visible.end + AHEAD_PAGES))
+            .map(|page| self.bytes.get(&page).copied());
+        ahead_count(sizes, AHEAD_BYTES)
+    }
+
+    /// The pages worth decoding early: visible ones are never in this range.
+    pub(super) fn ahead_wanted(&self) -> Option<usize> {
+        if self.visible.is_empty() {
+            return None;
+        }
+        let held = self.ahead_held();
+        let next = self.visible.end + held;
+        let used: usize = (self.visible.end..next)
+            .filter_map(|page| self.bytes.get(&page))
+            .sum();
+        (next < self.count
+            && held < AHEAD_PAGES
+            && used < AHEAD_BYTES
+            && !self.declined.contains(&next))
+        .then_some(next)
+    }
+
+    /// Whether a decode of this page is still worth finishing.
+    pub(super) fn wants(&self, page: usize) -> bool {
+        self.visible.contains(&page)
+            || (!self.visible.is_empty()
+                && page >= self.visible.end
+                && page < self.visible.end + AHEAD_PAGES)
+    }
+
     fn evict(&mut self, ui: &mut Ui, keep: Range<usize>) {
+        self.bytes.retain(|page, _| keep.contains(page));
         self.nodes.retain(|page, node| {
             if keep.contains(page) {
                 true
@@ -463,6 +515,13 @@ impl View {
         ui.scroll_of(self.viewport) != Some(before)
     }
 
+    /// Scrolls by a pixel distance; false at the end of the content.
+    pub(super) fn scroll_pixels(&self, ui: &mut Ui, pixels: f32) -> bool {
+        let before = ui.scroll_of(self.viewport).unwrap_or(Vec2::ZERO);
+        self.set_scroll(ui, before + Vec2::new(0.0, pixels));
+        ui.scroll_of(self.viewport) != Some(before)
+    }
+
     pub(super) fn has(&self, page: usize) -> bool {
         self.nodes.contains_key(&page)
     }
@@ -517,6 +576,19 @@ impl View {
             },
             size,
         );
+        let bytes = image.width as usize * image.height as usize * 4;
+        if !self.visible.contains(&page) {
+            let held: usize = (self.visible.end..self.count)
+                .filter(|held| self.nodes.contains_key(held))
+                .filter_map(|held| self.bytes.get(&held))
+                .sum();
+            if held + bytes > AHEAD_BYTES {
+                // Too big for the look-ahead share; it is decoded when it is reached.
+                self.declined.insert(page);
+                return Ok(());
+            }
+        }
+        self.bytes.insert(page, bytes);
         self.sizes.insert(page, image.size);
         self.dirty = true;
         let p = self.placement(page);
@@ -530,9 +602,35 @@ impl View {
     }
 }
 
+/// How many leading pages fit the budget; a missing size ends the run.
+fn ahead_count(sizes: impl Iterator<Item = Option<usize>>, budget: usize) -> usize {
+    let mut used = 0;
+    let mut count = 0;
+    for size in sizes {
+        match size {
+            Some(size) if used + size <= budget => {
+                used += size;
+                count += 1;
+            }
+            _ => break,
+        }
+    }
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn look_ahead_stops_at_the_budget_or_the_first_gap() {
+        let mb = 1024 * 1024;
+        let sizes = |list: &[Option<usize>]| ahead_count(list.iter().copied(), 48 * mb);
+        assert_eq!(sizes(&[Some(16 * mb), Some(16 * mb), Some(16 * mb), Some(mb)]), 3);
+        assert_eq!(sizes(&[Some(4 * mb), None, Some(4 * mb)]), 1);
+        assert_eq!(sizes(&[Some(64 * mb)]), 0);
+        assert_eq!(sizes(&[]), 0);
+    }
 
     #[test]
     fn extreme_aspect_ratio_stays_inside_texture_budget() {

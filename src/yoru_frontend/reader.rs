@@ -26,7 +26,7 @@ use yoru::{
     layout::StackLayout,
     raw_elements::frame::Frame,
     utils::{Color, Size, Vec2},
-    widgets::{DropdownHandle, Panel, Text, Toggle, ToggleHandle},
+    widgets::{DropdownHandle, Panel, ScrollAreaHandle, SliderHandle, SliderStyle, Slider, Text},
 };
 use zanui::backend::{
     chapters::{ChapterDiscovery, ChapterManga},
@@ -34,13 +34,13 @@ use zanui::backend::{
 };
 
 use super::{Context, Route, action, heading, i18n::tr, label, row};
+use crate::yoru_frontend::controls::ButtonHandle;
 pub(super) use online::provider_preferences;
 use online::{Browse, Buffer, Choice, Release, Request};
 use pages::{Mode, Source, View};
 use recovery::Recovery;
 use store::{Fit, Media, Preference, Preferences, ProgressFailures, Save};
 
-const FITS: [Fit; 3] = [Fit::Page, Fit::Width, Fit::Zoom];
 const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
@@ -59,6 +59,16 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
             action(ui, tr("back"), 72.0, move |ui| cx.back(ui));
         }
     });
+}
+
+/// A row that is as wide as its content, for panels that size themselves.
+fn auto_row(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
+    ui.stack(
+        StackLayout::horizontal(Size::Auto, Size::Auto)
+            .gap(8.0)
+            .align(yoru::layout::Align::Center),
+        f,
+    );
 }
 
 fn toolbar(ui: &mut Ui, content: impl FnOnce(&mut Ui)) -> NodeId {
@@ -110,30 +120,72 @@ struct State {
     recovery: Recovery,
     progress_failures: ProgressFailures,
     status: String,
-    caption: String,
+    text_key: String,
+    placeholder_state: u8,
+    slider_key: (usize, usize),
     window: Vec2,
+    placed: Vec2,
+    fullscreen_controls: bool,
+    selector: Selector,
+    options: Option<ScrollAreaHandle>,
+    slider_hold: Option<std::time::Instant>,
+    /// While Space or ↓ is held: when the last scroll step ran.
+    autoscroll: Option<std::time::Instant>,
     transients: Rc<RefCell<Transients>>,
+}
+
+/// One destination in the chapter selector.
+#[derive(Clone)]
+enum Pick {
+    Local(u32),
+    Remote(Request),
+}
+
+/// The caption on the chapter buttons (windowed and fullscreen).
+#[derive(Default)]
+struct Selector {
+    label: String,
+}
+
+struct Notes {
+    status: NodeId,
+    retry_progress: NodeId,
+    retry_preferences: NodeId,
+}
+
+struct Placeholder {
+    frame: NodeId,
+    heading: NodeId,
+    detail: NodeId,
+    retry: NodeId,
 }
 
 #[derive(Default)]
 struct Transients {
-    fit: Option<DropdownHandle>,
     sources: Option<DropdownHandle>,
     fullscreen: Option<bool>,
 }
 
 struct Nodes {
     root: NodeId,
+    stack: NodeId,
     title: NodeId,
-    caption: NodeId,
-    status: NodeId,
+    header: NodeId,
+    reading: NodeId,
     panel: NodeId,
-    toolbars: [NodeId; 2],
-    fullscreen_actions: NodeId,
-    rtl: ToggleHandle,
-    buffering: NodeId,
-    retry_progress: NodeId,
-    retry_preferences: NodeId,
+    notes: Notes,
+    fs_notes: Notes,
+    placeholder: Placeholder,
+    selectors: [ButtonHandle; 2],
+    page_slider: SliderHandle,
+    page_total: NodeId,
+    page_buttons: [ButtonHandle; 2],
+    position: NodeId,
+    fs_panel: NodeId,
+    fs_body: NodeId,
+    fs_toggle: ButtonHandle,
+    side: [NodeId; 2],
+    steps: [NodeId; 2],
 }
 
 struct Flight {
@@ -212,19 +264,39 @@ impl Reader {
             recovery: Recovery::default(),
             progress_failures: ProgressFailures::default(),
             status: String::new(),
-            caption: String::new(),
+            text_key: String::new(),
+            placeholder_state: u8::MAX,
+            slider_key: (usize::MAX, 0),
             window: Vec2::ZERO,
+            placed: Vec2::ZERO,
+            fullscreen_controls: true,
+            selector: Selector::default(),
+            options: None,
+            slider_hold: None,
+            autoscroll: None,
             transients: Rc::new(RefCell::new(Transients::default())),
         })));
         let root = ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR));
+        let (mut title, mut stack) = (root, root);
+        let (mut header, mut reading, mut panel) = (root, root, root);
+        let mut notes = None;
+        let mut fs_notes = None;
+        let mut placeholder = None;
+        let mut selectors = None;
+        let mut page = None;
+        let (mut fs_panel, mut fs_body) = (root, root);
+        let mut fs_toggle = None;
+        let (mut side, mut steps) = ([root; 2], [root; 2]);
+        let mut view = None;
+        let mut page_button = None;
+        let mut fs_page = None;
         ui.child_of(root, |ui| {
-            ui.stack(
+            stack = ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Fill)
                     .padding(12.0)
                     .gap(8.0),
                 |ui| {
-                    let mut title = root;
-                    let header = toolbar(ui, |ui| {
+                    header = toolbar(ui, |ui| {
                         ui.stack(
                             StackLayout::horizontal(Size::Fill, Size::Auto)
                                 .gap(8.0)
@@ -238,190 +310,265 @@ impl Reader {
                                     .wrap(yoru::utils::Wrap::None)
                                     .ellipsis()
                                     .build(ui);
-                                reader.button(ui, tr("source"), 92.0, Self::toggle_sources);
-                                reader.button(ui, tr("fullscreen"), 116.0, Self::toggle_fullscreen);
-                            },
-                        );
-                    });
-                    let (mut fit, mut rtl) = (None, None);
-                    let (mut buffering, mut retry_progress, mut retry_preferences) =
-                        (root, root, root);
-                    let (mut caption, mut status) = (root, root);
-                    let controls = toolbar(ui, |ui| {
-                        row(ui, |ui| {
-                            reader.button(ui, tr("page"), 72.0, |r, ui| r.step(ui, false));
-                            reader.button(ui, tr("reader_page"), 72.0, |r, ui| r.step(ui, true));
-                            let r = reader.clone();
-                            theme::input(100.0)
-                                .placeholder(tr("reader_page_2"))
-                                .clear_on_submit(true)
-                                .on_submit(move |ui, value| r.jump(ui, value))
-                                .build(ui);
-                            reader.button(ui, tr("reader_chapter"), 86.0, |r, ui| {
-                                r.step_chapter(ui, false, false)
-                            });
-                            reader.button(ui, tr("reader_chapter_2"), 86.0, |r, ui| {
-                                r.step_chapter(ui, true, false)
-                            });
-                            let r = reader.clone();
-                            theme::input(104.0)
-                                .placeholder(tr("chapter"))
-                                .clear_on_submit(true)
-                                .on_submit(move |ui, value| r.jump_chapter(ui, value))
-                                .build(ui);
-                        });
-                        row(ui, |ui| {
-                            reader.button(ui, tr("webtoon"), 96.0, Self::toggle_webtoon);
-                            let weak = Rc::downgrade(&reader.0);
-                            fit = Some(
-                                theme::dropdown(
-                                    [tr("fit_page"), tr("fit_width"), tr("zoom")],
-                                    112.0,
-                                )
-                                .selected(0)
-                                .on_change(move |ui, index| {
-                                    if let Some(r) = weak.upgrade() {
-                                        Self(r).fit(ui, FITS[index]);
-                                    }
-                                })
-                                .build(ui),
-                            );
-                            reader.button(ui, "−", 36.0, |r, ui| r.zoom(ui, 1.0 / 1.2));
-                            reader.button(ui, "+", 36.0, |r, ui| r.zoom(ui, 1.2));
-                            reader.button(ui, tr("retry_page"), 100.0, Self::retry);
-                        });
-                        row(ui, |ui| {
-                            let r = reader.clone();
-                            rtl = Some(
-                                Toggle::new()
-                                    .on(true)
-                                    .on_change(move |ui, enabled| r.set_rtl(ui, enabled))
-                                    .build(ui),
-                            );
-                            label(ui, tr("right_to_left"));
-                            buffering = ui.stack(
-                                StackLayout::horizontal(Size::Auto, Size::Auto)
-                                    .gap(8.0)
-                                    .visible(false),
-                                |ui| {
-                                    let r = reader.clone();
-                                    Toggle::new()
-                                        .on(provider_preferences::download_ahead())
-                                        .on_change(move |ui, enabled| {
-                                            provider_preferences::set_download_ahead(enabled);
-                                            r.tick(ui);
-                                        })
-                                        .build(ui);
-                                    label(ui, tr("online_reader_download_ahead"));
-                                },
-                            );
-                        });
-                        caption = theme::text("").font_size(13.0).visible(false).build(ui);
-                        status = theme::text("")
-                            .font_size(13.0)
-                            .color(theme::muted())
-                            .width(Size::Fill)
-                            .height(Size::Auto)
-                            .visible(false)
-                            .build(ui);
-                        retry_progress = ui.stack(
-                            StackLayout::horizontal(Size::Fill, Size::Auto).visible(false),
-                            |ui| {
-                                reader.button(ui, tr("retry_saving_progress"), 162.0, |r, ui| {
-                                    r.retry_saves(ui, true)
-                                });
-                                reader.button(ui, "Discard unsaved progress", 190.0, |r, ui| {
-                                    r.discard_saves(ui, true)
-                                });
-                            },
-                        );
-                        retry_preferences = ui.stack(
-                            StackLayout::horizontal(Size::Fill, Size::Auto).visible(false),
-                            |ui| {
-                                reader.button(
+                                reader.hinted(
                                     ui,
-                                    tr("retry_saving_reader_settings"),
-                                    208.0,
-                                    |r, ui| r.retry_saves(ui, false),
+                                    tr("fullscreen"),
+                                    116.0,
+                                    tr("expand_reader_to_the_available_viewport"),
+                                    Self::toggle_fullscreen,
                                 );
-                                reader.button(ui, "Discard unsaved settings", 190.0, |r, ui| {
-                                    r.discard_saves(ui, false)
-                                });
+                                reader.options_button(ui);
+                                reader.button(ui, tr("source"), 92.0, Self::toggle_sources);
                             },
                         );
                     });
-                    let panel = ui.stack(
+                    notes = Some(reader.notes(ui));
+                    panel = ui.stack(
                         StackLayout::vertical(Size::Fill, Size::Auto)
                             .gap(7.0)
                             .visible(false),
                         |_| {},
                     );
-                    let mut frame = View::frame();
-                    let r = reader.clone();
-                    frame.set_on_key(move |ui, _, key| r.key(ui, key));
-                    let r = reader.clone();
-                    let view = View::mount(ui, frame.visible(false), move |ui, delta| {
-                        if !ui.ctrl() || !delta.is_finite() || delta == 0.0 {
-                            return false;
-                        }
-                        r.zoom(ui, (-delta * 0.004).clamp(-1.0, 1.0).exp());
-                        true
-                    });
-                    crate::yoru_frontend::drag_scroll::vertical(view.viewport);
-                    let mut overlay = Frame::new(
-                        Size::Px(292.0),
-                        Size::Px(48.0),
-                        theme::alpha(theme::surface(), 230),
-                    )
-                    .at(Vec2::new(12.0, 12.0))
-                    .radius(10)
-                    .border(1.0, theme::border());
-                    overlay.geometry.layer = 4;
-                    overlay.visible = false;
-                    let mut fullscreen_actions = root;
-                    ui.child_of(root, |ui| {
-                        fullscreen_actions = ui.frame(overlay);
-                        ui.child_of(fullscreen_actions, |ui| {
-                            ui.stack(
-                                StackLayout::horizontal(Size::Fill, Size::Fill)
-                                    .padding(yoru::layout::Padding::symmetric(8.0, 0.0))
-                                    .gap(8.0)
-                                    .align(yoru::layout::Align::Center),
-                                |ui| {
-                                    reader.button(ui, tr("show_controls"), 134.0, |r, ui| {
-                                        r.set_toolbars_hidden(ui, false)
-                                    });
-                                    reader.button(
-                                        ui,
-                                        tr("exit_fullscreen"),
-                                        134.0,
-                                        Self::restore_fullscreen,
-                                    );
-                                },
+                    let mut windowed = None;
+                    let mut slider = None;
+                    let mut total = root;
+                    reading = toolbar(ui, |ui| {
+                        theme::text(tr("reading"))
+                            .font_size(10.0)
+                            .color(theme::accent())
+                            .selectable(false)
+                            .build(ui);
+                        // Chapter navigation, as in egui's Reading panel.
+                        row(ui, |ui| {
+                            reader.chapter_step_button(ui, false);
+                            windowed = Some(reader.chapter_selector(ui));
+                            reader.chapter_step_button(ui, true);
+                            if !online {
+                                reader.button(
+                                    ui,
+                                    tr("remove_selected_chapter"),
+                                    150.0,
+                                    Self::remove_current,
+                                );
+                            }
+                            reader.webtoon_button(ui);
+                        });
+                        row(ui, |ui| {
+                            reader.hinted(ui, tr("page"), 72.0, tr("previous_page"), |r, ui| {
+                                r.step(ui, false)
+                            });
+                            let r = reader.clone();
+                            page_button = Some(
+                                super::action_button(tr("reader_page_2"), 120.0)
+                                    .on_click(move |ui| r.page_dialog(ui))
+                                    .build(ui),
                             );
+                            reader.hinted(ui, tr("reader_page"), 72.0, tr("next_page"), |r, ui| {
+                                r.step(ui, true)
+                            });
+                            let (handle, label_node) = reader.page_slider(ui);
+                            slider = Some(handle);
+                            total = label_node;
                         });
                     });
-                    let mut s = reader.0.borrow_mut();
-                    s.nodes = Some(Nodes {
-                        root,
-                        title,
-                        caption,
-                        status,
-                        panel,
-                        toolbars: [header, controls],
-                        fullscreen_actions,
-                        rtl: rtl.unwrap(),
-                        buffering,
-                        retry_progress,
-                        retry_preferences,
+                    page = Some((slider.expect("page slider"), total));
+                    // The page area: the viewer plus a centred message over it.
+                    let holder = ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR));
+                    ui.child_of(holder, |ui| {
+                        let mut frame = View::frame();
+                        let r = reader.clone();
+                        frame.set_on_key(move |ui, _, key| r.key(ui, key));
+                        let r = reader.clone();
+                        view = Some(View::mount(
+                            ui,
+                            frame.visible(false),
+                            move |ui, delta| {
+                                if !ui.ctrl() || !delta.is_finite() || delta == 0.0 {
+                                    return false;
+                                }
+                                r.zoom(ui, (-delta * 0.004).clamp(-1.0, 1.0).exp());
+                                true
+                            },
+                        ));
+                        crate::yoru_frontend::drag_scroll::vertical(
+                            view.as_ref().expect("view").viewport,
+                        );
+                        placeholder = Some(reader.placeholder(ui));
                     });
-                    s.transients.borrow_mut().fit = fit;
-                    s.view = Some(view);
+                    selectors = Some(windowed.expect("windowed selector"));
                 },
             );
+            // Fullscreen: floating controls over a full-bleed page, as in egui.
+            let mut fs_selector = None;
+            let mut position = root;
+            // A Panel sizes itself around its content, as the windowed toolbars do.
+            fs_panel = Panel::new(Size::Auto, Size::Auto, theme::alpha(theme::surface(), 235))
+                .radius(12)
+                .border(1.0, theme::border())
+                .build(ui, |ui| {
+                ui.stack(
+                    StackLayout::vertical(Size::Auto, Size::Auto)
+                        .padding(10.0)
+                        .gap(6.0),
+                    |ui| {
+                        auto_row(ui, |ui| {
+                            let toggle = super::action_button(tr("hide_controls"), 134.0)
+                                .on_click({
+                                    let r = reader.clone();
+                                    move |ui| r.toggle_controls(ui)
+                                })
+                                .build(ui);
+                            theme::tooltip(tr("hide_the_toolbar_to_see_the_artwork"))
+                                .attach(ui, toggle.root);
+                            fs_toggle = Some(toggle);
+                            reader.hinted(
+                                ui,
+                                tr("exit_fullscreen"),
+                                134.0,
+                                tr("escape_exits_fullscreen"),
+                                Self::restore_fullscreen,
+                            );
+                            reader.options_button(ui);
+                        });
+                        fs_body = ui.stack(
+                            StackLayout::vertical(Size::Auto, Size::Auto).gap(6.0),
+                            |ui| {
+                                auto_row(ui, |ui| {
+                                    position = theme::text(tr("no_chapter_selected"))
+                                        .width(Size::Auto)
+                                        .bold()
+                                        .font_size(13.0)
+                                        .selectable(false)
+                                        .build(ui);
+                                    fs_selector = Some(reader.chapter_selector(ui));
+                                    let r = reader.clone();
+                                    fs_page = Some(
+                                        super::action_button(tr("reader_page_2"), 120.0)
+                                            .on_click(move |ui| r.page_dialog(ui))
+                                            .build(ui),
+                                    );
+                                });
+                            },
+                        );
+                        fs_notes = Some(reader.notes(ui));
+                    },
+                );
+            });
+            if let Some(mut panel) = ui.frame_mut(fs_panel) {
+                panel.geometry.offset = Vec2::new(12.0, 12.0);
+                panel.geometry.layer = 4;
+                panel.visible = false;
+            }
+            let glass = |ui: &mut Ui, text: &str, w: f32, h: f32, hint: &str, forward: bool| {
+                let mut frame = Frame::new(Size::Px(w), Size::Px(h), CLEAR);
+                frame.geometry.layer = 3;
+                frame.visible = false;
+                let node = ui.frame(frame);
+                ui.child_of(node, |ui| {
+                    let r = reader.clone();
+                    let button = crate::yoru_frontend::controls::Button::new(text, w, h)
+                        .style(theme::glass_button())
+                        .on_click(move |ui| r.step(ui, forward))
+                        .build(ui);
+                    theme::tooltip(hint).attach(ui, button.root);
+                });
+                node
+            };
+            side = [
+                glass(ui, "‹", 32.0, 44.0, tr("previous_page"), false),
+                glass(ui, "›", 32.0, 44.0, tr("next_page"), true),
+            ];
+            let step = |ui: &mut Ui, forward: bool| {
+                let mut frame = Frame::new(Size::Auto, Size::Auto, CLEAR);
+                frame.geometry.layer = 3;
+                frame.visible = false;
+                let node = ui.frame(frame);
+                ui.child_of(node, |ui| reader.chapter_step_button(ui, forward));
+                node
+            };
+            steps = [step(ui, false), step(ui, true)];
+            let selector_pair = selectors.take().expect("selector");
+            let fs_selector = fs_selector.expect("fullscreen selector");
+            let (slider, total) = page.take().expect("page controls");
+            let mut s = reader.0.borrow_mut();
+            s.nodes = Some(Nodes {
+                root,
+                stack,
+                title,
+                header,
+                reading,
+                panel,
+                notes: notes.take().expect("notes"),
+                fs_notes: fs_notes.take().expect("fullscreen notes"),
+                placeholder: placeholder.take().expect("placeholder"),
+                selectors: [selector_pair, fs_selector],
+                page_slider: slider,
+                page_total: total,
+                page_buttons: [page_button.take().expect("page button"), fs_page.take().expect("fullscreen page button")],
+                position,
+                fs_panel,
+                fs_body,
+                fs_toggle: fs_toggle.expect("fullscreen toggle"),
+                side,
+                steps,
+            });
+            s.view = view.take();
         });
         let r = reader.clone();
         ui.on_update(root, move |ui, _| r.tick(ui));
+        // Esc works wherever focus is: it leaves fullscreen first, then closes the reader,
+        // as in egui. An open dialog or menu gets the key first.
+        let weak = Rc::downgrade(&reader.0);
+        let handle = Rc::new(Cell::new(None));
+        let remove = handle.clone();
+        handle.set(Some(ui.on_keyboard_event(move |ui, event| {
+            let Some(state) = weak.upgrade() else {
+                if let Some(id) = remove.take() {
+                    ui.remove_event(id);
+                }
+                return;
+            };
+            if ui.root_of(root).is_none() {
+                if let Some(id) = remove.take() {
+                    ui.remove_event(id);
+                }
+                return;
+            }
+            let reader = Self(state);
+            let scroll_key = event.logical_key == Key::Named(NamedKey::ArrowDown)
+                || matches!(&event.logical_key, Key::Character(text) if text.as_str() == " ");
+            if scroll_key {
+                // Holding Space or ↓ scrolls continuously, as in egui.
+                if event.state == ElementState::Released {
+                    reader.0.borrow_mut().autoscroll = None;
+                } else if !event.repeat
+                    && !ui.shortcut()
+                    && !reader.0.borrow().cx.modals.is_open()
+                    && ui.focused().is_none_or(|node| {
+                        reader.0.borrow().view.as_ref().is_some_and(|v| v.viewport == node)
+                            || ui.text_mut(node).is_none()
+                    })
+                {
+                    reader.0.borrow_mut().autoscroll = Some(std::time::Instant::now());
+                    reader.0.borrow().cx.waker.request_redraw();
+                }
+                return;
+            }
+            if event.state != ElementState::Pressed
+                || event.repeat
+                || event.logical_key != Key::Named(NamedKey::Escape)
+            {
+                return;
+            }
+            if reader.0.borrow().cx.modals.is_open() {
+                return;
+            }
+            if reader.0.borrow().transients.borrow().fullscreen.is_some() {
+                reader.restore_fullscreen(ui);
+            } else {
+                reader.back(ui);
+            }
+        })));
         // Dropdown overlays and fullscreen belong to the window rather than the
         // subtree. Dispose of them even when the shell navigates away directly.
         let transients = reader.0.borrow().transients.clone();
@@ -432,7 +579,7 @@ impl Reader {
                 return;
             }
             let mut transients = transients.borrow_mut();
-            for dropdown in [transients.fit.take(), transients.sources.take()]
+            for dropdown in [transients.sources.take()]
                 .into_iter()
                 .flatten()
             {
@@ -456,6 +603,595 @@ impl Reader {
             .text_width(title, 13.0, yoru::utils::Font::Default)
             .map_or(width, |text| width.max(text.ceil() + 30.0));
         action(ui, title, fitted, move |ui| f(&r, ui));
+    }
+
+    /// A status block: the note line plus retry/discard rows for failed saves.
+    fn notes(&self, ui: &mut Ui) -> Notes {
+        let status = theme::text("")
+            .font_size(13.0)
+            .color(theme::muted())
+            .width(Size::Fill)
+            .height(Size::Auto)
+            .visible(false)
+            .build(ui);
+        let retry_progress = ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .gap(8.0)
+                .visible(false),
+            |ui| {
+                self.button(ui, tr("retry_saving_progress"), 162.0, |r, ui| {
+                    r.retry_saves(ui, true)
+                });
+                self.hinted(
+                    ui,
+                    tr("discard_unsaved_progress"),
+                    190.0,
+                    tr("the_listed_reading_positions_will_be_lost"),
+                    |r, ui| r.discard_saves(ui, true),
+                );
+            },
+        );
+        let retry_preferences = ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .gap(8.0)
+                .visible(false),
+            |ui| {
+                self.button(ui, tr("retry_saving_reader_settings"), 208.0, |r, ui| {
+                    r.retry_saves(ui, false)
+                });
+                self.button(ui, "Discard unsaved settings", 190.0, |r, ui| {
+                    r.discard_saves(ui, false)
+                });
+            },
+        );
+        Notes {
+            status,
+            retry_progress,
+            retry_preferences,
+        }
+    }
+
+    /// The centred message shown instead of a page: loading, no chapter, or a failed page.
+    fn placeholder(&self, ui: &mut Ui) -> Placeholder {
+        let mut frame = Frame::new(Size::Fill, Size::Fill, CLEAR);
+        frame.geometry.layer = 2;
+        let frame = ui.frame(frame);
+        let (mut heading, mut detail, mut retry) = (frame, frame, frame);
+        ui.child_of(frame, |ui| {
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Fill)
+                    .align(yoru::layout::Align::Center)
+                    .gap(8.0)
+                    .padding(yoru::layout::Padding::symmetric(16.0, 24.0)),
+                |ui| {
+                    heading = theme::text("")
+                        .bold()
+                        .font_size(18.0)
+                        .selectable(false)
+                        .build(ui);
+                    detail = theme::text("")
+                        .font_size(13.0)
+                        .color(theme::muted())
+                        .selectable(false)
+                        .build(ui);
+                    retry = ui.stack(
+                        StackLayout::horizontal(Size::Auto, Size::Auto).visible(false),
+                        |ui| self.button(ui, tr("retry_page"), 100.0, Self::retry),
+                    );
+                },
+            );
+        });
+        Placeholder {
+            frame,
+            heading,
+            detail,
+            retry,
+        }
+    }
+
+    fn chapter_step_button(&self, ui: &mut Ui, forward: bool) {
+        let (title, hint) = if forward {
+            (tr("reader_chapter_2"), tr("open_the_next_chapter_at_its_saved"))
+        } else {
+            (tr("reader_chapter"), tr("open_the_previous_chapter_at_its_saved"))
+        };
+        self.hinted(ui, title, 86.0, hint, move |r, ui| {
+            r.step_chapter(ui, forward, false)
+        });
+    }
+
+    /// The chapter button: shows the open chapter, and opens the chapter list.
+    fn chapter_selector(&self, ui: &mut Ui) -> ButtonHandle {
+        let reader = self.clone();
+        super::action_button(tr("select_chapter"), 190.0)
+            .on_click(move |ui| reader.chapter_dialog(ui))
+            .build(ui)
+    }
+
+    /// Keeps the chapter buttons' captions on the open chapter.
+    fn refresh_selector(&self, ui: &mut Ui) {
+        let mut s = self.0.borrow_mut();
+        let label = match &s.active {
+            Some(Active::Local { chapter, .. }) => format!("Chapter {chapter}"),
+            Some(active @ Active::Online(_)) => active.title(),
+            None => tr("select_chapter").to_owned(),
+        };
+        if label != s.selector.label {
+            for button in s.nodes.as_ref().unwrap().selectors {
+                button.set_text(ui, &label);
+            }
+            s.selector.label = label;
+        }
+    }
+
+    /// Every chapter with its destination, and the position of the open one.
+    fn chapter_rows(&self) -> Vec<(String, Pick, bool)> {
+        let s = self.0.borrow();
+        let mut rows = Vec::new();
+        match &s.active {
+            Some(Active::Online(release)) => {
+                if let Some(Browse::Chapters { provider, title, chapters }) =
+                    release.browse_back.as_deref()
+                {
+                    for chapter in chapters.iter() {
+                        rows.push((
+                            chapter.label.clone(),
+                            Pick::Remote(Request::Resolve(
+                                provider.clone(),
+                                title.clone(),
+                                chapters.clone(),
+                                chapter.clone(),
+                            )),
+                            chapter.id == release.target.chapter_id,
+                        ));
+                    }
+                }
+            }
+            active => {
+                let current = match active {
+                    Some(Active::Local { chapter, .. }) => Some(*chapter),
+                    _ => None,
+                };
+                if let Some(manga) = &s.manga {
+                    for (&n, entry) in &manga.chapters {
+                        rows.push((
+                            format!("Chapter {n} — {}/{}", entry.page + 1, entry.page_count),
+                            Pick::Local(n),
+                            current == Some(n),
+                        ));
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    fn open_pick(&self, ui: &mut Ui, pick: Pick) {
+        match pick {
+            Pick::Local(chapter) => self.local_chapter(ui, chapter, None),
+            Pick::Remote(request) => {
+                self.0.borrow_mut().source_panel = true;
+                self.panel(ui);
+                self.tick(ui);
+                self.browse_task(ui, request);
+            }
+        }
+    }
+
+    /// The page list: a number box to jump straight to a page, then every page.
+    fn page_dialog(&self, ui: &mut Ui) {
+        let (count, current, host) = {
+            let s = self.0.borrow();
+            (
+                s.active.as_ref().map_or(0, Active::count),
+                s.page,
+                s.cx.modals.clone(),
+            )
+        };
+        if count == 0 {
+            self.0.borrow_mut().note = tr("select_a_chapter_or_use_local_chapter").into();
+            self.status(ui);
+            return;
+        }
+        let dialog = host.show_wide(ui, tr("reader_page_2"), 420.0, 460.0);
+        let reader = self.clone();
+        dialog.body.add(ui, |ui| {
+            let (r, input_host) = (reader.clone(), host.clone());
+            theme::input(200.0)
+                .placeholder(tr("reader_page_2"))
+                .on_submit(move |ui, value| {
+                    let page = value
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|p| p.checked_sub(1))
+                        .filter(|&p| p < count);
+                    if let Some(page) = page {
+                        input_host.close(ui);
+                        r.jump_to(ui, page);
+                    }
+                })
+                .build(ui);
+            for page in 0..count {
+                let (reader, host) = (reader.clone(), host.clone());
+                let caption = format!(
+                    "{}{} {} / {count}",
+                    if page == current { "▸ " } else { "" },
+                    tr("reader_page_2"),
+                    page + 1
+                );
+                super::action_button(&caption, 380.0)
+                    .on_click(move |ui| {
+                        host.close(ui);
+                        reader.jump_to(ui, page);
+                    })
+                    .build(ui);
+            }
+        });
+        ui.child_of(dialog.footer, |ui| {
+            let host = host.clone();
+            action(ui, tr("cancel"), 88.0, move |ui| host.close(ui));
+        });
+    }
+
+    /// The chapter list: a number box to jump straight to a chapter, then every chapter.
+    fn chapter_dialog(&self, ui: &mut Ui) {
+        let rows = self.chapter_rows();
+        let host = self.0.borrow().cx.modals.clone();
+        if rows.is_empty() {
+            self.0.borrow_mut().note = tr("select_a_chapter_or_use_local_chapter").into();
+            self.status(ui);
+            return;
+        }
+        let dialog = host.show_wide(ui, tr("select_chapter"), 420.0, 460.0);
+        let reader = self.clone();
+        let numbers: Rc<Vec<(u32, Pick)>> = Rc::new(
+            rows.iter()
+                .filter_map(|(_, pick, _)| match pick {
+                    Pick::Local(n) => Some((*n, pick.clone())),
+                    Pick::Remote(_) => None,
+                })
+                .collect(),
+        );
+        let positions: Rc<Vec<Pick>> =
+            Rc::new(rows.iter().map(|(_, pick, _)| pick.clone()).collect());
+        dialog.body.add(ui, |ui| {
+            let (r, input_host, numbers, positions) =
+                (reader.clone(), host.clone(), numbers.clone(), positions.clone());
+            theme::input(200.0)
+                .placeholder(tr("chapter"))
+                .on_submit(move |ui, value| {
+                    let Ok(number) = value.trim().parse::<u32>() else {
+                        return;
+                    };
+                    // Local chapters are addressed by number, online ones by list position.
+                    let pick = if numbers.is_empty() {
+                        number
+                            .checked_sub(1)
+                            .and_then(|i| positions.get(i as usize))
+                            .cloned()
+                    } else {
+                        numbers.iter().find(|(n, _)| *n == number).map(|(_, p)| p.clone())
+                    };
+                    if let Some(pick) = pick {
+                        input_host.close(ui);
+                        r.open_pick(ui, pick);
+                    }
+                })
+                .build(ui);
+            for (caption, pick, current) in rows {
+                let (reader, host) = (reader.clone(), host.clone());
+                let caption = if current { format!("▸ {caption}") } else { caption };
+                super::action_button(&caption, 380.0)
+                    .on_click(move |ui| {
+                        host.close(ui);
+                        reader.open_pick(ui, pick.clone());
+                    })
+                    .build(ui);
+            }
+        });
+        ui.child_of(dialog.footer, |ui| {
+            let host = host.clone();
+            action(ui, tr("cancel"), 88.0, move |ui| host.close(ui));
+        });
+    }
+
+    /// The page slider with its "Page" caption and "N / total" readout.
+    fn page_slider(&self, ui: &mut Ui) -> (SliderHandle, NodeId) {
+        let reader = self.clone();
+        let ticket = Rc::new(Cell::new(0u64));
+        let slider = Slider::new(220.0)
+            .style(SliderStyle {
+                track: theme::border(),
+                fill: theme::accent(),
+                knob: theme::foreground(),
+                ..SliderStyle::default()
+            })
+            .on_change(move |ui, fraction| {
+                let count = reader.0.borrow().active.as_ref().map_or(0, Active::count);
+                if count < 2 {
+                    return;
+                }
+                let page = (fraction * (count - 1) as f32).round() as usize;
+                reader.0.borrow_mut().slider_hold = Some(std::time::Instant::now());
+                let id = ticket.get() + 1;
+                ticket.set(id);
+                let (reader, ticket) = (reader.clone(), ticket.clone());
+                let anchor = reader.0.borrow().nodes.as_ref().unwrap().page_total;
+                ui.after(anchor, std::time::Duration::from_millis(180), move |ui, _| {
+                    if ticket.get() == id {
+                        reader.jump_to(ui, page);
+                    }
+                });
+            })
+            .build(ui);
+        label(ui, tr("reader_page_2"));
+        let total = theme::text("").font_size(13.0).color(theme::muted()).build(ui);
+        (slider, total)
+    }
+
+    fn webtoon_button(&self, ui: &mut Ui) {
+        self.hinted(
+            ui,
+            tr("webtoon"),
+            96.0,
+            tr("continuous_vertical_pages_within_the_current_chapter"),
+            Self::toggle_webtoon,
+        );
+    }
+
+    /// "Reading options": a popup anchored to its button, not a modal dialog.
+    fn options_button(&self, ui: &mut Ui) {
+        let r = self.clone();
+        let button = super::action_button(tr("reading_options"), 150.0).build(ui);
+        let root = button.root;
+        button.set_on_click(ui, move |ui| {
+            // In fullscreen the popup opens below the whole panel so it never covers its buttons.
+            let target = {
+                let s = r.0.borrow();
+                if s.transients.borrow().fullscreen.is_some() {
+                    s.nodes.as_ref().unwrap().fs_panel
+                } else {
+                    root
+                }
+            };
+            let Some(anchor) = ui.frame_mut(target).map(|f| f.geometry.area()) else {
+                return;
+            };
+            let host = r.0.borrow().cx.modals.clone();
+            let height = if r.0.borrow().transients.borrow().fullscreen.is_some() { 470.0 } else { 350.0 };
+            let dialog = host.menu(ui, anchor, Vec2::new(300.0, height));
+            r.0.borrow_mut().options = Some(dialog.body);
+            r.options_body(ui);
+        });
+    }
+
+    fn options_body(&self, ui: &mut Ui) {
+        // Everything sits on one 268 px column, so edges line up.
+        const COLUMN: f32 = 268.0;
+        let Some(body) = self.0.borrow().options else {
+            return;
+        };
+        let (rtl, fit, zoom, online, fullscreen, webtoon) = {
+            let s = self.0.borrow();
+            (
+                s.preferences.rtl,
+                s.preferences.fit,
+                s.preferences.zoom,
+                matches!(s.active, Some(Active::Online(_))),
+                s.transients.borrow().fullscreen.is_some(),
+                s.preferences.webtoon_manga.contains(&s.media.key),
+            )
+        };
+        body.clear(ui);
+        let reader = self.clone();
+        let divider = |ui: &mut Ui| {
+            ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
+        };
+        let checkbox = |ui: &mut Ui, caption: &str, hint: &str, on: bool, f: Box<dyn FnMut(&mut Ui, bool)>| {
+            let check = theme::checkbox(caption, COLUMN)
+                .checked(on)
+                .on_change(f)
+                .build(ui);
+            theme::tooltip(hint).attach(ui, check.root);
+        };
+        body.add(ui, |ui| {
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto)
+                    .padding(12.0)
+                    .gap(10.0),
+                |ui| {
+                    if fullscreen {
+                        let r = reader.clone();
+                        super::action_button(tr("close_reader"), COLUMN)
+                            .on_click(move |ui| {
+                                r.0.borrow().cx.modals.close(ui);
+                                r.back(ui);
+                            })
+                            .build(ui);
+                        divider(ui);
+                        // Webtoon lives here in fullscreen instead of in the panel.
+                        let r = reader.clone();
+                        checkbox(
+                            ui,
+                            tr("webtoon"),
+                            tr("continuous_vertical_pages_within_the_current_chapter"),
+                            webtoon,
+                            Box::new(move |ui, _| r.toggle_webtoon(ui)),
+                        );
+                        if online {
+                            checkbox(
+                                ui,
+                                tr("online_reader_download_ahead"),
+                                tr("online_reader_download_ahead_hint"),
+                                provider_preferences::download_ahead(),
+                                Box::new({
+                                    let r = reader.clone();
+                                    move |ui, enabled| {
+                                        provider_preferences::set_download_ahead(enabled);
+                                        r.tick(ui);
+                                    }
+                                }),
+                            );
+                        }
+                    }
+                    let r = reader.clone();
+                    checkbox(
+                        ui,
+                        tr("right_to_left"),
+                        tr("reverses_left_right_arrow_navigation_chapter_and"),
+                        rtl,
+                        Box::new(move |ui, enabled| r.set_rtl(ui, enabled)),
+                    );
+                    divider(ui);
+                    // Three equal buttons: 3 × 84 + 2 × 8 = 268.
+                    ui.stack(StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0), |ui| {
+                        for (value, caption) in [
+                            (Fit::Width, tr("fit_width")),
+                            (Fit::Page, tr("fit_page")),
+                            (Fit::Zoom, tr("zoom")),
+                        ] {
+                            let r = reader.clone();
+                            let button = if fit == value {
+                                crate::yoru_frontend::modal::primary(caption, 84.0)
+                            } else {
+                                super::action_button(caption, 84.0)
+                            };
+                            button
+                                .on_click(move |ui| {
+                                    r.fit(ui, value);
+                                    r.options_body(ui);
+                                })
+                                .build(ui);
+                        }
+                    });
+                    if fit == Fit::Zoom {
+                        let r = reader.clone();
+                        let ticket = Rc::new(Cell::new(0u64));
+                        ui.stack(
+                            StackLayout::horizontal(Size::Fill, Size::Auto)
+                                .gap(10.0)
+                                .align(yoru::layout::Align::Center),
+                            |ui| {
+                                let readout = theme::text(&format!("{zoom:.2}×"))
+                                    .font_size(13.0)
+                                    .width(Size::Px(44.0))
+                                    .selectable(false)
+                                    .build(ui);
+                                Slider::new(COLUMN - 54.0)
+                                    .value((zoom.clamp(0.1, 4.0) - 0.1) / 3.9)
+                                    .style(SliderStyle {
+                                        track: theme::border(),
+                                        fill: theme::accent(),
+                                        knob: theme::foreground(),
+                                        ..SliderStyle::default()
+                                    })
+                                    .on_change(move |ui, fraction| {
+                                        let value = 0.1 + fraction * 3.9;
+                                        Text::set_text(ui, readout, &format!("{value:.2}×"));
+                                        let id = ticket.get() + 1;
+                                        ticket.set(id);
+                                        let (r, ticket) = (r.clone(), ticket.clone());
+                                        ui.after(
+                                            readout,
+                                            std::time::Duration::from_millis(250),
+                                            move |ui, _| {
+                                                if ticket.get() == id {
+                                                    let current = r.0.borrow().preferences.zoom;
+                                                    r.zoom(ui, value / current);
+                                                }
+                                            },
+                                        );
+                                    })
+                                    .build(ui);
+                            },
+                        );
+                    }
+                    divider(ui);
+                    for key in [
+                        "arrows_page_up_page_down_pages_escape",
+                        "page_buttons_cross_chapters_chapter_buttons_resume",
+                    ] {
+                        theme::text(tr(key))
+                            .font_size(12.0)
+                            .color(theme::muted())
+                            .width(Size::Px(COLUMN))
+                            .height(Size::Auto)
+                            .selectable(false)
+                            .build(ui);
+                    }
+                },
+            );
+        });
+    }
+
+    fn toggle_controls(&self, ui: &mut Ui) {
+        {
+            let mut s = self.0.borrow_mut();
+            s.fullscreen_controls = !s.fullscreen_controls;
+        }
+        self.apply_mode(ui);
+    }
+
+    /// Shows either the windowed toolbars or the fullscreen overlay.
+    fn apply_mode(&self, ui: &mut Ui) {
+        let s = self.0.borrow();
+        let fullscreen = s.transients.borrow().fullscreen.is_some();
+        let controls = s.fullscreen_controls;
+        let webtoon = s.preferences.webtoon_manga.contains(&s.media.key);
+        let shown = s.source_panel;
+        let n = s.nodes.as_ref().unwrap();
+        for (id, visible) in [
+            (n.header, !fullscreen),
+            (n.reading, !fullscreen),
+            (n.fs_panel, fullscreen),
+            (n.fs_body, fullscreen && controls),
+            (n.side[0], fullscreen && !webtoon),
+            (n.side[1], fullscreen && !webtoon),
+            (n.steps[0], fullscreen),
+            (n.steps[1], fullscreen),
+            (n.panel, shown && !fullscreen),
+        ] {
+            if let Some(mut frame) = ui.frame_mut(id) {
+                frame.visible = visible;
+            } else if let Some(mut stack) = ui.stack_mut(id) {
+                stack.visible = visible;
+            }
+        }
+        if let Some(mut stack) = ui.stack_mut(n.stack) {
+            stack.padding = yoru::layout::Padding::all(if fullscreen { 0.0 } else { 12.0 });
+        }
+        n.fs_toggle.set_text(
+            ui,
+            if controls {
+                tr("hide_controls")
+            } else {
+                tr("show_controls")
+            },
+        );
+        let viewport = s.view.as_ref().unwrap().viewport;
+        drop(s);
+        super::motion::after_layout(ui, viewport, |ui, viewport| ui.repaint(viewport));
+        self.focus_view(ui);
+    }
+
+    /// Like `button`, with the hover hint egui shows on the same control.
+    fn hinted(
+        &self,
+        ui: &mut Ui,
+        title: &str,
+        width: f32,
+        hint: &str,
+        f: impl Fn(&Self, &mut Ui) + 'static,
+    ) {
+        let r = self.clone();
+        let fitted = ui
+            .text_width(title, 13.0, yoru::utils::Font::Default)
+            .map_or(width, |text| width.max(text.ceil() + 30.0));
+        let button = super::action_button(title, fitted)
+            .on_click(move |ui| f(&r, ui))
+            .build(ui);
+        theme::tooltip(hint).attach(ui, button.root);
     }
 
     fn task<T: Send + 'static>(
@@ -530,10 +1266,6 @@ impl Reader {
                     s.query = manga.title.clone();
                     let nodes = s.nodes.as_ref().unwrap();
                     Text::set_text(ui, nodes.title, &manga.title);
-                    nodes.rtl.set_on(ui, s.preferences.rtl);
-                    if let Some(fit) = &s.transients.borrow().fit {
-                        fit.set_selected(ui, FITS.iter().position(|f| *f == s.preferences.fit));
-                    }
                     s.preferences.last_chapters.get(&s.media.key).copied()
                 };
                 if online {
@@ -602,6 +1334,7 @@ impl Reader {
             s.view.as_mut().unwrap().clear(ui);
         }
         self.panel(ui);
+        self.apply_mode(ui);
         self.tick(ui);
         self.focus_view(ui);
     }
@@ -613,7 +1346,25 @@ impl Reader {
         }
     }
 
+    /// One step of the held-key scroll: 600 px/s, like egui.
+    fn autoscroll_step(&self, ui: &mut Ui) {
+        let mut s = self.0.borrow_mut();
+        let Some(last) = s.autoscroll else {
+            return;
+        };
+        if s.source_panel || s.active.is_none() || s.cx.modals.is_open() {
+            s.autoscroll = None;
+            return;
+        }
+        let now = std::time::Instant::now();
+        let step = 600.0 * now.duration_since(last).as_secs_f32().clamp(0.0, 0.05);
+        s.autoscroll = Some(now);
+        s.view.as_ref().unwrap().scroll_pixels(ui, step);
+        s.cx.waker.request_redraw();
+    }
+
     fn tick(&self, ui: &mut Ui) {
+        self.autoscroll_step(ui);
         let save;
         let request;
         let activity;
@@ -692,10 +1443,13 @@ impl Reader {
             } else {
                 None
             };
-            if s.flight
-                .as_ref()
-                .is_some_and(|flight| !view.visible.contains(&flight.page))
-            {
+            let missing = view
+                .visible
+                .clone()
+                .any(|p| !view.has(p) && !s.failed.contains_key(&p));
+            if s.flight.as_ref().is_some_and(|flight| {
+                !view.wants(flight.page) || (missing && !view.visible.contains(&flight.page))
+            }) {
                 s.flight = None;
             }
             request = if s.flight.is_none() {
@@ -704,6 +1458,7 @@ impl Reader {
                     .find(|p| {
                         view.visible.contains(p) && !view.has(*p) && !s.failed.contains_key(p)
                     })
+                    .or_else(|| view.ahead_wanted().filter(|p| !s.failed.contains_key(p)))
                     .map(|page| {
                         s.serial = s.serial.wrapping_add(1);
                         let (send, recv) = watch::channel(());
@@ -803,23 +1558,8 @@ impl Reader {
     }
 
     fn status(&self, ui: &mut Ui) {
+        self.refresh_selector(ui);
         let mut s = self.0.borrow_mut();
-        let (status_id, caption_id) = {
-            let n = s.nodes.as_ref().unwrap();
-            (n.status, n.caption)
-        };
-        let webtoon = s.preferences.webtoon_manga.contains(&s.media.key);
-        let caption = if let Some(active) = &s.active {
-            format!(
-                "{}  ·  Page {} / {}  ·  {}",
-                active.title(),
-                s.page + 1,
-                active.count(),
-                if webtoon { tr("webtoon") } else { "Paged" }
-            )
-        } else {
-            String::new()
-        };
         let mut status = s.note.clone();
         if !s.source_panel {
             let error = s.failed.get_key_value(&s.page).or_else(|| {
@@ -831,8 +1571,6 @@ impl Reader {
                     status.push('\n');
                 }
                 status.push_str(&format!("Page {}: {error}", page + 1));
-            } else if status.is_empty() && s.flight.is_some() {
-                status = tr("loading_page").into();
             }
         }
         let mut append = |message: &str| {
@@ -854,35 +1592,152 @@ impl Reader {
                 append("More reader changes are unsaved.");
             }
         }
+        // Status lines and retry rows, in both the windowed and fullscreen blocks.
         let nodes = s.nodes.as_ref().unwrap();
-        for (id, visible) in [
-            (nodes.retry_progress, progress),
-            (nodes.retry_preferences, preferences),
-            (nodes.buffering, matches!(s.active, Some(Active::Online(_)))),
-        ] {
-            if let Some(mut stack) = ui.stack_mut(id)
-                && stack.visible != visible
-            {
-                stack.visible = visible;
+        let blocks = [
+            (nodes.notes.status, nodes.notes.retry_progress, nodes.notes.retry_preferences),
+            (
+                nodes.fs_notes.status,
+                nodes.fs_notes.retry_progress,
+                nodes.fs_notes.retry_preferences,
+            ),
+        ];
+        for (_, retry_progress, retry_preferences) in blocks {
+            for (id, visible) in [(retry_progress, progress), (retry_preferences, preferences)] {
+                if let Some(mut stack) = ui.stack_mut(id)
+                    && stack.visible != visible
+                {
+                    stack.visible = visible;
+                }
             }
         }
-        if status != s.status {
-            Text::set_text(ui, status_id, &status);
+        let status_changed = status != s.status;
+        for (id, _, _) in blocks {
+            if status_changed {
+                Text::set_text(ui, id, &status);
+            }
+            if let Some(mut text) = ui.text_mut(id)
+                && text.visible == status.is_empty()
+            {
+                text.visible = !status.is_empty();
+            }
+        }
+        if status_changed {
             s.status = status;
         }
-        if caption != s.caption {
-            Text::set_text(ui, caption_id, &caption);
-            s.caption = caption;
+
+        // Position readout (fullscreen) and the page counter beside the slider.
+        let count = s.active.as_ref().map_or(0, Active::count);
+        let position = match &s.active {
+            Some(active) => format!(
+                "{}  •  {} {} / {count}",
+                active.title(),
+                tr("reader_page_2"),
+                s.page + 1
+            ),
+            None => tr("no_chapter_selected").to_owned(),
+        };
+        let total = if count > 0 {
+            format!("{} / {count}", s.page + 1)
+        } else {
+            String::new()
+        };
+        let key = format!("{position}\u{1}{total}");
+        if key != s.text_key {
+            let n = s.nodes.as_ref().unwrap();
+            Text::set_text(ui, n.position, &position);
+            Text::set_text(ui, n.page_total, &total);
+            let caption = if total.is_empty() {
+                tr("reader_page_2").to_owned()
+            } else {
+                format!("{} {total}", tr("reader_page_2"))
+            };
+            for button in n.page_buttons {
+                button.set_text(ui, &caption);
+            }
+            s.text_key = key;
         }
-        // Empty lines must not reserve a row in the toolbar.
-        for (id, empty) in [
-            (status_id, s.status.is_empty()),
-            (caption_id, s.caption.is_empty()),
-        ] {
-            if let Some(mut text) = ui.text_mut(id)
-                && text.visible == empty
-            {
-                text.visible = !empty;
+        let held = s
+            .slider_hold
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500));
+        if !held && s.slider_key != (s.page, count) {
+            let fraction = if count > 1 {
+                s.page as f32 / (count - 1) as f32
+            } else {
+                0.0
+            };
+            s.nodes.as_ref().unwrap().page_slider.set_value(ui, fraction);
+            s.slider_key = (s.page, count);
+        }
+
+        // What replaces the page: loading, "no chapter yet", or a failed page.
+        let reading = !s.source_panel && s.active.is_some();
+        let ready = reading && s.view.as_ref().is_some_and(|view| view.has(s.page));
+        let state = if s.source_panel || ready {
+            0
+        } else if reading {
+            if s.failed.contains_key(&s.page) && s.flight.is_none() {
+                3
+            } else {
+                1
+            }
+        } else if s.work || s.flight.is_some() {
+            1
+        } else if s.active.is_none() {
+            2
+        } else {
+            0
+        };
+        if state != s.placeholder_state {
+            s.placeholder_state = state;
+            let online = s.start_online;
+            let (heading, detail) = match state {
+                1 => (
+                    tr("loading_page"),
+                    if online { "" } else { tr("preparing_your_local_chapter") },
+                ),
+                2 => (
+                    tr("your_next_chapter_awaits"),
+                    if online {
+                        tr("select_a_chapter_to_begin")
+                    } else {
+                        tr("select_a_chapter_or_use_local_chapter")
+                    },
+                ),
+                3 => (tr("page_unavailable"), tr("try_loading_this_page_again")),
+                _ => ("", ""),
+            };
+            let p = &s.nodes.as_ref().unwrap().placeholder;
+            if let Some(mut frame) = ui.frame_mut(p.frame) {
+                frame.visible = state != 0;
+            }
+            Text::set_text(ui, p.heading, heading);
+            Text::set_text(ui, p.detail, detail);
+            for (id, visible) in [(p.heading, !heading.is_empty()), (p.detail, !detail.is_empty())] {
+                if let Some(mut text) = ui.text_mut(id) {
+                    text.visible = visible;
+                }
+            }
+            if let Some(mut stack) = ui.stack_mut(p.retry) {
+                stack.visible = state == 3;
+            }
+        }
+
+        // Overlay controls follow the window's corners.
+        let window = ui.window_size();
+        if s.placed != window {
+            s.placed = window;
+            let n = s.nodes.as_ref().unwrap();
+            let bottom = window.y() - 12.0 - theme::ACTION_HEIGHT;
+            for (id, at) in [
+                (n.side[0], Vec2::new(12.0, window.y() * 0.5 - 22.0)),
+                (n.side[1], Vec2::new(window.x() - 44.0, window.y() * 0.5 - 22.0)),
+                (n.steps[0], Vec2::new(12.0, bottom)),
+                (n.steps[1], Vec2::new(window.x() - 12.0 - 100.0, bottom)),
+            ] {
+                if let Some(mut frame) = ui.frame_mut(id) {
+                    frame.geometry.offset = at;
+                }
             }
         }
     }
@@ -921,7 +1776,6 @@ impl Reader {
     fn set_rtl(&self, ui: &mut Ui, enabled: bool) {
         let mut s = self.0.borrow_mut();
         if s.manga.is_none() {
-            s.nodes.as_ref().unwrap().rtl.set_on(ui, s.preferences.rtl);
             return;
         }
         s.preferences.rtl = enabled;
@@ -967,9 +1821,6 @@ impl Reader {
             (s.preferences.zoom, fit)
         };
         if let Some(fit) = fit {
-            if let Some(handle) = self.0.borrow().transients.borrow().fit.as_ref() {
-                handle.set_selected(ui, FITS.iter().position(|&value| value == fit));
-            }
             self.save(ui, Save::Preference(Preference::Fit(fit)));
         }
         self.save(ui, Save::Preference(Preference::Zoom(zoom)));
@@ -996,6 +1847,7 @@ impl Reader {
             enabled
         };
         self.save(ui, Save::Preference(Preference::Webtoon(enabled)));
+        self.apply_mode(ui);
         self.tick(ui);
     }
 
@@ -1015,22 +1867,6 @@ impl Reader {
         s.buffer.reset();
         drop(s);
         self.tick(ui);
-    }
-
-    fn jump(&self, ui: &mut Ui, value: &str) {
-        let count = self.0.borrow().active.as_ref().map_or(0, Active::count);
-        let page = value
-            .trim()
-            .parse::<usize>()
-            .ok()
-            .and_then(|p| p.checked_sub(1))
-            .filter(|&p| p < count);
-        if let Some(page) = page {
-            self.jump_to(ui, page);
-        } else if count > 0 {
-            self.0.borrow_mut().note = format!("Enter a page number from 1 to {count}");
-            self.status(ui);
-        }
     }
 
     fn jump_to(&self, ui: &mut Ui, page: usize) {
@@ -1121,62 +1957,6 @@ impl Reader {
         }
     }
 
-    fn jump_chapter(&self, ui: &mut Ui, value: &str) {
-        let Ok(number) = value.trim().parse::<u32>() else {
-            self.0.borrow_mut().note = "Enter a chapter number".into();
-            self.status(ui);
-            return;
-        };
-        let active = self.0.borrow().active.clone();
-        match active {
-            Some(Active::Local { .. }) => {
-                let known = self
-                    .0
-                    .borrow()
-                    .manga
-                    .as_ref()
-                    .is_some_and(|m| m.chapters.contains_key(&number));
-                if known {
-                    self.local_chapter(ui, number, Some(0));
-                } else {
-                    self.0.borrow_mut().note = format!("Chapter {number} is not available");
-                    self.status(ui);
-                }
-            }
-            Some(Active::Online(release)) => {
-                // Online chapters are addressed by their position in the list.
-                let request = match release.browse_back.as_deref() {
-                    Some(Browse::Chapters {
-                        provider,
-                        title,
-                        chapters,
-                    }) => number
-                        .checked_sub(1)
-                        .and_then(|i| chapters.get(i as usize))
-                        .map(|chapter| {
-                            Request::Resolve(
-                                provider.clone(),
-                                title.clone(),
-                                chapters.clone(),
-                                chapter.clone(),
-                            )
-                        }),
-                    _ => None,
-                };
-                if let Some(request) = request {
-                    self.0.borrow_mut().source_panel = true;
-                    self.panel(ui);
-                    self.tick(ui);
-                    self.browse_task(ui, request);
-                } else {
-                    self.0.borrow_mut().note = format!("Chapter {number} is not available");
-                    self.status(ui);
-                }
-            }
-            None => {}
-        }
-    }
-
     fn key(&self, ui: &mut Ui, event: &yoru::input::KeyEvent) {
         if event.state != ElementState::Pressed || ui.shortcut() {
             return;
@@ -1185,9 +1965,7 @@ impl Reader {
         match &event.logical_key {
             Key::Named(NamedKey::ArrowLeft) => self.step(ui, rtl),
             Key::Named(NamedKey::ArrowRight) => self.step(ui, !rtl),
-            key if matches!(key, Key::Named(NamedKey::PageDown | NamedKey::PageUp))
-                || matches!(key, Key::Character(text) if text.as_str() == " ") =>
-            {
+            key if matches!(key, Key::Named(NamedKey::PageDown | NamedKey::PageUp)) => {
                 let forward = event.logical_key != Key::Named(NamedKey::PageUp) && !ui.shift();
                 let moved = self
                     .0
@@ -1202,15 +1980,17 @@ impl Reader {
                     self.step(ui, forward);
                 }
             }
+            Key::Named(NamedKey::ArrowUp) => {
+                if self.0.borrow().view.as_ref().unwrap().scroll_by(ui, -0.12) {
+                    self.tick(ui);
+                }
+            }
             Key::Character(key)
                 if key.eq_ignore_ascii_case("h") && !event.repeat && ui.is_fullscreen() =>
             {
-                let first = self.0.borrow().nodes.as_ref().unwrap().toolbars[0];
-                let hidden = ui.frame_mut(first).is_some_and(|frame| frame.visible);
-                self.set_toolbars_hidden(ui, hidden);
+                self.toggle_controls(ui);
             }
             Key::Named(NamedKey::F11) if !event.repeat => self.toggle_fullscreen(ui),
-            Key::Named(NamedKey::Escape) if !event.repeat => self.restore_fullscreen(ui),
             _ => {}
         }
     }
@@ -1223,39 +2003,23 @@ impl Reader {
             if let Some(restore) = transients.fullscreen.take() {
                 restore
             } else {
+                // If the window is already fullscreen, stay in it (as egui does) and
+                // remember to leave it that way when the reader closes.
                 transients.fullscreen = Some(previous);
-                !previous
+                true
             }
         };
         ui.set_fullscreen(target);
-        if !target {
-            self.set_toolbars_hidden(ui, false);
-        }
-        self.focus_view(ui);
-    }
-
-    fn set_toolbars_hidden(&self, ui: &mut Ui, hidden: bool) {
-        let s = self.0.borrow();
-        let nodes = s.nodes.as_ref().unwrap();
-        if let Some(mut overlay) = ui.frame_mut(nodes.fullscreen_actions) {
-            overlay.visible = hidden;
-        }
-        for id in nodes.toolbars {
-            if let Some(mut frame) = ui.frame_mut(id) {
-                frame.visible = !hidden;
-            }
-        }
-        let viewport = s.view.as_ref().unwrap().viewport;
-        super::motion::after_layout(ui, viewport, |ui, viewport| ui.repaint(viewport));
-        drop(s);
-        self.focus_view(ui);
+        self.0.borrow_mut().fullscreen_controls = true;
+        self.apply_mode(ui);
     }
 
     fn restore_fullscreen(&self, ui: &mut Ui) {
         let previous = self.0.borrow().transients.borrow_mut().fullscreen.take();
         if let Some(previous) = previous {
             ui.set_fullscreen(previous);
-            self.set_toolbars_hidden(ui, false);
+            self.0.borrow_mut().fullscreen_controls = true;
+            self.apply_mode(ui);
         }
     }
 
@@ -1296,7 +2060,7 @@ impl Reader {
         };
         ui.clear_children(panel);
         if let Some(mut stack) = ui.stack_mut(panel) {
-            stack.visible = shown;
+            stack.visible = shown && !self.0.borrow().transients.borrow().fullscreen.is_some();
         }
         if !shown {
             return;
@@ -1491,6 +2255,15 @@ impl Reader {
                 }
             },
         );
+    }
+
+    /// egui's "Remove selected chapter": confirm unlinking the chapter now open.
+    fn remove_current(&self, ui: &mut Ui) {
+        if self.0.borrow().active.is_none() {
+            return;
+        }
+        self.0.borrow_mut().source_panel = true;
+        self.unlink(ui);
     }
 
     fn unlink(&self, ui: &mut Ui) {
