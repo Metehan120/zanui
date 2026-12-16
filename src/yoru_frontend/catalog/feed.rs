@@ -8,7 +8,8 @@ use yoru::{NodeId, Ui, layout::GridLayout, raw_elements::frame::Frame, utils::Si
 use zanui::backend::cache::SearchPage;
 
 use super::{
-    Context, PageTarget, Update, action, cache_first, cards, label, replace, slot, wrapped,
+    Context, PageTarget, Update, action, cache_first, cards, hide_slot, label, optional_slot,
+    replace, show_slot, wrapped,
 };
 use crate::yoru_frontend::CLEAR;
 
@@ -48,7 +49,7 @@ pub(super) fn mount(
     let first_load = Rc::new(Cell::new(false));
     replace(ui, root, |ui| {
         let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
-        let summary = slot(ui);
+        let summary = optional_slot(ui);
         let (cx, surface) = if matches!(target, PageTarget::Recommendations { .. }) {
             let rail = Rail::mount(ui, cx, 0.0, POSTER_GAP, false);
             (rail.context(cx), Surface::Rail(rail))
@@ -66,7 +67,7 @@ pub(super) fn mount(
             target,
             summary,
             surface,
-            status: slot(ui),
+            status: optional_slot(ui),
             seen: Rc::default(),
             next: Rc::default(),
             first_load: first_load.clone(),
@@ -108,7 +109,7 @@ impl Feed {
         if page == 1 {
             self.first_load.set(true);
         }
-        replace(ui, self.status, |ui| {
+        show_slot(ui, self.status, |ui| {
             label(
                 ui,
                 if page == 1 {
@@ -210,17 +211,19 @@ impl Feed {
             return;
         }
         let count = self.seen.borrow().len();
-        replace(ui, self.summary, |ui| {
-            if count > 0 {
-                let tail = if has_next { " · more available" } else { "" };
-                super::super::quiet(ui, &format!("{count} titles loaded{tail}"));
-            }
+        if count == 0 {
+            hide_slot(ui, self.summary);
+            return;
+        }
+        show_slot(ui, self.summary, |ui| {
+            let tail = if has_next { " · more available" } else { "" };
+            super::super::quiet(ui, &format!("{count} titles loaded{tail}"));
         });
     }
 
     fn finish(&self, ui: &mut Ui, page: i32, has_next: bool) {
         self.summary(ui, has_next);
-        ui.clear_children(self.status);
+        hide_slot(ui, self.status);
         if let Some(page) = page.checked_add(1).filter(|_| has_next) {
             let next = self.next.clone();
             // Check the scroll extent once the appended cards have been laid out.
@@ -229,7 +232,7 @@ impl Feed {
                 ui.repaint(status);
             });
         } else if self.seen.borrow().is_empty() {
-            ui.child_of(self.status, |ui| {
+            show_slot(ui, self.status, |ui| {
                 label(
                     ui,
                     if matches!(self.surface, Surface::Rail(_)) {
@@ -243,7 +246,7 @@ impl Feed {
     }
 
     fn failed(&self, ui: &mut Ui, page: i32, refresh: bool, error: &str) {
-        replace(ui, self.status, |ui| {
+        show_slot(ui, self.status, |ui| {
             let message = if page == 1 {
                 "Could not load titles"
             } else {

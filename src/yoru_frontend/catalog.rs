@@ -54,6 +54,27 @@ fn slot(ui: &mut Ui) -> NodeId {
     )
 }
 
+// Clearing children alone leaves the slot in its parent's gap calculation.
+fn optional_slot(ui: &mut Ui) -> NodeId {
+    ui.stack(
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0).visible(false),
+        |_| {},
+    )
+}
+
+fn hide_slot(ui: &mut Ui, id: NodeId) {
+    if let Some(mut slot) = ui.stack_mut(id) {
+        slot.visible = false;
+    }
+}
+
+fn show_slot(ui: &mut Ui, id: NodeId, content: impl FnOnce(&mut Ui)) {
+    if let Some(mut slot) = ui.stack_mut(id) {
+        slot.visible = true;
+    }
+    replace(ui, id, content);
+}
+
 fn replace(ui: &mut Ui, id: NodeId, content: impl FnOnce(&mut Ui)) {
     if ui.clear_children(id) {
         ui.child_of(id, content);

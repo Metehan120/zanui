@@ -336,7 +336,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
             state,
             scroll: scroll.root,
             form: slot(ui),
-            validation: slot(ui),
+            validation: super::optional_slot(ui),
             results_header: slot(ui),
             results: slot(ui),
             loading: Rc::default(),
@@ -357,7 +357,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
                 layout.set(next);
             }
             if restore {
-                ui.clear_children(form.validation);
+                super::hide_slot(ui, form.validation);
                 ui.set_scroll(form.scroll, Vec2::ZERO);
             }
             if restore || resized {
@@ -412,7 +412,7 @@ impl Browser {
     }
 
     fn invalid_year(&self, ui: &mut Ui) {
-        replace(ui, self.validation, |ui| {
+        super::show_slot(ui, self.validation, |ui| {
             label(ui, "Enter a four-digit year or leave it blank.")
         });
     }
@@ -428,7 +428,7 @@ impl Browser {
             state.draft.order == Order::Upcoming && state.draft.status.is_some()
         };
         if conflicts {
-            replace(ui, self.validation, |ui| {
+            super::show_slot(ui, self.validation, |ui| {
                 wrapped(
                     ui,
                     "The Upcoming chart only shows upcoming titles. Set release status to Any status, or choose a different chart.",
@@ -450,7 +450,7 @@ impl Browser {
                 state.applied = state.draft.clone();
             }
         }
-        ui.clear_children(self.validation);
+        super::hide_slot(ui, self.validation);
         ui.set_scroll(self.scroll, Vec2::ZERO);
         self.load(ui, false);
     }

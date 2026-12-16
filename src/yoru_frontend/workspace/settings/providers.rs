@@ -35,7 +35,10 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
             StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
             |_| {},
         );
-        let notice = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
+        let notice = ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto).visible(false),
+            |_| {},
+        );
         let rows = ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
             |_| {},
@@ -248,8 +251,11 @@ impl Panel {
     }
 
     fn notice(&self, ui: &mut Ui, message: &str) {
-        ui.clear_children(self.notice);
+        if let Some(mut notice) = ui.stack_mut(self.notice) {
+            notice.visible = !message.is_empty();
+        }
         if !message.is_empty() {
+            ui.clear_children(self.notice);
             ui.child_of(self.notice, |ui| summary(ui, message));
         }
     }
