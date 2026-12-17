@@ -807,6 +807,8 @@
   "read_online_manga": "オンラインで読む",
   "reader_chapter": "‹ 話",
   "reader_chapter_2": "話 ›",
+  "reader_direction_hint": "左右の矢印キーとボタンの動作を入れ替えます。",
+  "reader_keys_hint": "左右キー：ページ移動（ウェブトゥーンでは話） • Shift + 左右：話の移動 • Page Up / Page Down：ページ移動 • Esc：閉じる",
   "reader_chapter_association_or_progress_changed_reload_before": "話の関連付けまたは進捗が変わりました。削除する前に再読み込みしてください",
   "reader_page": "ページ ›",
   "reader_page_2": "ページ",

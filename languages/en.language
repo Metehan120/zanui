@@ -807,6 +807,8 @@
   "read_online_manga": "Read online",
   "reader_chapter": "‹ Chapter",
   "reader_chapter_2": "Chapter ›",
+  "reader_direction_hint": "Swaps what the left and right arrows and buttons do.",
+  "reader_keys_hint": "Left / Right: pages (chapters in webtoon) • Shift + Left / Right: chapters • Page Up / Page Down: pages • Escape: close",
   "reader_chapter_association_or_progress_changed_reload_before": "Chapter association or progress changed; reload before removing",
   "reader_page": "Page ›",
   "reader_page_2": "Page",
