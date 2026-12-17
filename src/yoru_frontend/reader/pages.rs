@@ -28,10 +28,13 @@ const WEB_TEXTURE_PIXELS: u32 = 4 * 1024 * 1024;
 // Thin pages sit flush, so many can be visible at once. All held textures
 // (visible and look-ahead) stay within TEXTURE_LIMIT.
 const VISIBLE_PAGES: usize = 24;
-const TEXTURE_LIMIT: usize = 128 * 1024 * 1024;
+const TEXTURE_LIMIT: usize = 160 * 1024 * 1024;
 const _: () = assert!(4 * TEXTURE_PIXELS as usize <= TEXTURE_LIMIT / 2);
-// Look-ahead decodes only while the held textures are under half the limit.
-const AHEAD_BYTES: usize = TEXTURE_LIMIT / 2;
+// Textures held on each side of the visible pages: read ones so that going back
+// is instant, and upcoming ones decoded early. One page stays on each side even
+// if it alone is larger.
+const KEEP_BYTES: usize = 48 * 1024 * 1024;
+// And no farther than this many pages from what is visible.
 const AHEAD_PAGES: usize = 6;
 const GAP: f32 = 6.0;
 const ESTIMATE: Vec2 = Vec2::new(800.0, 1200.0);
@@ -426,27 +429,13 @@ impl View {
         }
     }
 
-    /// Per-frame upkeep without scanning: at most one page leaves from each end,
-    /// first what left the window, then the farthest look-ahead while over budget.
+    /// Per-frame upkeep: lets go of held pages that are too far from the view.
     fn trim(&mut self, ui: &mut Ui) {
-        let window = self.visible.start..self.visible.end + AHEAD_PAGES;
-        if let Some(&page) = self.nodes.keys().next().filter(|p| **p < window.start) {
-            self.drop_page(ui, page);
-        }
-        let over = self.total > AHEAD_BYTES;
-        let end = self.visible.end;
-        if let Some(&page) = self
-            .nodes
-            .keys()
-            .next_back()
-            .filter(|p| **p >= window.end || (over && **p >= end))
-        {
+        while let Some(page) = surplus(&self.bytes, &self.visible) {
             self.drop_page(ui, page);
         }
         if self.shown != self.visible {
-            if self.declined.is_some_and(|p| p < self.visible.end) {
-                self.declined = None;
-            }
+            self.declined = None;
             // Paged mode shows one page; look-ahead pages are hidden so they do
             // not draw over it. Continuous mode lays them out below the view.
             if !self.mode.webtoon {
@@ -481,20 +470,20 @@ impl View {
     /// The page to decode early: right after the last one held, while the held
     /// textures are under budget. Never a visible page.
     pub(super) fn ahead_wanted(&self, failed: &BTreeMap<usize, String>) -> Option<usize> {
-        if self.visible.is_empty() || self.total >= AHEAD_BYTES {
+        if self.visible.is_empty() || self.ahead_bytes() >= KEEP_BYTES {
             return None;
         }
-        let next = self
-            .nodes
-            .keys()
-            .next_back()
-            .map_or(self.visible.end, |last| last + 1)
-            .max(self.visible.end);
+        // Pages kept from before going back may leave a gap, so take the first one.
+        let next = (self.visible.end..self.visible.end + AHEAD_PAGES)
+            .find(|page| !self.nodes.contains_key(page))?;
         (next < self.count
-            && next < self.visible.end + AHEAD_PAGES
             && self.declined != Some(next)
             && !failed.contains_key(&next))
         .then_some(next)
+    }
+
+    fn ahead_bytes(&self) -> usize {
+        self.bytes.range(self.visible.end..).map(|(_, b)| b).sum()
     }
 
     /// Whether a decode of this page is still worth finishing.
@@ -650,13 +639,21 @@ impl View {
         );
         let bytes = image.width as usize * image.height as usize * 4;
         let visible = self.visible.contains(&page);
-        if self.total + bytes > if visible { TEXTURE_LIMIT } else { AHEAD_BYTES } {
-            if visible {
-                return Err("Page is too large for the reader's memory budget".into());
+        if visible {
+            // What is on screen comes before anything only being kept around.
+            while self.total + bytes > TEXTURE_LIMIT {
+                let Some(&held) = self.nodes.keys().find(|p| !self.visible.contains(p)) else {
+                    return Err("Page is too large for the reader's memory budget".into());
+                };
+                self.drop_page(ui, held);
             }
-            // Decoded when it is reached instead.
-            self.declined = Some(page);
-            return Ok(());
+        } else {
+            let ahead = self.ahead_bytes();
+            if (ahead > 0 && ahead + bytes > KEEP_BYTES) || self.total + bytes > TEXTURE_LIMIT {
+                // Decoded when it is reached instead.
+                self.declined = Some(page);
+                return Ok(());
+            }
         }
         self.total += bytes;
         self.bytes.insert(page, bytes);
@@ -677,9 +674,47 @@ impl View {
     }
 }
 
+/// The next held page to let go of: the farthest behind or ahead of the view
+/// that is out of reach or over its side's budget.
+fn surplus(held: &BTreeMap<usize, usize>, visible: &Range<usize>) -> Option<usize> {
+    if visible.is_empty() {
+        return None;
+    }
+    let over = |side: Vec<usize>| side.len() > 1 && side.iter().sum::<usize>() > KEEP_BYTES;
+    let behind = held.range(..visible.start);
+    if let Some((&page, _)) = behind.clone().next()
+        && (visible.start - page > AHEAD_PAGES || over(behind.map(|(_, &b)| b).collect()))
+    {
+        return Some(page);
+    }
+    let ahead = held.range(visible.end..);
+    if let Some((&page, _)) = ahead.clone().next_back()
+        && (page >= visible.end + AHEAD_PAGES || over(ahead.map(|(_, &b)| b).collect()))
+    {
+        return Some(page);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_a_budget_of_pages_on_each_side_of_the_view() {
+        let page = 20 * 1024 * 1024;
+        let mut held: BTreeMap<usize, usize> = (0..9).map(|p| (p, page)).collect();
+        while let Some(far) = surplus(&held, &(4..5)) {
+            held.remove(&far);
+        }
+        assert_eq!(held.keys().copied().collect::<Vec<_>>(), [2, 3, 4, 5, 6]);
+
+        // A single page over the budget still stays; distant ones do not.
+        let held = BTreeMap::from([(9, 3 * page), (10, page), (11, 3 * page)]);
+        assert_eq!(surplus(&held, &(10..11)), None);
+        assert_eq!(surplus(&held, &(30..31)), Some(9));
+        assert_eq!(surplus(&held, &(0..1)), Some(11));
+    }
 
     #[test]
     fn extreme_aspect_ratio_stays_inside_texture_budget() {
