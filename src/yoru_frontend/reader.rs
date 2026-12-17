@@ -23,8 +23,8 @@ use std::{
 use tokio::sync::watch;
 use yoru::{
     HookId, NodeId, Ui,
-    input::{ElementState, Key, MouseKind, NamedKey},
-    layout::StackLayout,
+    input::{ElementState, Key, MouseButton, MouseKind, NamedKey},
+    layout::{Axis, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Size, Vec2},
     widgets::{DropdownHandle, Panel, ScrollAreaHandle, SliderHandle, SliderStyle, Slider, Text, TooltipHandle},
@@ -42,6 +42,8 @@ use pages::{Mode, Source, View};
 use recovery::Recovery;
 use store::{Fit, Media, Preference, Preferences, ProgressFailures, Save};
 
+/// How far the page must be dragged sideways to turn it.
+const SWIPE: f32 = 60.0;
 const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 /// How long the cursor rests before the fullscreen controls hide.
 const IDLE_HIDE: Duration = Duration::from_secs(3);
@@ -136,6 +138,7 @@ struct State {
     cursor: Vec2,
     /// The reading direction the button hints were last written for.
     hint_rtl: Option<bool>,
+    swipe: Option<Swipe>,
     selector: Selector,
     options: Option<ScrollAreaHandle>,
     slider_hold: Option<std::time::Instant>,
@@ -197,6 +200,14 @@ struct Nodes {
     side: [NodeId; 2],
     steps: [NodeId; 2],
     direction_hints: Vec<DirectionHint>,
+}
+
+/// A mouse press on a manga page that may turn it.
+struct Swipe {
+    start: Vec2,
+    /// Whether the page was already panned as far as it goes to each side.
+    at_left: bool,
+    at_right: bool,
 }
 
 /// The hint of a left or right button, whose meaning follows the reading direction.
@@ -293,6 +304,7 @@ impl Reader {
             moved: Instant::now(),
             cursor: Vec2::ZERO,
             hint_rtl: None,
+            swipe: None,
             selector: Selector::default(),
             options: None,
             slider_hold: None,
@@ -632,8 +644,14 @@ impl Reader {
                 MouseKind::Press(_) => true,
                 _ => false,
             };
+            let reader = Self(state);
             if used {
-                Self(state).wake(ui);
+                reader.wake(ui);
+            }
+            match event.kind {
+                MouseKind::Press(MouseButton::Left) => reader.swipe_start(ui, event.cursor),
+                MouseKind::Release(MouseButton::Left) => reader.swipe_end(ui, event.cursor),
+                _ => {}
             }
         })));
         // Dropdown overlays and fullscreen belong to the window rather than the
@@ -835,6 +853,63 @@ impl Reader {
             self.tick(ui);
         } else if !event.repeat {
             self.step_chapter(ui, true, false);
+        }
+    }
+
+    fn swipe_start(&self, ui: &mut Ui, cursor: Vec2) {
+        let mut s = self.0.borrow_mut();
+        s.swipe = None;
+        if s.cx.modals.is_open()
+            || s.source_panel
+            || s.active.is_none()
+            || s.preferences.webtoon_manga.contains(&s.media.key)
+        {
+            return;
+        }
+        let n = s.nodes.as_ref().unwrap();
+        // The floating controls sit on top of the page.
+        let covered = [n.fs_panel, n.side[0], n.side[1], n.steps[0], n.steps[1]]
+            .into_iter()
+            .any(|id| {
+                ui.frame_mut(id)
+                    .is_some_and(|f| f.visible && f.geometry.area().contains(cursor))
+            });
+        if covered {
+            return;
+        }
+        let viewport = s.view.as_ref().unwrap().viewport;
+        let scroll = ui.scroll_of(viewport).unwrap_or(Vec2::ZERO).x();
+        let Some(frame) = ui.frame_mut(viewport) else {
+            return;
+        };
+        let g = frame.geometry;
+        // Dragging the scroll bar pans; it is not a swipe.
+        let on_bar = g.thumb(Axis::Horizontal).is_some_and(|thumb| {
+            cursor.y() >= thumb.pos.y() - 4.0 && cursor.y() <= thumb.end().y() + 4.0
+        });
+        if frame.visible && g.area().contains(cursor) && !on_bar {
+            s.swipe = Some(Swipe {
+                start: cursor,
+                at_left: scroll <= 1.0,
+                at_right: scroll >= g.content.x() - g.size.x() - 1.0,
+            });
+        }
+    }
+
+    /// Dragging a page aside turns it, pulling the next one in from the side the
+    /// reading direction puts it on.
+    fn swipe_end(&self, ui: &mut Ui, cursor: Vec2) {
+        let Some(swipe) = self.0.borrow_mut().swipe.take() else {
+            return;
+        };
+        let delta = cursor - swipe.start;
+        if delta.x().abs() < SWIPE || delta.x().abs() < delta.y().abs() * 1.5 {
+            return;
+        }
+        // Dragging leftwards brings in what is on the right.
+        let right = delta.x() < 0.0;
+        if if right { swipe.at_right } else { swipe.at_left } {
+            self.step_toward(ui, right);
         }
     }
 
