@@ -808,7 +808,7 @@
   "reader_chapter": "‹ Bölüm",
   "reader_chapter_2": "Bölüm ›",
   "reader_direction_hint": "Sol ve sağ ok tuşlarıyla düğmelerin yönünü tersine çevirir.",
-  "reader_keys_hint": "Sol / Sağ: sayfa (webtoon'da bölüm) • Shift + Sol / Sağ: bölüm • Page Up / Page Down: sayfa • Escape: kapat",
+  "reader_keys_hint": "Sol / Sağ: sayfa • Shift + Sol / Sağ: bölüm • Boşluk: sonraki sayfa • ↓: kaydır • Page Up / Page Down: sayfa • Escape: kapat",
   "reader_chapter_association_or_progress_changed_reload_before": "Bölüm ilişkilendirmesi veya ilerleme değişti; kaldırmadan önce yeniden yükle",
   "reader_page": "Sayfa ›",
   "reader_page_2": "Sayfa",

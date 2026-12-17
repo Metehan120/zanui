@@ -576,10 +576,13 @@ impl Reader {
                 reader.arrow(ui, event);
                 return;
             }
-            let scroll_key = event.logical_key == Key::Named(NamedKey::ArrowDown)
-                || matches!(&event.logical_key, Key::Character(text) if text.as_str() == " ");
-            if scroll_key {
-                // Holding Space or ↓ scrolls continuously, as in egui.
+            if matches!(&event.logical_key, Key::Character(text) if text.as_str() == " ")
+            {
+                reader.space(ui, event);
+                return;
+            }
+            if event.logical_key == Key::Named(NamedKey::ArrowDown) {
+                // Holding ↓ scrolls continuously.
                 if event.state == ElementState::Released {
                     reader.0.borrow_mut().autoscroll = None;
                 } else if !event.repeat
@@ -773,8 +776,8 @@ impl Reader {
         self.step(ui, forward);
     }
 
-    /// Left and right arrows turn pages. With Shift, or in webtoon mode where pages
-    /// scroll vertically, they change chapter.
+    /// Left and right arrows turn pages, and with Shift change chapter. In webtoon
+    /// mode plain arrows never leave the chapter.
     fn arrow(&self, ui: &mut Ui, event: &yoru::input::KeyEvent) {
         if event.state != ElementState::Pressed || ui.shortcut() {
             return;
@@ -787,12 +790,51 @@ impl Reader {
             s.preferences.webtoon_manga.contains(&s.media.key)
         };
         let right = event.logical_key == Key::Named(NamedKey::ArrowRight);
-        if !webtoon && !ui.shift() {
-            self.step_toward(ui, right);
-        } else if !event.repeat {
+        let forward = self.forward(right);
+        if ui.shift() {
             // A held key must not race through chapters.
-            let forward = self.forward(right);
-            self.step_chapter(ui, forward, false);
+            if !event.repeat {
+                self.step_chapter(ui, forward, false);
+            }
+            return;
+        }
+        if webtoon {
+            let s = self.0.borrow();
+            let count = s.active.as_ref().map_or(0, Active::count);
+            let inside = if forward {
+                s.page + 1 < count
+            } else {
+                s.page > 0
+            };
+            if !inside {
+                return;
+            }
+        }
+        self.step(ui, forward);
+    }
+
+    /// Space moves on: the next page, or in webtoon mode the next screenful, and
+    /// the next chapter once there is nothing left.
+    fn space(&self, ui: &mut Ui, event: &yoru::input::KeyEvent) {
+        if event.state != ElementState::Pressed || ui.shortcut() {
+            return;
+        }
+        let webtoon = {
+            let s = self.0.borrow();
+            if s.cx.modals.is_open() || s.source_panel || s.active.is_none() {
+                return;
+            }
+            s.preferences.webtoon_manga.contains(&s.media.key)
+        };
+        if !webtoon {
+            self.step(ui, true);
+            return;
+        }
+        let moved = self.0.borrow().view.as_ref().unwrap().scroll_by(ui, 0.9);
+        if moved {
+            self.tick(ui);
+        } else if !event.repeat {
+            self.step_chapter(ui, true, false);
         }
     }
 
