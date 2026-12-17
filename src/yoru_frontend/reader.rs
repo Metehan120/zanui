@@ -44,6 +44,7 @@ use store::{Fit, Media, Preference, Preferences, ProgressFailures, Save};
 
 /// How far the page must be dragged sideways to turn it.
 const SWIPE: f32 = 60.0;
+const STEP_WIDTH: f32 = 86.0;
 const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 /// How long the cursor rests before the fullscreen controls hide.
 const IDLE_HIDE: Duration = Duration::from_secs(3);
@@ -777,7 +778,7 @@ impl Reader {
     /// The left or right chapter button; right-to-left reading swaps what they open.
     fn chapter_step_button(&self, ui: &mut Ui, right: bool) -> TooltipHandle {
         let title = tr(if right { "reader_chapter_2" } else { "reader_chapter" });
-        self.hinted(ui, title, 86.0, "", move |r, ui| {
+        self.hinted(ui, title, STEP_WIDTH, "", move |r, ui| {
             let forward = r.forward(right);
             r.step_chapter(ui, forward, false)
         })
@@ -2031,12 +2032,16 @@ impl Reader {
         if s.placed != window {
             s.placed = window;
             let n = s.nodes.as_ref().unwrap();
+            // The right button grows with its caption, as `hinted` sizes it.
+            let right_width = ui
+                .text_width(tr("reader_chapter_2"), 13.0, yoru::utils::Font::Default)
+                .map_or(STEP_WIDTH, |text| STEP_WIDTH.max(text.ceil() + 30.0));
             let bottom = window.y() - 12.0 - theme::ACTION_HEIGHT;
             for (id, at) in [
                 (n.side[0], Vec2::new(12.0, window.y() * 0.5 - 22.0)),
                 (n.side[1], Vec2::new(window.x() - 44.0, window.y() * 0.5 - 22.0)),
                 (n.steps[0], Vec2::new(12.0, bottom)),
-                (n.steps[1], Vec2::new(window.x() - 12.0 - 100.0, bottom)),
+                (n.steps[1], Vec2::new(window.x() - 12.0 - right_width, bottom)),
             ] {
                 if let Some(mut frame) = ui.frame_mut(id) {
                     frame.geometry.offset = at;
