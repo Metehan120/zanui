@@ -31,7 +31,7 @@ const VISIBLE_PAGES: usize = 24;
 const TEXTURE_LIMIT: usize = 160 * 1024 * 1024;
 const _: () = assert!(4 * TEXTURE_PIXELS as usize <= TEXTURE_LIMIT / 2);
 // Textures held on each side of the visible pages: read ones so that going back
-// is instant, and upcoming ones decoded early. One page stays on each side even
+// is instant, and nearby ones decoded early. One page stays on each side even
 // if it alone is larger.
 const KEEP_BYTES: usize = 48 * 1024 * 1024;
 // And no farther than this many pages from what is visible.
@@ -248,6 +248,8 @@ pub(super) struct View {
     stale: bool,
     /// Look-ahead page that did not fit the budget; retried when the range moves.
     declined: Option<usize>,
+    /// The same for the page decoded early behind the view.
+    declined_behind: Option<usize>,
     /// Range last applied to node visibility (paged mode hides look-ahead).
     shown: Range<usize>,
     sizes: BTreeMap<usize, Vec2>,
@@ -285,6 +287,7 @@ impl View {
             checked: 0..0,
             stale: true,
             declined: None,
+            declined_behind: None,
             shown: 0..0,
             sizes: BTreeMap::new(),
             layout: Layout::default(),
@@ -436,6 +439,7 @@ impl View {
         }
         if self.shown != self.visible {
             self.declined = None;
+            self.declined_behind = None;
             // Paged mode shows one page; look-ahead pages are hidden so they do
             // not draw over it. Continuous mode lays them out below the view.
             if !self.mode.webtoon {
@@ -467,30 +471,52 @@ impl View {
         self.stale = true;
     }
 
-    /// The page to decode early: right after the last one held, while the held
-    /// textures are under budget. Never a visible page.
+    /// The page to decode early: the nearest one missing after the view, while
+    /// that side is under budget. Never a visible page.
     pub(super) fn ahead_wanted(&self, failed: &BTreeMap<usize, String>) -> Option<usize> {
-        if self.visible.is_empty() || self.ahead_bytes() >= KEEP_BYTES {
+        if self.visible.is_empty() {
             return None;
         }
         // Pages kept from before going back may leave a gap, so take the first one.
         let next = (self.visible.end..self.visible.end + AHEAD_PAGES)
             .find(|page| !self.nodes.contains_key(page))?;
         (next < self.count
+            && self.nearer_bytes(next) < KEEP_BYTES
             && self.declined != Some(next)
             && !failed.contains_key(&next))
         .then_some(next)
     }
 
-    fn ahead_bytes(&self) -> usize {
-        self.bytes.range(self.visible.end..).map(|(_, b)| b).sum()
+    /// Like `ahead_wanted`, for going back: the nearest page missing before the view.
+    pub(super) fn behind_wanted(&self, failed: &BTreeMap<usize, String>) -> Option<usize> {
+        if self.visible.is_empty() {
+            return None;
+        }
+        let first = self.visible.start.saturating_sub(AHEAD_PAGES);
+        let next = (first..self.visible.start)
+            .rev()
+            .find(|page| !self.nodes.contains_key(page))?;
+        (self.nearer_bytes(next) < KEEP_BYTES
+            && self.declined_behind != Some(next)
+            && !failed.contains_key(&next))
+        .then_some(next)
+    }
+
+    /// Bytes held between the view and an offscreen page, on that page's side.
+    fn nearer_bytes(&self, page: usize) -> usize {
+        let between = if page < self.visible.start {
+            page..self.visible.start
+        } else {
+            self.visible.end..page.max(self.visible.end)
+        };
+        self.bytes.range(between).map(|(_, b)| b).sum()
     }
 
     /// Whether a decode of this page is still worth finishing.
     pub(super) fn wants(&self, page: usize) -> bool {
         self.visible.contains(&page)
             || (!self.visible.is_empty()
-                && page >= self.visible.end
+                && page >= self.visible.start.saturating_sub(AHEAD_PAGES)
                 && page < self.visible.end + AHEAD_PAGES)
     }
 
@@ -648,10 +674,14 @@ impl View {
                 self.drop_page(ui, held);
             }
         } else {
-            let ahead = self.ahead_bytes();
-            if (ahead > 0 && ahead + bytes > KEEP_BYTES) || self.total + bytes > TEXTURE_LIMIT {
+            let nearer = self.nearer_bytes(page);
+            if (nearer > 0 && nearer + bytes > KEEP_BYTES) || self.total + bytes > TEXTURE_LIMIT {
                 // Decoded when it is reached instead.
-                self.declined = Some(page);
+                if page < self.visible.start {
+                    self.declined_behind = Some(page);
+                } else {
+                    self.declined = Some(page);
+                }
                 return Ok(());
             }
         }

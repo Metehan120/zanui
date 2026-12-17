@@ -1747,6 +1747,7 @@ impl Reader {
             request = if s.flight.is_none() {
                 missing
                     .or_else(|| view.ahead_wanted(&s.failed))
+                    .or_else(|| view.behind_wanted(&s.failed))
                     .map(|page| {
                         s.serial = s.serial.wrapping_add(1);
                         let (send, recv) = watch::channel(());
