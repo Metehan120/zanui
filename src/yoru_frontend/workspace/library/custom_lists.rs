@@ -108,15 +108,15 @@ impl Screen {
             styled_text_block(ui, tr("collection_my_lists"), 21.0, |text| text.bold());
             caption(ui, tr("cl_organize"));
             let screen = self.clone();
-            action(ui, tr("new_list"), 94.0, move |ui| screen.name_dialog(ui, None));
+            action(ui, tr("new_list"), 94.0, move |ui| {
+                screen.name_dialog(ui, None)
+            });
             let status = editor::status_slot(ui);
             if !notice.is_empty() {
                 editor::message(ui, status, notice);
             }
             let Some(index) = index else {
-                panel(ui, |ui| {
-                    wrapped(ui, tr("cl_first_list"))
-                });
+                panel(ui, |ui| wrapped(ui, tr("cl_first_list")));
                 return;
             };
             let selector = theme::dropdown(
@@ -165,8 +165,12 @@ impl Screen {
                 let count = list.media_ids.len();
                 caption(
                     ui,
-                    &tr(if count == 1 { "cl_count_one" } else { "cl_count_other" })
-                        .replace("{count}", &count.to_string()),
+                    &tr(if count == 1 {
+                        "cl_count_one"
+                    } else {
+                        "cl_count_other"
+                    })
+                    .replace("{count}", &count.to_string()),
                 );
                 row(ui, |ui| {
                     let screen = self.clone();
@@ -223,11 +227,14 @@ impl Screen {
         ui.clear_children(root);
         ui.child_of(root, |ui| {
             if entries.peek().is_none() {
-                wrapped(ui, if adding {
-                    tr("cl_no_matches")
-                } else {
-                    tr("cl_empty_list")
-                });
+                wrapped(
+                    ui,
+                    if adding {
+                        tr("cl_no_matches")
+                    } else {
+                        tr("cl_empty_list")
+                    },
+                );
             }
             let limit = if adding { PICKER_LIMIT } else { usize::MAX };
             for entry in entries.by_ref().take(limit) {
@@ -244,7 +251,14 @@ impl Screen {
         let language = cx.settings.borrow().title_language;
         panel(ui, |ui| {
             styled_text_block(ui, entry_title(entry, language), 15.0, |text| text.bold());
-            caption(ui, if entry.is_manga() { tr("manga") } else { tr("anime") });
+            caption(
+                ui,
+                if entry.is_manga() {
+                    tr("manga")
+                } else {
+                    tr("anime")
+                },
+            );
             row(ui, |ui| {
                 let media = entry.media_id;
                 if self.parent.shelf == Shelf::Catalog {
@@ -254,7 +268,9 @@ impl Screen {
                     let screen = self.clone();
                     let entry = entry.clone();
                     let manga = entry.is_manga();
-                    action(ui, tr("edit"), 60.0, move |ui| screen.edit_manual(ui, &entry));
+                    action(ui, tr("edit"), 60.0, move |ui| {
+                        screen.edit_manual(ui, &entry)
+                    });
                     if manga {
                         self.parent
                             .link(ui, tr("read_manga"), move || Route::ManualReader(media));
@@ -327,11 +343,7 @@ impl Screen {
                         let name = name.trim();
                         if name.chars().count() > 80 {
                             if !dialog.busy.get() {
-                                editor::message(
-                                    ui,
-                                    notice,
-                                    tr("cl_name_too_long"),
-                                );
+                                editor::message(ui, notice, tr("cl_name_too_long"));
                             }
                             return;
                         }
@@ -362,12 +374,11 @@ impl Screen {
             return;
         }
         let cx = &self.parent.cx;
-        let dialog = cx.modals.show(ui, None, tr("custom_lists_delete_list"), 255.0);
+        let dialog = cx
+            .modals
+            .show(ui, None, tr("custom_lists_delete_list"), 255.0);
         dialog.body.add(ui, |ui| {
-            wrapped(
-                ui,
-                &tr("cl_delete_body").replace("{name}", &name),
-            );
+            wrapped(ui, &tr("cl_delete_body").replace("{name}", &name));
         });
         ui.child_of(dialog.footer, |ui| {
             let notice = editor::status_slot(ui);

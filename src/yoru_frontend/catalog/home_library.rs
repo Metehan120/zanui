@@ -437,7 +437,10 @@ impl View {
                 label(ui, tr("home_saving_progress"));
             } else if let Some(undo) = state.undo {
                 super::row(ui, |ui| {
-                    label(ui, &fill_template(tr("episode_logged"), &[&undo.episode().to_string()]));
+                    label(
+                        ui,
+                        &fill_template(tr("episode_logged"), &[&undo.episode().to_string()]),
+                    );
                     let button = super::super::action_button(tr("undo"), 74.0).build(ui);
                     let view = self.clone();
                     button.set_on_click(ui, move |ui| {
@@ -516,7 +519,9 @@ impl View {
                         true
                     }
                     Err(error) => {
-                        state.progress_error = Some(tr("home_progress_save_failed").replace("{error}", &error.to_string()));
+                        state.progress_error = Some(
+                            tr("home_progress_save_failed").replace("{error}", &error.to_string()),
+                        );
                         false
                     }
                 };
@@ -643,8 +648,12 @@ fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId
         tr("watch_caught_up").into()
     } else {
         let next = entry.progress.saturating_add(1).to_string();
-        tr(if entry.is_manga() { "watch_next_chapter" } else { "watch_next_episode" })
-            .replace("{next}", &next)
+        tr(if entry.is_manga() {
+            "watch_next_chapter"
+        } else {
+            "watch_next_episode"
+        })
+        .replace("{next}", &next)
     };
     ui.child_of(card, |ui| {
         ui.stack(
@@ -687,7 +696,14 @@ fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId
                                         .color(theme::accent())
                                         .selectable(false)
                                         .build(ui);
-                                    refresh_countdown(ui, cx.clone(), caption, target, name.to_owned(), airing.episode);
+                                    refresh_countdown(
+                                        ui,
+                                        cx.clone(),
+                                        caption,
+                                        target,
+                                        name.to_owned(),
+                                        airing.episode,
+                                    );
                                 }
                             },
                         );
@@ -715,11 +731,11 @@ fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId
                 let progress = match (total, manga) {
                     (None, true) => fill_template(tr("watch_chapters_read"), &[&done]),
                     (None, false) => fill_template(tr("quick_editor_episodes"), &[&done]),
-                    (Some(total), true) => {
-                        fill_template(tr("watch_chapters_read_total"), &[&done]).replace("{total}", &total.to_string())
-                    }
+                    (Some(total), true) => fill_template(tr("watch_chapters_read_total"), &[&done])
+                        .replace("{total}", &total.to_string()),
                     (Some(total), false) => {
-                        fill_template(tr("quick_editor_episode_total"), &[&done]).replace("{total}", &total.to_string())
+                        fill_template(tr("quick_editor_episode_total"), &[&done])
+                            .replace("{total}", &total.to_string())
                     }
                 };
                 let remaining = total.map_or_else(
@@ -775,9 +791,13 @@ fn airing_text(target: i64, timestamp: u64) -> String {
     let h = remaining / 3600 % 24;
     let m = remaining / 60 % 60;
     if d > 0 {
-        tr("home_next_airs_dh").replace("{d}", &d.to_string()).replace("{h}", &h.to_string())
+        tr("home_next_airs_dh")
+            .replace("{d}", &d.to_string())
+            .replace("{h}", &h.to_string())
     } else if h > 0 {
-        tr("home_next_airs_hm").replace("{h}", &h.to_string()).replace("{m}", &m.to_string())
+        tr("home_next_airs_hm")
+            .replace("{h}", &h.to_string())
+            .replace("{m}", &m.to_string())
     } else {
         tr("home_next_airs_m").replace("{m}", &m.max(1).to_string())
     }
@@ -880,11 +900,11 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
             tr("home_tag_recently_aired"),
             tr("episode_confirmed_aired").replace("{confirmed}", &release.confirmed.to_string()),
         ),
-        Reason::Resume => (tr("continue_reading_heading"), tr("home_resume_hint").into()),
-        Reason::Backlog => (
-            tr("home_tag_backlog"),
-            tr("home_backlog_hint").into(),
+        Reason::Resume => (
+            tr("continue_reading_heading"),
+            tr("home_resume_hint").into(),
         ),
+        Reason::Backlog => (tr("home_tag_backlog"), tr("home_backlog_hint").into()),
     };
     let card = ui.frame(panel(Size::Fill, Size::Px(160.0), panel_fill(cx)).clip(true));
     if !matches!(reason, Reason::Release(_)) {

@@ -29,7 +29,9 @@ impl Reader {
                     ui,
                     tr("scanning_chapters"),
                     store::blocking(move || {
-                        scan_title(&path).map_err(|e| tr("rd_discovery_failed").replace("{error}", &e.to_string()))
+                        scan_title(&path).map_err(|e| {
+                            tr("rd_discovery_failed").replace("{error}", &e.to_string())
+                        })
                     }),
                     |r, ui, scan| {
                         let mut s = r.0.borrow_mut();
@@ -132,12 +134,13 @@ impl Reader {
             tr("applying_discovery"),
             store::ordered(move || {
                 if let Some(chapter) = failures.affected_by(&scan) {
-                    return Err(tr("rd_discovery_unsaved").replace("{chapter}", &chapter.to_string()));
+                    return Err(
+                        tr("rd_discovery_unsaved").replace("{chapter}", &chapter.to_string())
+                    );
                 }
                 let store = media.store()?;
-                commit_discovery(&store, media.key, title, total, &scan).map_err(|e| {
-                    tr("rd_discovery_apply_failed").replace("{error}", &e.to_string())
-                })
+                commit_discovery(&store, media.key, title, total, &scan)
+                    .map_err(|e| tr("rd_discovery_apply_failed").replace("{error}", &e.to_string()))
             }),
             |r, ui, (report, manga)| r.discovery_applied(ui, report, manga),
         );
@@ -157,7 +160,8 @@ impl Reader {
             .replace("{updated}", &report.reassociated.len().to_string());
         if !report.conflicts.is_empty() {
             note.push_str(
-                &tr("rd_discovery_conflicts").replace("{count}", &report.conflicts.len().to_string()),
+                &tr("rd_discovery_conflicts")
+                    .replace("{count}", &report.conflicts.len().to_string()),
             );
         }
         {
@@ -223,9 +227,7 @@ pub(super) fn conflicts_panel(ui: &mut Ui, conflicts: &[String]) {
 }
 
 fn scan_title(path: &Path) -> Result<ChapterDiscovery, String> {
-    let parent = path
-        .parent()
-        .ok_or(tr("rd_folder_parent"))?;
+    let parent = path.parent().ok_or(tr("rd_folder_parent"))?;
     let name = path.file_name().ok_or(tr("rd_folder_named"))?;
     scan_chapters(parent, Path::new(name))
 }

@@ -25,7 +25,11 @@ use zanui::backend::{
 
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
-use super::{CLEAR, Context, Route, action, heading, i18n::{fill, tr}, label, markdown, motion, row};
+use super::{
+    CLEAR, Context, Route, action, heading,
+    i18n::{fill, tr},
+    label, markdown, motion, row,
+};
 
 const APPEARANCES_PER_PAGE: usize = 20;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
@@ -1193,7 +1197,11 @@ impl Browser {
                     },
                 );
             }
-            Err(error) => Text::set_text(ui, status, &tr("favorite_save_failed").replace("{error}", &error.to_string())),
+            Err(error) => Text::set_text(
+                ui,
+                status,
+                &tr("favorite_save_failed").replace("{error}", &error.to_string()),
+            ),
         });
     }
 }

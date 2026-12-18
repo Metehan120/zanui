@@ -27,90 +27,121 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
     label(ui, tr("backup_import_intro"));
     let busy = Rc::new(Cell::new(false));
     super::with_notice(ui, |ui, notice| {
-    row(ui, |ui| {
-        for (title, operation) in [
-            (tr("export_backup_file"), Operation::Export),
-            (tr("import_backup_file"), Operation::Import),
-            (tr("copy_backup_json"), Operation::Copy),
-        ] {
-            let cx = cx.clone();
-            let busy = busy.clone();
-            action(ui, title, 145.0, move |ui| {
-                if busy.replace(true) {
-                    return;
-                }
-                super::set_notice(ui, notice, tr("backup_preparing"));
+        row(ui, |ui| {
+            for (title, operation) in [
+                (tr("export_backup_file"), Operation::Export),
+                (tr("import_backup_file"), Operation::Import),
+                (tr("copy_backup_json"), Operation::Copy),
+            ] {
+                let cx = cx.clone();
                 let busy = busy.clone();
-                if matches!(operation, Operation::Copy) {
-                    storage_task(
-                        &LIBRARY_IO,
+                action(ui, title, 145.0, move |ui| {
+                    if busy.replace(true) {
+                        return;
+                    }
+                    super::set_notice(ui, notice, tr("backup_preparing"));
+                    let busy = busy.clone();
+                    if matches!(operation, Operation::Copy) {
+                        storage_task(
+                            &LIBRARY_IO,
+                            ui,
+                            &cx,
+                            scope,
+                            || backup_json(&LibraryStore::open()?.load()?),
+                            move |ui, result| {
+                                busy.set(false);
+                                let message = match result {
+                                    Ok(json) if yoru::clipboard::set(&json) => {
+                                        tr("backup_copied").into()
+                                    }
+                                    Ok(_) => tr("backup_copy_failed").into(),
+                                    Err(error) => error,
+                                };
+                                super::set_notice(ui, notice, &message);
+                            },
+                        );
+                        return;
+                    }
+                    let context = cx.clone();
+                    cx.task(
                         ui,
-                        &cx,
                         scope,
-                        || backup_json(&LibraryStore::open()?.load()?),
-                        move |ui, result| {
-                            busy.set(false);
-                            let message = match result {
-                                Ok(json) if yoru::clipboard::set(&json) => {
-                                    tr("backup_copied").into()
+                        async move {
+                            let dialog = rfd::AsyncFileDialog::new()
+                                .set_title(title)
+                                .add_filter("JSON", &["json"]);
+                            let file = match operation {
+                                Operation::Export => {
+                                    dialog.set_file_name("zanui-backup.json").save_file().await
                                 }
-                                Ok(_) => tr("backup_copy_failed").into(),
-                                Err(error) => error,
+                                Operation::Import => dialog.pick_file().await,
+                                Operation::Copy => unreachable!(),
+                            }?;
+                            Some(file.path().to_owned())
+                        },
+                        move |ui, path| {
+                            let Some(path) = path else {
+                                busy.set(false);
+                                super::set_notice(ui, notice, tr("no_file_selected"));
+                                return;
                             };
-                            super::set_notice(ui, notice, &message);
+                            storage_task(
+                                &LIBRARY_IO,
+                                ui,
+                                &context,
+                                scope,
+                                move || match operation {
+                                    Operation::Export => {
+                                        let data = backup_json(&LibraryStore::open()?.load()?)?;
+                                        write_json_export(&path, &data, MAX_BYTES).map_err(
+                                            |error| {
+                                                if error.kind() == std::io::ErrorKind::AlreadyExists
+                                                {
+                                                    tr("backup_exists").to_string()
+                                                } else {
+                                                    tr("backup_write_failed")
+                                                        .replace("{error}", &error.to_string())
+                                                }
+                                            },
+                                        )?;
+                                        Ok(tr("backup_written")
+                                            .replace("{path}", &path.display().to_string()))
+                                    }
+                                    Operation::Import => {
+                                        let backup = read_backup(&path)?;
+                                        let store = LibraryStore::open()?;
+                                        let mut library = store.load()?;
+                                        let viewer = if backup.owner_id.is_some() {
+                                            AccountStore::at(
+                                                store.path().with_file_name("account.rkyv"),
+                                            )
+                                            .load()?
+                                            .map(|account| account.viewer.id)
+                                        } else {
+                                            None
+                                        };
+                                        let added = merge(&mut library, backup, viewer)?;
+                                        store.save(&library)?;
+                                        super::sync::catalog_changed();
+                                        Ok(tr("backup_imported")
+                                            .replace("{count}", &added.to_string()))
+                                    }
+                                    Operation::Copy => unreachable!(),
+                                },
+                                move |ui, result| {
+                                    busy.set(false);
+                                    super::set_notice(
+                                        ui,
+                                        notice,
+                                        &result.unwrap_or_else(|error| error),
+                                    );
+                                },
+                            );
                         },
                     );
-                    return;
-                }
-                let context = cx.clone();
-                cx.task(ui, scope, async move {
-                    let dialog = rfd::AsyncFileDialog::new().set_title(title).add_filter("JSON", &["json"]);
-                    let file = match operation {
-                        Operation::Export => dialog.set_file_name("zanui-backup.json").save_file().await,
-                        Operation::Import => dialog.pick_file().await,
-                        Operation::Copy => unreachable!(),
-                    }?;
-                    Some(file.path().to_owned())
-                }, move |ui, path| {
-                    let Some(path) = path else {
-                        busy.set(false);
-                        super::set_notice(ui, notice, tr("no_file_selected"));
-                        return;
-                    };
-                    storage_task(&LIBRARY_IO, ui, &context, scope, move || match operation {
-                        Operation::Export => {
-                            let data = backup_json(&LibraryStore::open()?.load()?)?;
-                            write_json_export(&path, &data, MAX_BYTES).map_err(|error| {
-                                if error.kind() == std::io::ErrorKind::AlreadyExists {
-                                    tr("backup_exists").to_string()
-                                } else {
-                                    tr("backup_write_failed").replace("{error}", &error.to_string())
-                                }
-                            })?;
-                            Ok(tr("backup_written").replace("{path}", &path.display().to_string()))
-                        }
-                        Operation::Import => {
-                            let backup = read_backup(&path)?;
-                            let store = LibraryStore::open()?;
-                            let mut library = store.load()?;
-                            let viewer = if backup.owner_id.is_some() {
-                                AccountStore::at(store.path().with_file_name("account.rkyv"))
-                                    .load()?.map(|account| account.viewer.id)
-                            } else { None };
-                            let added = merge(&mut library, backup, viewer)?;
-                            store.save(&library)?;
-                            super::sync::catalog_changed();
-                            Ok(tr("backup_imported").replace("{count}", &added.to_string()))
-                        }
-                        Operation::Copy => unreachable!(),
-                    }, move |ui, result| {
-                        busy.set(false);
-                        super::set_notice(ui, notice, &result.unwrap_or_else(|error| error));
-                    });
                 });
-            });
-        }
-    });
+            }
+        });
     });
 }
 

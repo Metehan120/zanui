@@ -19,7 +19,10 @@ mod current {
     }
 
     pub(super) fn replace(language: UiLanguage) -> UiLanguage {
-        let index = UiLanguage::ALL.iter().position(|l| *l == language).unwrap_or(0);
+        let index = UiLanguage::ALL
+            .iter()
+            .position(|l| *l == language)
+            .unwrap_or(0);
         let previous = LANGUAGE.swap(index as u8, Relaxed);
         UiLanguage::ALL[usize::from(previous).min(UiLanguage::ALL.len() - 1)]
     }
@@ -76,9 +79,12 @@ pub(super) fn translate(language: UiLanguage, key: &'static str) -> &'static str
 /// Fill positional `{}` placeholders, or indexed `{0}`/`{1}` ones, of a pack template.
 pub(super) fn fill(template: &str, values: &[&str]) -> String {
     if template.contains("{0}") {
-        return values.iter().enumerate().fold(template.to_owned(), |out, (at, value)| {
-            out.replace(&format!("{{{at}}}"), value)
-        });
+        return values
+            .iter()
+            .enumerate()
+            .fold(template.to_owned(), |out, (at, value)| {
+                out.replace(&format!("{{{at}}}"), value)
+            });
     }
     let mut out = String::new();
     let mut values = values.iter();

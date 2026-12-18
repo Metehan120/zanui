@@ -1,5 +1,5 @@
-use crate::yoru_frontend::i18n::tr;
 use super::super::{ACCOUNT_IO, LIBRARY_IO, Queue, completed, sync::Progress};
+use crate::yoru_frontend::i18n::tr;
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -143,11 +143,7 @@ pub(super) async fn refresh(profile: Profile) -> Result<Profile, String> {
     if !Arc::ptr_eq(&identity.profile.viewer, &profile.viewer) {
         return Err(tr("acct_profile_changed_before").into());
     }
-    let viewer = request(
-        identity.client.viewer(),
-        tr("acct_refresh_failed"),
-    )
-    .await?;
+    let viewer = request(identity.client.viewer(), tr("acct_refresh_failed")).await?;
     // Startup refresh doesn't hold ACTIVE across the network. A sign-out,
     // reconnect, or newer refresh must not be overwritten by a late reply.
     session().update(&profile, viewer)
@@ -176,11 +172,7 @@ pub(super) fn access_token(input: &str) -> Result<Token, String> {
 
 pub(super) async fn sign_in(token: Token) -> Result<Profile, String> {
     let client = AccountClient::new(&token)?;
-    let viewer = request(
-        client.viewer(),
-        tr("acct_verify_failed"),
-    )
-    .await?;
+    let viewer = request(client.viewer(), tr("acct_verify_failed")).await?;
     // Persist ownership before saving the credential. As in egui, forgetting a
     // sign-in (or retrying after a credential-store failure) never unbinds the library.
     catalog(viewer.id, |_| ((), false)).await?;
@@ -256,11 +248,7 @@ pub(super) async fn sync(
     .await?;
 
     progress(Progress::Verifying);
-    request(
-        client.verify_owner(owner),
-        tr("acct_verify_failed_refresh"),
-    )
-    .await?;
+    request(client.verify_owner(owner), tr("acct_verify_failed_refresh")).await?;
     let total = pending.len();
     for (index, (id, revision)) in pending.into_iter().enumerate() {
         progress(Progress::Uploading {
@@ -274,11 +262,7 @@ pub(super) async fn sync(
         })
         .await?;
         let Some(entry) = entry else { continue };
-        request(
-            client.save_entry(&entry),
-            tr("acct_upload_failed"),
-        )
-        .await?;
+        request(client.save_entry(&entry), tr("acct_upload_failed")).await?;
         catalog(owner, move |library| {
             let unchanged = pending_at(library, id, revision).is_some();
             if unchanged {
@@ -290,11 +274,7 @@ pub(super) async fn sync(
     }
 
     progress(Progress::Pulling);
-    let remote = request(
-        client.list(owner),
-        tr("acct_pull_failed"),
-    )
-    .await?;
+    let remote = request(client.list(owner), tr("acct_pull_failed")).await?;
     let count = remote.len();
     progress(Progress::Merging);
     catalog(owner, move |library| {

@@ -134,13 +134,10 @@ impl Operation {
         let message = match self {
             Self::Refresh => "",
             Self::Install(path) => {
-                let plugin = store
-                    .install(&path)
-                    .map_err(|err| tr("prov_install_failed").replace("{error}", &err.to_string()))?;
-                return Ok((
-                    "prov_installed",
-                    Review::from_row(&plugin),
-                ));
+                let plugin = store.install(&path).map_err(|err| {
+                    tr("prov_install_failed").replace("{error}", &err.to_string())
+                })?;
+                return Ok(("prov_installed", Review::from_row(&plugin)));
             }
             Self::Trust(review) => {
                 store
@@ -157,13 +154,17 @@ impl Operation {
             Self::SaveKey(review, key) => {
                 store
                     .set_api_key(&review.id, review.fingerprint, key.as_str())
-                    .map_err(|err| tr("prov_key_save_failed").replace("{error}", &err.to_string()))?;
+                    .map_err(|err| {
+                        tr("prov_key_save_failed").replace("{error}", &err.to_string())
+                    })?;
                 "manga_plugins_api_key_saved"
             }
             Self::ClearKey(review) => {
                 store
                     .clear_api_key(&review.id, review.fingerprint)
-                    .map_err(|err| tr("prov_key_clear_failed").replace("{error}", &err.to_string()))?;
+                    .map_err(|err| {
+                        tr("prov_key_clear_failed").replace("{error}", &err.to_string())
+                    })?;
                 "manga_plugins_api_key_cleared"
             }
         };
@@ -201,7 +202,9 @@ impl Panel {
                             if !message.is_empty() {
                                 message.push('\n');
                             }
-                            message.push_str(&tr("prov_list_failed").replace("{error}", &error.to_string()));
+                            message.push_str(
+                                &tr("prov_list_failed").replace("{error}", &error.to_string()),
+                            );
                         }
                         panel.notice(ui, &message);
                         panel.render_rows(ui, rows.ok().as_deref());
@@ -341,32 +344,55 @@ impl Panel {
         if self.busy.get() {
             return;
         }
-        let dialog = self.cx.modals.show(ui, None, tr("manga_plugins_trust_title"), 350.0);
+        let dialog = self
+            .cx
+            .modals
+            .show(ui, None, tr("manga_plugins_trust_title"), 350.0);
         dialog.body.add(ui, |ui| {
             review.details(ui);
-            let fingerprint: String = review.fingerprint.iter().map(|byte| format!("{byte:02x}")).collect();
+            let fingerprint: String = review
+                .fingerprint
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
             summary(ui, &format!("SHA-256: {fingerprint}"));
             summary(ui, tr("prov_trust_body"));
             if review.api_key {
                 summary(ui, tr("manga_plugins_api_key_disclosure"));
             }
         });
-        self.confirm(ui, dialog.footer, tr("manga_plugins_not_now"), tr("manga_plugins_trust"), move || {
-            Operation::Trust(review.clone())
-        });
+        self.confirm(
+            ui,
+            dialog.footer,
+            tr("manga_plugins_not_now"),
+            tr("manga_plugins_trust"),
+            move || Operation::Trust(review.clone()),
+        );
     }
 
     fn remove(&self, ui: &mut Ui, id: String, name: &str) {
         if self.busy.get() {
             return;
         }
-        let dialog = self.cx.modals.show(ui, None, tr("manga_plugins_remove_title"), 232.0);
+        let dialog = self
+            .cx
+            .modals
+            .show(ui, None, tr("manga_plugins_remove_title"), 232.0);
         dialog.body.add(ui, |ui| {
-            summary(ui, &tr("prov_remove_body").replace("{name}", name).replace("{id}", &id));
+            summary(
+                ui,
+                &tr("prov_remove_body")
+                    .replace("{name}", name)
+                    .replace("{id}", &id),
+            );
         });
-        self.confirm(ui, dialog.footer, tr("cancel"), tr("manga_plugins_remove"), move || {
-            Operation::Remove(id.clone())
-        });
+        self.confirm(
+            ui,
+            dialog.footer,
+            tr("cancel"),
+            tr("manga_plugins_remove"),
+            move || Operation::Remove(id.clone()),
+        );
     }
 
     fn confirm(
@@ -394,7 +420,10 @@ impl Panel {
         if self.busy.get() {
             return;
         }
-        let dialog = self.cx.modals.show(ui, None, tr("manga_plugins_api_key"), 340.0);
+        let dialog = self
+            .cx
+            .modals
+            .show(ui, None, tr("manga_plugins_api_key"), 340.0);
         let mut fields = None;
         dialog.body.add(ui, |ui| {
             review.details(ui);
@@ -418,8 +447,13 @@ impl Panel {
                 action(ui, tr("manga_plugins_api_key_save"), 150.0, move |ui| {
                     let token = Token::new(input.text());
                     if !valid_api_key(token.as_str()) {
-                        let detail = tr("prov_key_format").replace("{max}", &MAX_API_KEY_BYTES.to_string());
-                        Text::set_text(ui, notice, &tr("manga_plugins_api_key_save_failed").replace("{detail}", &detail));
+                        let detail =
+                            tr("prov_key_format").replace("{max}", &MAX_API_KEY_BYTES.to_string());
+                        Text::set_text(
+                            ui,
+                            notice,
+                            &tr("manga_plugins_api_key_save_failed").replace("{detail}", &detail),
+                        );
                         return;
                     }
                     input.set_text(ui, "");
@@ -437,7 +471,9 @@ impl Panel {
 }
 
 fn valid_api_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= MAX_API_KEY_BYTES && key.bytes().all(|byte| byte.is_ascii_graphic())
+    !key.is_empty()
+        && key.len() <= MAX_API_KEY_BYTES
+        && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 #[cfg(test)]

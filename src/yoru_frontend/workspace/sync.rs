@@ -31,11 +31,9 @@ impl Progress {
         match self {
             Self::Preparing => tr("sync_preparing").into(),
             Self::Verifying => tr("sync_verifying").into(),
-            Self::Uploading { current, total } => {
-                tr("sync_uploading")
-                    .replace("{current}", &current.to_string())
-                    .replace("{total}", &total.to_string())
-            }
+            Self::Uploading { current, total } => tr("sync_uploading")
+                .replace("{current}", &current.to_string())
+                .replace("{total}", &total.to_string()),
             Self::Pulling => tr("pulling_anilist_anime_and_manga_pending_local").into(),
             Self::Merging => tr("sync_merging").into(),
         }
@@ -378,12 +376,16 @@ fn report(push: bool, automatic: bool, result: &Result<usize, String>) {
         (false, false) => tr("pull"),
     };
     let message = match result {
-        Ok(count) => tr("sync_report_complete").replace("{action}", action).replace("{count}", &count.to_string()),
+        Ok(count) => tr("sync_report_complete")
+            .replace("{action}", action)
+            .replace("{count}", &count.to_string()),
         Err(error) => {
             if automatic {
                 log::warn!("{action} failed: {error}");
             }
-            tr("sync_report_failed").replace("{action}", action).replace("{error}", error)
+            tr("sync_report_failed")
+                .replace("{action}", action)
+                .replace("{error}", error)
         }
     };
     let mut state = schedule();

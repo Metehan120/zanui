@@ -11,13 +11,15 @@ use yoru::{
     widgets::{ButtonStyle, Slider, SliderStyle, Text},
 };
 use zanui::backend::settings::{
-    INFINITE_CACHE_SIZE_GIB, MIN_CACHE_SIZE_GIB, Settings, SettingsStore, ThemeMode,
-    TitleLanguage, UiLanguage, cache_size_bytes, normalize_cache_size_gib,
+    INFINITE_CACHE_SIZE_GIB, MIN_CACHE_SIZE_GIB, Settings, SettingsStore, ThemeMode, TitleLanguage,
+    UiLanguage, cache_size_bytes, normalize_cache_size_gib,
 };
 
 use super::{
-    CLEAR, Context, Route, catalog::styled_text_block, controls::{Button, ButtonHandle}, i18n,
-    modal, theme,
+    CLEAR, Context, Route,
+    catalog::styled_text_block,
+    controls::{Button, ButtonHandle},
+    i18n, modal, theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -241,9 +243,7 @@ impl Wizard {
                         let saving = saving.clone();
                         let scope = dialog.body.root;
                         modal::primary(tr("continue_locally"), 180.0)
-                            .on_click(move |ui| {
-                                wizard.finish(ui, scope, status, &saving, false)
-                            })
+                            .on_click(move |ui| wizard.finish(ui, scope, status, &saving, false))
                             .build(ui);
                     }
                 },
@@ -265,9 +265,12 @@ impl Wizard {
                 let scope = dialog.body.root;
                 panel(ui, 14.0, |ui| {
                     section(ui, tr("connect_to_anilist"));
-                    styled_text_block(ui, tr("bring_your_anime_and_manga_lists_together"), 12.0, |text| {
-                        text.color(theme::muted())
-                    });
+                    styled_text_block(
+                        ui,
+                        tr("bring_your_anime_and_manga_lists_together"),
+                        12.0,
+                        |text| text.color(theme::muted()),
+                    );
                     ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
                     section(ui, tr("text_1_authorize_in_your_browser_2_paste"));
                     let cx = wizard.cx.clone();
@@ -289,9 +292,12 @@ impl Wizard {
                             },
                         );
                     });
-                    styled_text_block(ui, tr("your_token_is_stored_in_your_system"), 12.0, |text| {
-                        text.color(theme::muted())
-                    });
+                    styled_text_block(
+                        ui,
+                        tr("your_token_is_stored_in_your_system"),
+                        12.0,
+                        |text| text.color(theme::muted()),
+                    );
                 });
                 paragraph(ui, tr("your_preferences_stay_on_this_device_you"));
             }
@@ -299,12 +305,7 @@ impl Wizard {
     }
 
     /// Brand row, step tabs and the progress bar.
-    fn header(
-        &self,
-        ui: &mut Ui,
-        step: Step,
-        tr: impl Fn(&'static str) -> &'static str + Copy,
-    ) {
+    fn header(&self, ui: &mut Ui, step: Step, tr: impl Fn(&'static str) -> &'static str + Copy) {
         ui.stack(
             StackLayout::horizontal(Size::Fill, Size::Auto)
                 .gap(8.0)
@@ -388,12 +389,22 @@ impl Wizard {
 
     fn intro(&self, ui: &mut Ui, width: f32, language: UiLanguage) {
         let tr = move |key| i18n::translate(language, key);
-        styled_text_block(ui, tr("your_next_story_starts_here"), 26.0, |text| text.bold());
+        styled_text_block(ui, tr("your_next_story_starts_here"), 26.0, |text| {
+            text.bold()
+        });
         paragraph(ui, tr("make_yourself_at_home_let_s_get"));
         let features = [
-            ("⌕", tr("intro_discover"), tr("find_anime_and_manga_to_explore")),
+            (
+                "⌕",
+                tr("intro_discover"),
+                tr("find_anime_and_manga_to_explore"),
+            ),
             ("✓", tr("track"), tr("keep_your_library_and_progress_close")),
-            ("↻", tr("sync_optional"), tr("connect_anilist_whenever_you_re_ready")),
+            (
+                "↻",
+                tr("sync_optional"),
+                tr("connect_anilist_whenever_you_re_ready"),
+            ),
         ];
         let layout = if width < 580.0 {
             StackLayout::vertical(Size::Fill, Size::Auto).gap(10.0)
@@ -517,7 +528,8 @@ impl Wizard {
                                 .unwrap_or(0),
                             card_width,
                             move |_, index| {
-                                wizard.edit(|draft| draft.title_language = TitleLanguage::ALL[index])
+                                wizard
+                                    .edit(|draft| draft.title_language = TitleLanguage::ALL[index])
                             },
                         );
                     }
@@ -551,15 +563,12 @@ impl Wizard {
                             })
                             .build(ui);
                         let edit = wizard.clone();
-                        theme::checkbox(
-                            tr("use_spotlight_banner_for_home_background"),
-                            card_width,
-                        )
-                        .checked(draft.spotlight_background)
-                        .on_change(move |_, checked| {
-                            edit.edit(|draft| draft.spotlight_background = checked)
-                        })
-                        .build(ui);
+                        theme::checkbox(tr("use_spotlight_banner_for_home_background"), card_width)
+                            .checked(draft.spotlight_background)
+                            .on_change(move |_, checked| {
+                                edit.edit(|draft| draft.spotlight_background = checked)
+                            })
+                            .build(ui);
                         let edit = wizard.clone();
                         theme::checkbox(tr("show_glass_background_accent_tint"), card_width)
                             .checked(draft.glass_tint)
@@ -574,7 +583,13 @@ impl Wizard {
                     move |ui| {
                         section(ui, tr("cache_limit"));
                         small(ui, tr("artwork_and_public_catalog_data_only_your"));
-                        cache_slider(ui, &wizard, draft.cache_size_gib, card_width, tr("cache_size_infinite"));
+                        cache_slider(
+                            ui,
+                            &wizard,
+                            draft.cache_size_gib,
+                            card_width,
+                            tr("cache_size_infinite"),
+                        );
                     }
                 }),
             ];
@@ -587,7 +602,11 @@ impl Wizard {
                         for card in std::iter::once(first).chain(second) {
                             ui.stack(
                                 StackLayout::vertical(
-                                    if two { Size::Px(card_width) } else { Size::Fill },
+                                    if two {
+                                        Size::Px(card_width)
+                                    } else {
+                                        Size::Fill
+                                    },
                                     Size::Auto,
                                 )
                                 .gap(6.0),
@@ -657,11 +676,31 @@ impl Wizard {
 fn fill_slide(ui: &mut Ui, content: NodeId, slide: Rc<Cell<usize>>, language: UiLanguage) {
     let tr = move |key| i18n::translate(language, key);
     let slides = [
-        ("fast_by_design", "less_waiting_more_watching", "cached_pages_appear_quickly_while_fresh_data"),
-        ("intro_your_library", "keep_your_place", "keep_your_anime_manga_and_progress_close"),
-        ("flexible_by_design", "your_space_your_rules", "choose_your_theme_language_and_filters"),
-        ("local_first", "bring_your_list_or_start_fresh", "connect_anilist_when_you_re_ready_or"),
-        ("native_not_a_browser", "an_app_not_a_bundled_browser", "a_native_rust_app_without_a_bundled"),
+        (
+            "fast_by_design",
+            "less_waiting_more_watching",
+            "cached_pages_appear_quickly_while_fresh_data",
+        ),
+        (
+            "intro_your_library",
+            "keep_your_place",
+            "keep_your_anime_manga_and_progress_close",
+        ),
+        (
+            "flexible_by_design",
+            "your_space_your_rules",
+            "choose_your_theme_language_and_filters",
+        ),
+        (
+            "local_first",
+            "bring_your_list_or_start_fresh",
+            "connect_anilist_when_you_re_ready_or",
+        ),
+        (
+            "native_not_a_browser",
+            "an_app_not_a_bundled_browser",
+            "a_native_rust_app_without_a_bundled",
+        ),
     ];
     let current = slide.get().min(slides.len() - 1);
     let (category, title, body) = slides[current];
@@ -693,11 +732,7 @@ fn fill_slide(ui: &mut Ui, content: NodeId, slide: Rc<Cell<usize>>, language: Ui
                             Frame::new(
                                 Size::Px(30.0),
                                 Size::Px(4.0),
-                                if on {
-                                    theme::accent()
-                                } else {
-                                    theme::border()
-                                },
+                                if on { theme::accent() } else { theme::border() },
                             )
                             .radius(2)
                             .at(Vec2::new(0.0, 9.0)),
@@ -744,25 +779,31 @@ fn chips(
         rows.last_mut().expect("a row exists").push(index);
         used += width + 8.0;
     }
-    ui.stack(StackLayout::vertical(Size::Auto, Size::Auto).gap(8.0), |ui| {
-        for row in rows {
-            ui.stack(StackLayout::horizontal(Size::Auto, Size::Auto).gap(8.0), |ui| {
-                for index in row {
-                    let (all, pick) = (handles.clone(), on_pick.clone());
-                    let button = Button::new(labels[index], widths[index], 34.0)
-                        .style(chip_style(index == selected))
-                        .on_click(move |ui| {
-                            for (position, handle) in all.borrow().iter().enumerate() {
-                                handle.set_style(ui, chip_style(position == index));
-                            }
-                            pick(ui, index);
-                        })
-                        .build(ui);
-                    handles.borrow_mut().push(button);
-                }
-            });
-        }
-    });
+    ui.stack(
+        StackLayout::vertical(Size::Auto, Size::Auto).gap(8.0),
+        |ui| {
+            for row in rows {
+                ui.stack(
+                    StackLayout::horizontal(Size::Auto, Size::Auto).gap(8.0),
+                    |ui| {
+                        for index in row {
+                            let (all, pick) = (handles.clone(), on_pick.clone());
+                            let button = Button::new(labels[index], widths[index], 34.0)
+                                .style(chip_style(index == selected))
+                                .on_click(move |ui| {
+                                    for (position, handle) in all.borrow().iter().enumerate() {
+                                        handle.set_style(ui, chip_style(position == index));
+                                    }
+                                    pick(ui, index);
+                                })
+                                .build(ui);
+                            handles.borrow_mut().push(button);
+                        }
+                    },
+                );
+            }
+        },
+    );
 }
 
 fn cache_slider(ui: &mut Ui, wizard: &Wizard, gib: f64, width: f32, infinite: &'static str) {

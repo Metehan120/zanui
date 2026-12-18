@@ -39,9 +39,8 @@ impl Recovery {
 
     // Drops failed writes of one kind; the on-disk bookmark stays as it was.
     pub(super) fn discard(&mut self, progress: bool) {
-        self.writes.retain(|target, (_, _, error)| {
-            error.is_none() || target.is_progress() != progress
-        });
+        self.writes
+            .retain(|target, (_, _, error)| error.is_none() || target.is_progress() != progress);
     }
 
     pub(super) fn retry(&self, progress: bool) -> Vec<Save> {
@@ -137,7 +136,13 @@ mod tests {
             remember: true,
         };
         old.keep_current_bookmark(&prefs, media);
-        assert!(matches!(old, Save::Online { remember: false, .. }));
+        assert!(matches!(
+            old,
+            Save::Online {
+                remember: false,
+                ..
+            }
+        ));
         let mut same = Save::Online {
             key: current.key(),
             target: current,

@@ -217,8 +217,18 @@ impl Feed {
             return;
         }
         show_slot(ui, self.summary, |ui| {
-            let tail = if has_next { tr("more_titles_available") } else { "" };
-            super::super::quiet(ui, &format!("{}{tail}", tr("titles_loaded").replace("{}", &count.to_string())));
+            let tail = if has_next {
+                tr("more_titles_available")
+            } else {
+                ""
+            };
+            super::super::quiet(
+                ui,
+                &format!(
+                    "{}{tail}",
+                    tr("titles_loaded").replace("{}", &count.to_string())
+                ),
+            );
         });
     }
 
@@ -255,7 +265,9 @@ impl Feed {
             };
             wrapped(ui, &format!("{message}: {error}"));
             let feed = self.clone();
-            action(ui, tr("retry"), 84.0, move |ui| feed.load(ui, page, refresh));
+            action(ui, tr("retry"), 84.0, move |ui| {
+                feed.load(ui, page, refresh)
+            });
         });
     }
 }

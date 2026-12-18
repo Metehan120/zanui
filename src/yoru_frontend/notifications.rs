@@ -368,10 +368,7 @@ mod tests {
 
     #[test]
     fn optional_events_are_independent_of_each_other_and_toasts() {
-        let events = [
-            Event::EpisodeAired,
-            Event::BackgroundMetadataError,
-        ];
+        let events = [Event::EpisodeAired, Event::BackgroundMetadataError];
         let mut settings = Settings::default();
         assert!(events.iter().all(|event| event.enabled(&settings)));
         assert_eq!(toast_duration(&settings), None);

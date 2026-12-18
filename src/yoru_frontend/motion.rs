@@ -16,7 +16,6 @@ const RAIL_TINT: Duration = Duration::from_millis(130);
 const COVER_FADE: Duration = Duration::from_millis(180);
 const HOVER: Duration = Duration::from_millis(160);
 
-
 use super::theme;
 
 pub(super) fn page(ui: &mut Ui, parent: NodeId, settings: &Rc<RefCell<Settings>>) {
@@ -159,7 +158,6 @@ pub(super) fn poster_hover(ui: &mut Ui, node: NodeId, settings: &Rc<RefCell<Sett
     });
 }
 
-
 fn transparent(color: Color) -> Color {
     let [r, g, b, _] = color.get_color();
     let channel = |value: f32| (255.0 * value).round() as u8;
@@ -173,7 +171,6 @@ fn smoothstep(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     #[test]
     fn fades_change_only_alpha_and_settle_at_the_endpoints() {

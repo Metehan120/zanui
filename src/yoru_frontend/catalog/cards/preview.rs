@@ -83,8 +83,10 @@ fn menu(ui: &mut Ui, cx: &Context, node: NodeId, page: &Rc<AnimePage>, anchor: A
     let items = [
         Some((tr("preview_quick_preview"), Action::Preview)),
         Some((tr("view_details"), Action::Navigate(Route::Detail(id)))),
-        (page.media_type == Some(MediaKind::Manga))
-            .then_some((tr("preview_read_manga"), Action::Navigate(Route::Reader(id)))),
+        (page.media_type == Some(MediaKind::Manga)).then_some((
+            tr("preview_read_manga"),
+            Action::Navigate(Route::Reader(id)),
+        )),
         Some((tr("studios_view_on_anilist"), Action::Open)),
         Some((tr("copy_anilist_link"), Action::Copy)),
     ];
@@ -124,7 +126,12 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
     let Some(id) = media_id(page.id) else {
         return;
     };
-    let dialog = cx.modals.show_wide(ui, tr("preview_quick_preview"), 760.0, ui.window_size().y() * 0.92);
+    let dialog = cx.modals.show_wide(
+        ui,
+        tr("preview_quick_preview"),
+        760.0,
+        ui.window_size().y() * 0.92,
+    );
     let mut context = cx.clone();
     context.clips.clear();
     let context = context.clipped_to(dialog.body.root);
@@ -171,9 +178,7 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
                 replace(ui, body, |ui| overview(ui, &view, &page, width));
             }
             Update::Finished(Err(_)) => {
-                replace(ui, notice, |ui| {
-                    wrapped(ui, tr("preview_unavailable"))
-                });
+                replace(ui, notice, |ui| wrapped(ui, tr("preview_unavailable")));
             }
             Update::Finished(Ok(_)) => (),
         },
@@ -202,52 +207,49 @@ fn overview(ui: &mut Ui, cx: &Context, page: &AnimePage, width: f32) {
             } else {
                 Size::Auto
             };
-            ui.stack(
-                StackLayout::vertical(Size::Fill, column).gap(8.0),
-                |ui| {
-                    styled_text_block(ui, name, 26.0, |text| text.bold());
-                    ui.stack(
-                        StackLayout::horizontal(Size::Fill, Size::Auto)
-                            .align(yoru::layout::Align::Center)
-                            .gap(10.0),
-                        |ui| {
-                            status_badge(ui, status_name(page));
-                            if let Some(score) = page.average_score {
-                                theme::text(&format!("★ {:.1} / 10", score as f32 / 10.0))
-                                    .width(Size::Auto)
-                                    .selectable(false)
-                                    .font_size(14.0)
-                                    .bold()
-                                    .color(theme::gold())
-                                    .selectable(false)
-                                    .build(ui);
-                            }
-                        },
+            ui.stack(StackLayout::vertical(Size::Fill, column).gap(8.0), |ui| {
+                styled_text_block(ui, name, 26.0, |text| text.bold());
+                ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Auto)
+                        .align(yoru::layout::Align::Center)
+                        .gap(10.0),
+                    |ui| {
+                        status_badge(ui, status_name(page));
+                        if let Some(score) = page.average_score {
+                            theme::text(&format!("★ {:.1} / 10", score as f32 / 10.0))
+                                .width(Size::Auto)
+                                .selectable(false)
+                                .font_size(14.0)
+                                .bold()
+                                .color(theme::gold())
+                                .selectable(false)
+                                .build(ui);
+                        }
+                    },
+                );
+                styled_text_block(ui, &metadata(page).join(" "), 14.0, |text| {
+                    text.color(theme::muted())
+                });
+                if !page.genres.is_empty() {
+                    styled_text_block(
+                        ui,
+                        &page
+                            .genres
+                            .iter()
+                            .map(|genre| i18n::genre_name(genre))
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                        13.0,
+                        |text| text.color(theme::accent()),
                     );
-                    styled_text_block(ui, &metadata(page).join(" "), 14.0, |text| {
-                        text.color(theme::muted())
-                    });
-                    if !page.genres.is_empty() {
-                        styled_text_block(
-                            ui,
-                            &page
-                                .genres
-                                .iter()
-                                .map(|genre| i18n::genre_name(genre))
-                                .collect::<Vec<_>>()
-                                .join(" · "),
-                            13.0,
-                            |text| text.color(theme::accent()),
-                        );
-                    }
-                    if axis == Axis::Horizontal {
-                        ScrollArea::new(Size::Fill, Size::Fill)
-                            .gap(8.0)
-                            .scroll_bar(true)
-                            .build(ui, |ui| synopsis(ui, page));
-                    }
-                },
-            );
+                }
+                if axis == Axis::Horizontal {
+                    ScrollArea::new(Size::Fill, Size::Fill)
+                        .gap(8.0)
+                        .scroll_bar(true)
+                        .build(ui, |ui| synopsis(ui, page));
+                }
+            });
         },
     );
     if axis == Axis::Vertical {
@@ -256,7 +258,11 @@ fn overview(ui: &mut Ui, cx: &Context, page: &AnimePage, width: f32) {
 }
 
 fn synopsis(ui: &mut Ui, page: &AnimePage) {
-    ui.frame(Frame::new(Size::Fill, Size::Px(4.0), crate::yoru_frontend::CLEAR));
+    ui.frame(Frame::new(
+        Size::Fill,
+        Size::Px(4.0),
+        crate::yoru_frontend::CLEAR,
+    ));
     theme::text(tr("synopsis"))
         .font_size(11.0)
         .bold()

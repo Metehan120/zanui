@@ -372,7 +372,8 @@ impl MonthView {
                     .gap(CELL_GAP),
                 |ui| {
                     for day in [
-                        "week_mon", "week_tue", "week_wed", "week_thu", "week_fri", "week_sat", "week_sun",
+                        "week_mon", "week_tue", "week_wed", "week_thu", "week_fri", "week_sat",
+                        "week_sun",
                     ] {
                         theme::text(tr(day))
                             .font_size(12.0)
@@ -554,8 +555,11 @@ fn day_preview(
                 .build(ui);
             }
             if episodes.len() > 2 {
-                small(&tr("calendar_more_episodes").replace("{count}", &(episodes.len() - 2).to_string()))
-                    .build(ui);
+                small(
+                    &tr("calendar_more_episodes")
+                        .replace("{count}", &(episodes.len() - 2).to_string()),
+                )
+                .build(ui);
             }
         },
     );
@@ -587,7 +591,10 @@ fn month_name(date: NaiveDate) -> &'static str {
 }
 
 fn month_title(date: NaiveDate) -> String {
-    i18n::fill(tr("calendar_month"), &[month_name(date), &date.year().to_string()])
+    i18n::fill(
+        tr("calendar_month"),
+        &[month_name(date), &date.year().to_string()],
+    )
 }
 
 fn agenda_heading(day: NaiveDate) -> String {

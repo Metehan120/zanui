@@ -376,7 +376,8 @@ impl View {
             if self.mode != mode {
                 // Rare: a mode switch starts over from the active page.
                 self.evict(ui, self.active..self.active + 1);
-                if let Some(mut frame) = self.nodes.get(&self.active).and_then(|n| ui.frame_mut(*n)) {
+                if let Some(mut frame) = self.nodes.get(&self.active).and_then(|n| ui.frame_mut(*n))
+                {
                     frame.visible = true;
                 }
                 self.shown = self.active..self.active + 1;

@@ -13,8 +13,8 @@ use yoru::{
 use zanui::backend::{
     cache::{ANIME_PAGE_CACHE, ClearScope, storage::APP_STORAGE},
     settings::{
-        DEFAULT_CACHE_SIZE_GIB, INFINITE_CACHE_BYTES, INFINITE_CACHE_SIZE_GIB,
-        MIN_CACHE_SIZE_GIB, SettingsStore, cache_size_bytes, normalize_cache_size_gib,
+        DEFAULT_CACHE_SIZE_GIB, INFINITE_CACHE_BYTES, INFINITE_CACHE_SIZE_GIB, MIN_CACHE_SIZE_GIB,
+        SettingsStore, cache_size_bytes, normalize_cache_size_gib,
     },
 };
 
@@ -107,10 +107,7 @@ impl Section {
                 |text| text.color(theme::accent()),
             );
             if self.state.borrow().details {
-                small(
-                    ui,
-                    tr("cache_details"),
-                );
+                small(ui, tr("cache_details"));
             }
             let section = self.clone();
             action(ui, tr("refresh_storage_details"), 190.0, move |ui| {
@@ -159,7 +156,9 @@ impl Section {
                     .build(ui);
                 let _ = slider;
                 let section = self.clone();
-                action(ui, tr("apply_cache_limit"), 150.0, move |ui| section.apply(ui));
+                action(ui, tr("apply_cache_limit"), 150.0, move |ui| {
+                    section.apply(ui)
+                });
                 let section = self.clone();
                 action(ui, tr("default_5_gib"), 110.0, move |ui| {
                     section.draft.set(DEFAULT_CACHE_SIZE_GIB as f64);
@@ -208,15 +207,21 @@ impl Section {
     fn buttons(&self, ui: &mut Ui) {
         row(ui, |ui| {
             let section = self.clone();
-            action(ui, tr("inspect_cache_usage"), 168.0, move |ui| section.inspect(ui));
+            action(ui, tr("inspect_cache_usage"), 168.0, move |ui| {
+                section.inspect(ui)
+            });
             for (caption, scope, description) in [
-                (tr("clear_images"), ClearScope::Images, tr("cache_images_desc")),
-                (tr("clear_metadata"), ClearScope::Metadata, tr("cache_metadata_desc")),
                 (
-                    tr("clear_all_cache"),
-                    ClearScope::All,
-                    tr("cache_all_desc"),
+                    tr("clear_images"),
+                    ClearScope::Images,
+                    tr("cache_images_desc"),
                 ),
+                (
+                    tr("clear_metadata"),
+                    ClearScope::Metadata,
+                    tr("cache_metadata_desc"),
+                ),
+                (tr("clear_all_cache"), ClearScope::All, tr("cache_all_desc")),
             ] {
                 let section = self.clone();
                 action(ui, caption, 132.0, move |ui| {
@@ -270,10 +275,12 @@ impl Section {
     }
 
     fn confirm(&self, ui: &mut Ui, scope: ClearScope, description: &'static str) {
-        let dialog = self
-            .cx
-            .modals
-            .show_wide(ui, &tr("cache_clear_title").replace("{what}", description), 440.0, 300.0);
+        let dialog = self.cx.modals.show_wide(
+            ui,
+            &tr("cache_clear_title").replace("{what}", description),
+            440.0,
+            300.0,
+        );
         dialog.body.add(ui, |ui| {
             summary(ui, tr("cache_clear_body"));
         });
@@ -316,7 +323,10 @@ impl Section {
                 section.state.borrow_mut().busy = false;
                 section.say(
                     ui,
-                    result.map_or_else(|error| error, |()| tr("cache_cleared").replace("{what}", description)),
+                    result.map_or_else(
+                        |error| error,
+                        |()| tr("cache_cleared").replace("{what}", description),
+                    ),
                 );
             },
         );
@@ -326,12 +336,15 @@ impl Section {
 fn show_usage(ui: &mut Ui, usage: Usage) {
     {
         row(ui, |ui| {
-            theme::text(&tr("cache_cached_mib").replace("{mib}", &format!("{:.1}", usage.payload as f64 / MIB)))
-                .font_size(18.0)
-                .bold()
-                .width(Size::Px(150.0))
-                .selectable(false)
-                .build(ui);
+            theme::text(
+                &tr("cache_cached_mib")
+                    .replace("{mib}", &format!("{:.1}", usage.payload as f64 / MIB)),
+            )
+            .font_size(18.0)
+            .bold()
+            .width(Size::Px(150.0))
+            .selectable(false)
+            .build(ui);
             let detail = match (usage.file, usage.limit) {
                 (Some(file), Some(INFINITE_CACHE_BYTES)) => tr("cache_size_infinite_usage")
                     .replace("{mib}", &format!("{:.1}", file as f64 / MIB)),
@@ -348,7 +361,8 @@ fn show_usage(ui: &mut Ui, usage: Usage) {
             let track = ui.frame(Frame::new(Size::Fill, Size::Px(4.0), theme::border()).radius(2));
             let mut fill = track;
             ui.child_of(track, |ui| {
-                fill = ui.frame(Frame::new(Size::Px(1.0), Size::Px(4.0), theme::accent()).radius(2));
+                fill =
+                    ui.frame(Frame::new(Size::Px(1.0), Size::Px(4.0), theme::accent()).radius(2));
             });
             ui.on_update(track, move |ui, track| {
                 let Some(total) = ui.frame_mut(track).map(|frame| frame.geometry.size.x()) else {

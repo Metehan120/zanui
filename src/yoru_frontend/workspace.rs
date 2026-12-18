@@ -1,7 +1,7 @@
 //! Native workspace screens using the same stores as the egui frontend.
 
-use crate::yoru_frontend::i18n::tr;
 use super::{Context, Route, action, column, heading, label, row};
+use crate::yoru_frontend::i18n::tr;
 use crate::yoru_frontend::{chrome::page_inset, theme};
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::{runtime::Handle, sync::oneshot};
@@ -143,9 +143,7 @@ impl Queue {
 pub(super) async fn completed<T>(
     result: oneshot::Receiver<Result<T, String>>,
 ) -> Result<T, String> {
-    result
-        .await
-        .map_err(|_| tr("storage_stopped").to_owned())?
+    result.await.map_err(|_| tr("storage_stopped").to_owned())?
 }
 
 fn storage_task<T: Send + 'static>(
@@ -166,8 +164,14 @@ pub(super) fn with_notice(ui: &mut Ui, body: impl FnOnce(&mut Ui, NodeId)) {
     ui.stack(
         yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
         |ui| {
-            let inner = ui.stack(yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
-            let notice = ui.stack(yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
+            let inner = ui.stack(
+                yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto),
+                |_| {},
+            );
+            let notice = ui.stack(
+                yoru::layout::StackLayout::vertical(Size::Fill, Size::Auto),
+                |_| {},
+            );
             if let Some(mut slot) = ui.stack_mut(notice) {
                 slot.visible = false;
             }

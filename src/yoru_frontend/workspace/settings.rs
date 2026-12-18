@@ -15,7 +15,9 @@ use yoru::{
     layout::{GridLayout, StackLayout},
     raw_elements::frame::Frame,
     utils::{Size, Vec2},
-    widgets::{Button, CheckboxHandle, DropdownHandle, ScrollAreaHandle, Slider, SliderStyle, Text},
+    widgets::{
+        Button, CheckboxHandle, DropdownHandle, ScrollAreaHandle, Slider, SliderStyle, Text,
+    },
 };
 use zanui::backend::{
     rate_limit::{MAX_REQUEST_INTERVAL, MIN_REQUEST_INTERVAL, set_request_interval},
@@ -243,9 +245,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                         ui,
                         tr("interface_scale"),
                         tr("adjust_the_size_of_the_interface"),
-                        |ui| {
-                            scale_slider(ui, initial.interface_scale)
-                        },
+                        |ui| scale_slider(ui, initial.interface_scale),
                     );
                     (language, theme_choice, motion, scale)
                 });
@@ -254,9 +254,12 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                     let glass = theme::checkbox(tr("glass_pages"), FIELD_WIDTH)
                         .checked(initial.glass_home_page)
                         .build(ui);
-                    let spotlight = theme::checkbox(tr("use_spotlight_banner_for_home_background"), FIELD_WIDTH)
-                        .checked(initial.use_spotlight_banner_for_home_background)
-                        .build(ui);
+                    let spotlight = theme::checkbox(
+                        tr("use_spotlight_banner_for_home_background"),
+                        FIELD_WIDTH,
+                    )
+                    .checked(initial.use_spotlight_banner_for_home_background)
+                    .build(ui);
                     summary(ui, tr("use_the_first_spotlight_title_s_banner"));
                     let tint =
                         theme::checkbox(tr("show_glass_background_accent_tint"), FIELD_WIDTH)
@@ -500,14 +503,18 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                 let had_failure = failed.is_some();
                 if next == baseline {
                     failed = None;
-                } else if retry_requested || failed.as_ref().is_none_or(|(draft, _)| draft != &next) {
+                } else if retry_requested || failed.as_ref().is_none_or(|(draft, _)| draft != &next)
+                {
                     match commit(&context, &baseline, &next) {
                         Ok(_) => {
                             if baseline.show_notification_popups && !next.show_notification_popups {
                                 context.notifications.dismiss_popup(ui);
                             }
                             if baseline.interface_scale != next.interface_scale {
-                                crate::yoru_frontend::apply_interface_scale(ui, next.interface_scale);
+                                crate::yoru_frontend::apply_interface_scale(
+                                    ui,
+                                    next.interface_scale,
+                                );
                             }
                             baseline = next;
                             failed = None;
@@ -522,12 +529,16 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                     (false, true) => {
                         let retry = retry.clone();
                         ui.child_of(save_actions, |ui| {
-                            action(ui, tr("retry_saving_settings"), FIELD_WIDTH, move |_| retry.set(true));
+                            action(ui, tr("retry_saving_settings"), FIELD_WIDTH, move |_| {
+                                retry.set(true)
+                            });
                         });
                     }
                     _ => {}
                 }
-                let message = failed.as_ref().map(|(_, error)| error.as_str())
+                let message = failed
+                    .as_ref()
+                    .map(|(_, error)| error.as_str())
                     .or(validation.as_deref())
                     .unwrap_or_else(|| tr("preferences_saved_locally_in_settings_archive"));
                 if status != message {
@@ -646,7 +657,8 @@ const SCALE_STEP: f32 = 0.05;
 const SCALE_SETTLE: Duration = Duration::from_millis(350);
 
 fn scale_slider(ui: &mut Ui, initial: f32) -> Rc<Cell<f32>> {
-    let fraction = |scale: f32| (scale.clamp(SCALE_MIN, SCALE_MAX) - SCALE_MIN) / (SCALE_MAX - SCALE_MIN);
+    let fraction =
+        |scale: f32| (scale.clamp(SCALE_MIN, SCALE_MAX) - SCALE_MIN) / (SCALE_MAX - SCALE_MIN);
     let describe = |scale: f32| format!("{scale:.2}×");
     let committed = Rc::new(Cell::new(initial));
     let generation = Rc::new(Cell::new(0u64));

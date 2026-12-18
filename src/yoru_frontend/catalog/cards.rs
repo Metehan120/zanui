@@ -49,10 +49,7 @@ pub(super) fn mount(
     let cover_width = pixels - INSET * 2.0;
     let glass = cx.settings.borrow().glass_home_page;
     let (fill, edge) = if glass {
-        (
-            theme::alpha(theme::rail(), 170),
-            theme::border(),
-        )
+        (theme::alpha(theme::rail(), 170), theme::border())
     } else {
         (theme::surface(), theme::border())
     };

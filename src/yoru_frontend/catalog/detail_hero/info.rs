@@ -196,8 +196,17 @@ fn countdown(seconds: i64) -> String {
         _ if seconds <= 0 => tr("scheduled_time_passed").into(),
         0 => tr("in_less_than_a_minute").into(),
         minutes @ 1..60 => tr("in_minutes_m").replace("{minutes}", &minutes.to_string()),
-        minutes @ 60..1440 => fill(tr("airing_countdown_hours"), &[&(minutes / 60).to_string(), &(minutes % 60).to_string()]),
-        minutes => fill(tr("in_d_h"), &[&(minutes / 1440).to_string(), &(minutes / 60 % 24).to_string()]),
+        minutes @ 60..1440 => fill(
+            tr("airing_countdown_hours"),
+            &[&(minutes / 60).to_string(), &(minutes % 60).to_string()],
+        ),
+        minutes => fill(
+            tr("in_d_h"),
+            &[
+                &(minutes / 1440).to_string(),
+                &(minutes / 60 % 24).to_string(),
+            ],
+        ),
     }
 }
 
@@ -229,7 +238,10 @@ fn airing_time(time: &chrono::DateTime<chrono::Local>) -> String {
         .replace("{weekday}", i18n::weekday_short(time.weekday()))
         .replace("{month}", i18n::month_short(time.month0()))
         .replace("{day}", &time.day().to_string())
-        .replace("{time}", &format!("{:02}:{:02}", time.hour(), time.minute()))
+        .replace(
+            "{time}",
+            &format!("{:02}:{:02}", time.hour(), time.minute()),
+        )
 }
 
 fn remaining(next: &NextAiring) -> i64 {
@@ -241,9 +253,14 @@ fn airing_caption(next: &NextAiring, seconds: i64) -> String {
     let episode = next.episode;
     let delay = countdown(seconds);
     if seconds > 0 {
-        fill(tr("detail_episode_countdown"), &[&episode.to_string(), &delay])
+        fill(
+            tr("detail_episode_countdown"),
+            &[&episode.to_string(), &delay],
+        )
     } else {
-        tr("week_episode_time").replace("{episode}", &episode.to_string()).replace("{time}", &delay)
+        tr("week_episode_time")
+            .replace("{episode}", &episode.to_string())
+            .replace("{time}", &delay)
     }
 }
 

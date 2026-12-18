@@ -128,85 +128,92 @@ fn file_actions(
 ) {
     let busy = Rc::new(Cell::new(false));
     super::with_notice(ui, |ui, notice| {
-    row(ui, |ui| {
-        for (caption, import) in [(tr("load_theme_json"), true), (tr("export_theme_json"), false)] {
-            let cx = cx.clone();
-            let custom = custom.clone();
-            let fields = fields.to_vec();
-            let busy = busy.clone();
-            action(ui, caption, 142.0, move |ui| {
-                if busy.get() {
-                    return;
-                }
-                let export = match import {
-                    true => None,
-                    false => match read_palette(&fields).and_then(|palette| encode(&palette)) {
-                        Ok(json) => Some(json),
-                        Err(error) => {
-                            super::set_notice(ui, notice, &error);
-                            return;
-                        }
-                    },
-                };
-                busy.set(true);
-                let fields = fields.clone();
+        row(ui, |ui| {
+            for (caption, import) in [
+                (tr("load_theme_json"), true),
+                (tr("export_theme_json"), false),
+            ] {
+                let cx = cx.clone();
                 let custom = custom.clone();
+                let fields = fields.to_vec();
                 let busy = busy.clone();
-                cx.task(
-                    ui,
-                    scope,
-                    async move {
-                        let dialog = rfd::AsyncFileDialog::new()
-                            .set_title(caption)
-                            .add_filter("JSON", &["json"]);
-                        let file = if import {
-                            dialog.pick_file().await
-                        } else {
-                            dialog.set_file_name("zanui-theme.json").save_file().await
-                        };
-                        let Some(file) = file else {
-                            return Ok(FileResult::Cancelled);
-                        };
-                        let path = file.path().to_owned();
-                        tokio::task::spawn_blocking(move || {
-                            if let Some(json) = export {
-                                write_json_export(&path, &json, MAX_BYTES)
-                                    .map_err(|error| tr("palette_export_failed").replace("{error}", &error.to_string()))?;
-                                Ok(FileResult::Exported)
+                action(ui, caption, 142.0, move |ui| {
+                    if busy.get() {
+                        return;
+                    }
+                    let export = match import {
+                        true => None,
+                        false => match read_palette(&fields).and_then(|palette| encode(&palette)) {
+                            Ok(json) => Some(json),
+                            Err(error) => {
+                                super::set_notice(ui, notice, &error);
+                                return;
+                            }
+                        },
+                    };
+                    busy.set(true);
+                    let fields = fields.clone();
+                    let custom = custom.clone();
+                    let busy = busy.clone();
+                    cx.task(
+                        ui,
+                        scope,
+                        async move {
+                            let dialog = rfd::AsyncFileDialog::new()
+                                .set_title(caption)
+                                .add_filter("JSON", &["json"]);
+                            let file = if import {
+                                dialog.pick_file().await
                             } else {
-                                read_file(&path).map(FileResult::Imported)
-                            }
-                        })
-                        .await
-                        .map_err(|error| error.to_string())?
-                    },
-                    move |ui, result| {
-                        busy.set(false);
-                        let message = match result {
-                            Ok(FileResult::Imported(palette)) => {
-                                set_draft(ui, &fields, palette);
-                                custom.set_checked(ui, true);
-                                tr("palette_loaded").into()
-                            }
-                            Ok(FileResult::Exported) => tr("palette_exported").into(),
-                            Ok(FileResult::Cancelled) => tr("no_file_selected").into(),
-                            Err(error) => error,
-                        };
-                        super::set_notice(ui, notice, &message);
-                    },
-                );
+                                dialog.set_file_name("zanui-theme.json").save_file().await
+                            };
+                            let Some(file) = file else {
+                                return Ok(FileResult::Cancelled);
+                            };
+                            let path = file.path().to_owned();
+                            tokio::task::spawn_blocking(move || {
+                                if let Some(json) = export {
+                                    write_json_export(&path, &json, MAX_BYTES).map_err(
+                                        |error| {
+                                            tr("palette_export_failed")
+                                                .replace("{error}", &error.to_string())
+                                        },
+                                    )?;
+                                    Ok(FileResult::Exported)
+                                } else {
+                                    read_file(&path).map(FileResult::Imported)
+                                }
+                            })
+                            .await
+                            .map_err(|error| error.to_string())?
+                        },
+                        move |ui, result| {
+                            busy.set(false);
+                            let message = match result {
+                                Ok(FileResult::Imported(palette)) => {
+                                    set_draft(ui, &fields, palette);
+                                    custom.set_checked(ui, true);
+                                    tr("palette_loaded").into()
+                                }
+                                Ok(FileResult::Exported) => tr("palette_exported").into(),
+                                Ok(FileResult::Cancelled) => tr("no_file_selected").into(),
+                                Err(error) => error,
+                            };
+                            super::set_notice(ui, notice, &message);
+                        },
+                    );
+                });
+            }
+            let fields = fields.to_vec();
+            action(ui, tr("copy_theme_json"), 136.0, move |ui| {
+                let message = match read_palette(&fields).and_then(|palette| encode(&palette)) {
+                    Ok(json) if yoru::clipboard::set(&json) => tr("palette_copied").into(),
+                    Ok(_) => tr("palette_copy_failed").into(),
+                    Err(error) => error,
+                };
+                super::set_notice(ui, notice, &message);
             });
-        }
-        let fields = fields.to_vec();
-        action(ui, tr("copy_theme_json"), 136.0, move |ui| {
-            let message = match read_palette(&fields).and_then(|palette| encode(&palette)) {
-                Ok(json) if yoru::clipboard::set(&json) => tr("palette_copied").into(),
-                Ok(_) => tr("palette_copy_failed").into(),
-                Err(error) => error,
-            };
-            super::set_notice(ui, notice, &message);
         });
-    });
     });
 }
 

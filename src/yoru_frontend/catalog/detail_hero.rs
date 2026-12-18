@@ -13,7 +13,11 @@ use super::{
     Context, cards, detail::links, format_name, image_url, kind_name, poster, replace, slot,
     styled_text_block, title,
 };
-use crate::yoru_frontend::{CLEAR, accent, background, chrome, i18n::{self, tr}, muted, rail_width};
+use crate::yoru_frontend::{
+    CLEAR, accent, background, chrome,
+    i18n::{self, tr},
+    muted, rail_width,
+};
 
 mod artwork;
 mod info;

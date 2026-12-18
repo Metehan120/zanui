@@ -255,7 +255,9 @@ impl Active {
 
     fn title(&self) -> String {
         match self {
-            Self::Local { chapter, .. } => tr("rd_chapter_n").replace("{chapter}", &chapter.to_string()),
+            Self::Local { chapter, .. } => {
+                tr("rd_chapter_n").replace("{chapter}", &chapter.to_string())
+            }
             Self::Online(release) => release.label.clone(),
         }
     }
@@ -1047,7 +1049,9 @@ impl Reader {
     fn refresh_selector(&self, ui: &mut Ui) {
         let mut s = self.0.borrow_mut();
         let label = match &s.active {
-            Some(Active::Local { chapter, .. }) => tr("rd_chapter_n").replace("{chapter}", &chapter.to_string()),
+            Some(Active::Local { chapter, .. }) => {
+                tr("rd_chapter_n").replace("{chapter}", &chapter.to_string())
+            }
             Some(active @ Active::Online(_)) => active.title(),
             None => tr("select_chapter").to_owned(),
         };
@@ -1093,7 +1097,10 @@ impl Reader {
                 if let Some(manga) = &s.manga {
                     for (&n, entry) in &manga.chapters {
                         rows.push((
-                            tr("rd_chapter_progress").replace("{n}", &n.to_string()).replace("{page}", &(entry.page + 1).to_string()).replace("{count}", &entry.page_count.to_string()),
+                            tr("rd_chapter_progress")
+                                .replace("{n}", &n.to_string())
+                                .replace("{page}", &(entry.page + 1).to_string())
+                                .replace("{count}", &entry.page_count.to_string()),
                             Pick::Local(n),
                             current == Some(n),
                         ));
@@ -1620,8 +1627,10 @@ impl Reader {
                     match preferences {
                         Ok(preferences) => s.preferences = preferences,
                         Err(error) => {
-                            s.settings_read_error =
-                                Some(tr("rd_settings_load_failed").replace("{error}", &error.to_string()))
+                            s.settings_read_error = Some(
+                                tr("rd_settings_load_failed")
+                                    .replace("{error}", &error.to_string()),
+                            )
                         }
                     }
                     s.query = manga.title.clone();
@@ -2571,7 +2580,9 @@ impl Reader {
         } else {
             let reader = Rc::downgrade(&self.0);
             let dropdown = theme::dropdown(
-                chapters.iter().map(|chapter| tr("rd_chapter_n").replace("{chapter}", &chapter.to_string())),
+                chapters
+                    .iter()
+                    .map(|chapter| tr("rd_chapter_n").replace("{chapter}", &chapter.to_string())),
                 240.0,
             )
             .placeholder(tr("select_chapter"))
@@ -2702,7 +2713,8 @@ impl Reader {
             return;
         };
         if expected.is_none() {
-            self.0.borrow_mut().note = tr("rd_not_linked").replace("{chapter}", &chapter.to_string());
+            self.0.borrow_mut().note =
+                tr("rd_not_linked").replace("{chapter}", &chapter.to_string());
             self.status(ui);
             return;
         }
@@ -2727,24 +2739,39 @@ impl Reader {
         };
         let chapter = edit.chapter;
         let linked = edit.selected.is_some();
-        self.work(ui, tr("rd_updating_links"), store::ordered(move || {
-            let store = media.store()?;
-            store.update(|collection| {
-                let existing = collection.entries.get(&media.key).and_then(|m| m.chapters.get(&chapter));
-                if existing != edit.expected.as_ref() { return Err(tr("rd_link_changed").into()); }
-                if let Some((kind, path)) = &edit.selected {
-                    if !collection.entries.contains_key(&media.key) { collection.register(media.key, title, total)?; }
-                    collection.associate_chapter(media.key, chapter, *kind, path)?;
-                } else if let Some(manga) = collection.entries.get_mut(&media.key) {
-                    manga.chapters.remove(&chapter);
-                }
-                Ok(())
-            }).map_err(|e| e.to_string())?;
-            media.load()?.ok_or_else(|| tr("rd_manga_missing").into())
-        }), move |r, ui, manga| {
-            r.set_local(ui, manga, linked.then_some(chapter));
-            r.0.borrow_mut().note = tr(if linked { "rd_linked" } else { "rd_unlinked" }).replace("{chapter}", &chapter.to_string());
-        });
+        self.work(
+            ui,
+            tr("rd_updating_links"),
+            store::ordered(move || {
+                let store = media.store()?;
+                store
+                    .update(|collection| {
+                        let existing = collection
+                            .entries
+                            .get(&media.key)
+                            .and_then(|m| m.chapters.get(&chapter));
+                        if existing != edit.expected.as_ref() {
+                            return Err(tr("rd_link_changed").into());
+                        }
+                        if let Some((kind, path)) = &edit.selected {
+                            if !collection.entries.contains_key(&media.key) {
+                                collection.register(media.key, title, total)?;
+                            }
+                            collection.associate_chapter(media.key, chapter, *kind, path)?;
+                        } else if let Some(manga) = collection.entries.get_mut(&media.key) {
+                            manga.chapters.remove(&chapter);
+                        }
+                        Ok(())
+                    })
+                    .map_err(|e| e.to_string())?;
+                media.load()?.ok_or_else(|| tr("rd_manga_missing").into())
+            }),
+            move |r, ui, manga| {
+                r.set_local(ui, manga, linked.then_some(chapter));
+                r.0.borrow_mut().note = tr(if linked { "rd_linked" } else { "rd_unlinked" })
+                    .replace("{chapter}", &chapter.to_string());
+            },
+        );
     }
 
     fn reload(&self, ui: &mut Ui) {

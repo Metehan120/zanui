@@ -111,69 +111,78 @@ fn mount_sync(ui: &mut Ui, screen: &Screen) {
     let screen = screen.clone();
     let scope = screen.area.root;
     let cx = screen.cx.clone();
-    cx.task(ui, scope, super::account::session_owner(), move |ui, owner| {
-        let Some(owner) = owner else {
-            return;
-        };
-        let busy = Rc::new(Cell::new(false));
-        let start = {
-            let (screen, busy) = (screen.clone(), busy.clone());
-            move |ui: &mut Ui, push: bool, with_removed: bool| {
-                if busy.replace(true) {
-                    return;
+    cx.task(
+        ui,
+        scope,
+        super::account::session_owner(),
+        move |ui, owner| {
+            let Some(owner) = owner else {
+                return;
+            };
+            let busy = Rc::new(Cell::new(false));
+            let start = {
+                let (screen, busy) = (screen.clone(), busy.clone());
+                move |ui: &mut Ui, push: bool, with_removed: bool| {
+                    if busy.replace(true) {
+                        return;
+                    }
+                    let (reload, release) = (screen.clone(), busy.clone());
+                    let started = super::account::run_sync(
+                        ui,
+                        &screen.cx,
+                        screen.area.root,
+                        owner,
+                        push,
+                        with_removed,
+                        move |ui| {
+                            release.set(false);
+                            reload.load(ui);
+                        },
+                    );
+                    if !started {
+                        busy.set(false);
+                    }
                 }
-                let (reload, release) = (screen.clone(), busy.clone());
-                let started = super::account::run_sync(
-                    ui,
-                    &screen.cx,
-                    screen.area.root,
-                    owner,
-                    push,
-                    with_removed,
-                    move |ui| {
-                        release.set(false);
-                        reload.load(ui);
-                    },
-                );
-                if !started {
-                    busy.set(false);
-                }
-            }
-        };
-        let nav = screen.cx.navigation.borrow();
-        let Some(bar) = &nav.topbar else {
-            return;
-        };
-        bar.set_sync(ui, &nav, |ui| {
-            const SYNC_WIDTH: f32 = 72.0;
-            const MENU_WIDTH: f32 = 28.0;
-            let click = start.clone();
-            Button::new(tr("sync"), SYNC_WIDTH, theme::ACTION_HEIGHT)
-                .style(theme::button())
-                .on_click(move |ui| click(ui, true, false))
-                .build(ui);
-            let host = screen.cx.modals.clone();
-            let click = start.clone();
-            let menu = Button::new("▾", MENU_WIDTH, theme::ACTION_HEIGHT)
-                .style(theme::button())
-                .build(ui);
-            menu.set_on_click(ui, move |ui| {
-                let click = click.clone();
-                host.choose(
-                    ui,
-                    menu.root,
-                    200.0,
-                    [tr("sync_with_removed"), tr("pull_from_anilist"), tr("pull_with_removed")],
-                    move |ui, index| match index {
-                        0 => click(ui, true, true),
-                        1 => click(ui, false, false),
-                        _ => click(ui, false, true),
-                    },
-                );
+            };
+            let nav = screen.cx.navigation.borrow();
+            let Some(bar) = &nav.topbar else {
+                return;
+            };
+            bar.set_sync(ui, &nav, |ui| {
+                const SYNC_WIDTH: f32 = 72.0;
+                const MENU_WIDTH: f32 = 28.0;
+                let click = start.clone();
+                Button::new(tr("sync"), SYNC_WIDTH, theme::ACTION_HEIGHT)
+                    .style(theme::button())
+                    .on_click(move |ui| click(ui, true, false))
+                    .build(ui);
+                let host = screen.cx.modals.clone();
+                let click = start.clone();
+                let menu = Button::new("▾", MENU_WIDTH, theme::ACTION_HEIGHT)
+                    .style(theme::button())
+                    .build(ui);
+                menu.set_on_click(ui, move |ui| {
+                    let click = click.clone();
+                    host.choose(
+                        ui,
+                        menu.root,
+                        200.0,
+                        [
+                            tr("sync_with_removed"),
+                            tr("pull_from_anilist"),
+                            tr("pull_with_removed"),
+                        ],
+                        move |ui, index| match index {
+                            0 => click(ui, true, true),
+                            1 => click(ui, false, false),
+                            _ => click(ui, false, true),
+                        },
+                    );
+                });
+                SYNC_WIDTH + MENU_WIDTH + 4.0
             });
-            SYNC_WIDTH + MENU_WIDTH + 4.0
-        });
-    });
+        },
+    );
 }
 
 impl Screen {
@@ -273,7 +282,11 @@ impl Screen {
         results: &Rc<collection::Results>,
         wide: bool,
     ) {
-        let unit = if entry.is_manga() { tr("unit_chapter_short") } else { tr("unit_episode_short") };
+        let unit = if entry.is_manga() {
+            tr("unit_chapter_short")
+        } else {
+            tr("unit_episode_short")
+        };
         row(ui, |ui| {
             for (step, sign) in [(ProgressStep::Back, "−"), (ProgressStep::Forward, "+")] {
                 let title = format!("{sign}1 {unit}");
@@ -526,7 +539,11 @@ fn detail_edit(
                     })
                     .build(ui);
                 rating.set_text(ui, &format!("{:.1}", entry.score));
-                let unit = if manga { tr("unit_chapter_short") } else { tr("unit_episode_short") };
+                let unit = if manga {
+                    tr("unit_chapter_short")
+                } else {
+                    tr("unit_episode_short")
+                };
                 theme::text(&format!(
                     "{} {unit}",
                     count(entry.progress, entry.progress_total())
@@ -579,9 +596,7 @@ fn detail_change(
             controls.actions,
             move || {
                 Shelf::Catalog.change(|library| {
-                    let entry = library
-                        .entry_mut(id)
-                        .ok_or(tr("lib_title_missing"))?;
+                    let entry = library.entry_mut(id).ok_or(tr("lib_title_missing"))?;
                     match edit {
                         DetailEdit::Favorite => entry.favorite = !entry.favorite,
                         DetailEdit::Score(score) => {
@@ -703,7 +718,11 @@ fn progress_value(input: &str, total: Option<u32>, label: &str) -> Result<u32, S
         .parse()
         .ok()
         .filter(|&n| n <= max)
-        .ok_or_else(|| tr("lib_whole_range").replace("{label}", label).replace("{max}", &max.to_string()))
+        .ok_or_else(|| {
+            tr("lib_whole_range")
+                .replace("{label}", label)
+                .replace("{max}", &max.to_string())
+        })
 }
 
 fn check_current(library: &Library, original: &Entry) -> Result<(), String> {

@@ -25,7 +25,9 @@ const OVERLAP: f32 = 32.0;
 pub(super) fn connected(ui: &mut Ui, screen: &Screen, profile: &super::operation::Profile) {
     let viewer = &*profile.viewer;
     if let Some(warning) = &profile.storage_warning {
-        preference_panel(ui, "AniList", tr("acct_session_only"), |ui| summary(ui, warning));
+        preference_panel(ui, "AniList", tr("acct_session_only"), |ui| {
+            summary(ui, warning)
+        });
     }
     hero(ui, screen, viewer);
     columns(
@@ -248,15 +250,23 @@ fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
         }
         row(ui, |ui| {
             let push = screen.clone();
-            action(ui, tr("sync"), 92.0, move |ui| push.sync(ui, owner, true, false));
+            action(ui, tr("sync"), 92.0, move |ui| {
+                push.sync(ui, owner, true, false)
+            });
             let pull = screen.clone();
-            action(ui, tr("pull"), 92.0, move |ui| pull.sync(ui, owner, false, false));
+            action(ui, tr("pull"), 92.0, move |ui| {
+                pull.sync(ui, owner, false, false)
+            });
         });
         row(ui, |ui| {
             let push = screen.clone();
-            action(ui, tr("sync_with_removed"), 150.0, move |ui| push.sync(ui, owner, true, true));
+            action(ui, tr("sync_with_removed"), 150.0, move |ui| {
+                push.sync(ui, owner, true, true)
+            });
             let pull = screen.clone();
-            action(ui, tr("pull_with_removed"), 150.0, move |ui| pull.sync(ui, owner, false, true));
+            action(ui, tr("pull_with_removed"), 150.0, move |ui| {
+                pull.sync(ui, owner, false, true)
+            });
         });
         divider(ui);
         inset(ui, true, |ui| {

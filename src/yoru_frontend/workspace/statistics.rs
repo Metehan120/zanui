@@ -224,12 +224,14 @@ fn summary(
                 (
                     "anime_titles",
                     stats.anime.to_string(),
-                    tr("stats_completed_anime").replace("{count}", &stats.completed_anime.to_string()),
+                    tr("stats_completed_anime")
+                        .replace("{count}", &stats.completed_anime.to_string()),
                 ),
                 (
                     "manga_titles",
                     stats.manga.to_string(),
-                    tr("stats_completed_manga").replace("{count}", &stats.completed_manga.to_string()),
+                    tr("stats_completed_manga")
+                        .replace("{count}", &stats.completed_manga.to_string()),
                 ),
                 (
                     "statistics_chapters_read",
@@ -306,7 +308,11 @@ fn summary(
                         anime + manga,
                         total,
                         status_color(status),
-                        Some(&tr("stats_anime_manga").replace("{anime}", &anime.to_string()).replace("{manga}", &manga.to_string())),
+                        Some(
+                            &tr("stats_anime_manga")
+                                .replace("{anime}", &anime.to_string())
+                                .replace("{manga}", &manga.to_string()),
+                        ),
                     );
                 }
             });
@@ -320,7 +326,14 @@ fn summary(
                     muted(ui, tr("no_genre_metadata_yet_genres_appear_when"));
                 }
                 for (genre, count) in stats.genres.iter().take(6) {
-                    labeled_bar(ui, crate::yoru_frontend::i18n::genre_name(genre), *count, total, theme::accent(), None);
+                    labeled_bar(
+                        ui,
+                        crate::yoru_frontend::i18n::genre_name(genre),
+                        *count,
+                        total,
+                        theme::accent(),
+                        None,
+                    );
                 }
             });
             surface(ui, Size::Px(300.0), 16.0, |ui| {

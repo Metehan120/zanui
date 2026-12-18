@@ -270,7 +270,11 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                             ui.clear_children(recommendations);
                             replace(ui, activity, |ui| {
                                 space(ui, 24.0);
-                                wrapped(ui, &tr("home_library_load_failed").replace("{error}", &error.to_string()));
+                                wrapped(
+                                    ui,
+                                    &tr("home_library_load_failed")
+                                        .replace("{error}", &error.to_string()),
+                                );
                             });
                         }
                     });
@@ -515,7 +519,10 @@ impl Shelf {
                         shelf.rail.set_height(ui, 0.0);
                     }
                     replace(ui, shelf.status, |ui| {
-                        wrapped(ui, &tr("anilist_unreachable").replace("{error}", &error.to_string()));
+                        wrapped(
+                            ui,
+                            &tr("anilist_unreachable").replace("{error}", &error.to_string()),
+                        );
                         let shelf = shelf.clone();
                         super::action(ui, tr("try_again"), 92.0, move |ui| shelf.load(ui, refresh));
                     });
@@ -564,9 +571,14 @@ impl Shelf {
                             .set(page.checked_add(1).filter(|_| data.has_next_page));
                     }
                     Err(error) => replace(ui, shelf.status, |ui| {
-                        wrapped(ui, &format!("{}: {error}", tr("could_not_load_more_titles")));
+                        wrapped(
+                            ui,
+                            &format!("{}: {error}", tr("could_not_load_more_titles")),
+                        );
                         let shelf = shelf.clone();
-                        super::action(ui, tr("try_again"), 92.0, move |ui| shelf.load_more(ui, page));
+                        super::action(ui, tr("try_again"), 92.0, move |ui| {
+                            shelf.load_more(ui, page)
+                        });
                     }),
                 }
             },
@@ -1093,10 +1105,7 @@ fn welcome(ui: &mut Ui, cx: &Context, media: MediaKind) {
                 .selectable(false)
                 .build(ui);
             space(ui, 8.0);
-            label(
-                ui,
-                tr("discover_what_s_trending_find_an_old"),
-            );
+            label(ui, tr("discover_what_s_trending_find_an_old"));
             space(ui, 20.0);
             let cx = cx.clone();
             modal::primary(tr("explore_the_catalog"), 162.0)

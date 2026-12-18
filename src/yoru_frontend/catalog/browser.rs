@@ -413,9 +413,7 @@ impl Browser {
     }
 
     fn invalid_year(&self, ui: &mut Ui) {
-        super::show_slot(ui, self.validation, |ui| {
-            label(ui, tr("browse_year_hint"))
-        });
+        super::show_slot(ui, self.validation, |ui| label(ui, tr("browse_year_hint")));
     }
 
     fn submit(&self, ui: &mut Ui) {
@@ -504,8 +502,8 @@ impl Browser {
                             .build(ui);
                     });
                     let toggle = Button::new(&filters_caption(FILTERS_OPEN.get()), 100.0, 32.0)
-                    .style(theme::segment(FILTERS_OPEN.get()))
-                    .build(ui);
+                        .style(theme::segment(FILTERS_OPEN.get()))
+                        .build(ui);
                     let body = ui.stack(
                         StackLayout::vertical(Size::Fill, Size::Auto)
                             .gap(10.0)
@@ -686,7 +684,9 @@ impl Browser {
                             });
                         }
                         let view = self.clone();
-                        action(ui, tr("discover_saved_filters"), 126.0, move |ui| view.saved_filters(ui));
+                        action(ui, tr("discover_saved_filters"), 126.0, move |ui| {
+                            view.saved_filters(ui)
+                        });
                     },
                 );
             }
@@ -864,7 +864,10 @@ fn discover_copy(order: Order, kind: MediaKind) -> (&'static str, &'static str) 
             tr("stories_that_stay_with_you"),
             tr("browse_top_rated_blurb"),
         ),
-        Order::Upcoming => (tr("on_the_horizon"), tr("home_your_next_obsession_is_on_its_way")),
+        Order::Upcoming => (
+            tr("on_the_horizon"),
+            tr("home_your_next_obsession_is_on_its_way"),
+        ),
         Order::Newest => (tr("browse_fresh_arrivals"), tr("browse_newest_blurb")),
         Order::Relevance => (tr("discover"), tr("find_your_next_favorite")),
     }

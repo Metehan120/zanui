@@ -163,9 +163,7 @@ impl Picks {
                     }
                     let empty = view.state.borrow().ids.is_empty();
                     replace(ui, view.status, |ui| match (failed, empty) {
-                        (true, true) => {
-                            label(ui, tr("couldn_t_reach_anilist_and_found_no"))
-                        }
+                        (true, true) => label(ui, tr("couldn_t_reach_anilist_and_found_no")),
                         (true, false) => {
                             label(ui, tr("couldn_t_reach_anilist_showing_cached_picks"))
                         }
@@ -202,10 +200,7 @@ impl Picks {
                     }
                 },
             );
-            label(
-                ui,
-                tr("anime_that_match_your_favorite_genres_refreshed"),
-            );
+            label(ui, tr("anime_that_match_your_favorite_genres_refreshed"));
             space(ui, 18.0);
         });
     }

@@ -280,11 +280,9 @@ impl Save {
             Self::Local { chapter, page, .. } => tr("rd_description_local")
                 .replace("{chapter}", &chapter.to_string())
                 .replace("{page}", &(page + 1).to_string()),
-            Self::Online { target, page, .. } => {
-                tr("rd_description_online")
-                    .replace("{title}", &target.title)
-                    .replace("{page}", &(page + 1).to_string())
-            }
+            Self::Online { target, page, .. } => tr("rd_description_online")
+                .replace("{title}", &target.title)
+                .replace("{page}", &(page + 1).to_string()),
             Self::Preference(_) => {
                 tr("rd_description_pref").replace("{target}", &format!("{:?}", self.target()))
             }

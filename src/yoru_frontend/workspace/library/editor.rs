@@ -200,7 +200,8 @@ impl Editor {
                                     && volumes != total_text(original.volumes)
                                 {
                                     edited.volumes =
-                                        optional_total(&volumes, tr("editor_volume_total"))?.map(|n| n as u32);
+                                        optional_total(&volumes, tr("editor_volume_total"))?
+                                            .map(|n| n as u32);
                                 }
                                 edited.status = ListStatus::ALL[status.selected().unwrap_or(0)];
                                 edited.progress = progress_value(

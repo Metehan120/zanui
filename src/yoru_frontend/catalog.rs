@@ -3,11 +3,7 @@ use crate::yoru_frontend::theme;
 use std::{future::Future, time::Duration};
 
 use yoru::{
-    NodeId, Ui,
-    layout::StackLayout,
-    raw_elements::frame::Frame,
-    utils::Size,
-    widgets::Text,
+    NodeId, Ui, layout::StackLayout, raw_elements::frame::Frame, utils::Size, widgets::Text,
 };
 use zanui::backend::{
     anilist::{ANILIST_CLIENT, RelationKind},
@@ -58,7 +54,9 @@ fn slot(ui: &mut Ui) -> NodeId {
 // Clearing children alone leaves the slot in its parent's gap calculation.
 fn optional_slot(ui: &mut Ui) -> NodeId {
     ui.stack(
-        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0).visible(false),
+        StackLayout::vertical(Size::Fill, Size::Auto)
+            .gap(8.0)
+            .visible(false),
         |_| {},
     )
 }

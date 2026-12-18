@@ -433,7 +433,9 @@ impl Screen {
             }
             caption(
                 ui,
-                &tr("lib_titles_of").replace("{shown}", &matching.len().to_string()).replace("{total}", &entries.len().to_string()),
+                &tr("lib_titles_of")
+                    .replace("{shown}", &matching.len().to_string())
+                    .replace("{total}", &entries.len().to_string()),
             );
             let shown = ((page + 1) * PAGE_SIZE).min(matching.len());
             let page_entries = matching.into_iter().take(shown);

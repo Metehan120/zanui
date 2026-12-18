@@ -360,7 +360,10 @@ impl Context {
     }
 }
 
-pub(super) fn run(runtime: Arc<Runtime>, started: std::time::Instant) -> Result<(), Box<dyn Error>> {
+pub(super) fn run(
+    runtime: Arc<Runtime>,
+    started: std::time::Instant,
+) -> Result<(), Box<dyn Error>> {
     let (settings, notice) = match SettingsStore::open().and_then(|store| store.load()) {
         Ok(settings) => (settings, None),
         Err(error) => (
@@ -401,17 +404,14 @@ pub(super) fn run(runtime: Arc<Runtime>, started: std::time::Instant) -> Result<
 }
 
 // Appends one line per launch to <local data>/profiling/startup_time.log.
-fn log_startup(
-    runtime: &Runtime,
-    started: std::time::Instant,
-    setup_started: std::time::Instant,
-) {
+fn log_startup(runtime: &Runtime, started: std::time::Instant, setup_started: std::time::Instant) {
     let finished = std::time::Instant::now();
     let unix_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    let ms = |a: std::time::Instant, b: std::time::Instant| b.duration_since(a).as_secs_f64() * 1000.0;
+    let ms =
+        |a: std::time::Instant, b: std::time::Instant| b.duration_since(a).as_secs_f64() * 1000.0;
     let record = format!(
         "frontend=yoru unix_ms={unix_ms} total_ms={:.3} pre_setup_ms={:.3} setup_ms={:.3}\n",
         ms(started, finished),

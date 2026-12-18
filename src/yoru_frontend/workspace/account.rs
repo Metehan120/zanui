@@ -42,11 +42,7 @@ pub(in crate::yoru_frontend) fn run_sync(
     done: impl FnOnce(&mut Ui) + 'static,
 ) -> bool {
     let Ok(active) = ACTIVE.try_lock() else {
-        cx.notifications.push(
-            ui,
-            "AniList",
-            tr("acct_busy"),
-        );
+        cx.notifications.push(ui, "AniList", tr("acct_busy"));
         return false;
     };
     let snapshot = with_removed.then(|| operation::snapshot_removed(cx.runtime.handle(), owner));
@@ -123,7 +119,9 @@ async fn connect(token: Token) -> Result<Profile, String> {
 async fn forget() -> Result<(), String> {
     operation::sign_out();
     sync::connected(None, false);
-    operation::forget().await.map_err(|error| tr("acct_forget_failed").replace("{error}", &error.to_string()))
+    operation::forget()
+        .await
+        .map_err(|error| tr("acct_forget_failed").replace("{error}", &error.to_string()))
 }
 
 #[derive(Clone)]
@@ -172,10 +170,7 @@ impl Screen {
         done: impl FnOnce(&Self, &mut Ui, Result<T, String>) + 'static,
     ) {
         let Ok(active) = ACTIVE.try_lock() else {
-            self.load(
-                ui,
-                tr("acct_busy").into(),
-            );
+            self.load(ui, tr("acct_busy").into());
             return;
         };
         let work = work();
@@ -244,7 +239,9 @@ impl Screen {
                         summary(ui, &error);
                         row(ui, |ui| {
                             let screen = self.clone();
-                            action(ui, tr("retry"), 92.0, move |ui| screen.load(ui, String::new()));
+                            action(ui, tr("retry"), 92.0, move |ui| {
+                                screen.load(ui, String::new())
+                            });
                             self.forget_button(ui);
                         });
                     });
@@ -273,10 +270,7 @@ impl Screen {
                 cards::step(ui, "2", tr("paste_your_access_token_or_redirect_url"));
                 let field = token_field(ui);
                 let sign_in = action_button(tr("connect_to_anilist"), 178.0).build(ui);
-                summary(
-                    ui,
-                    tr("only_profile_metadata_is_saved_in_account"),
-                );
+                summary(ui, tr("only_profile_metadata_is_saved_in_account"));
                 let notice = notice_text(ui);
                 (authorize, field, sign_in, notice)
             });
@@ -349,34 +343,38 @@ impl Screen {
             tr("acct_refreshing"),
             || operation::refresh(profile),
             |screen, ui, result| match result {
-                Ok(viewer) => screen.profile(
-                    ui,
-                    Ok(Some(viewer)),
-                    tr("acct_live_profile"),
-                ),
+                Ok(viewer) => screen.profile(ui, Ok(Some(viewer)), tr("acct_live_profile")),
                 Err(error) => screen.load(ui, error),
             },
         );
     }
 
     fn sync(&self, ui: &mut Ui, owner: u32, push: bool, with_removed: bool) {
-        self.run(ui, tr("acct_waiting"), || {
-            let snapshot = with_removed.then(|| operation::snapshot_removed(self.cx.runtime.handle(), owner));
-            async move {
-                let restore = match snapshot {
-                    Some(snapshot) => super::completed(snapshot).await?,
-                    None => Removed::default(),
+        self.run(
+            ui,
+            tr("acct_waiting"),
+            || {
+                let snapshot = with_removed
+                    .then(|| operation::snapshot_removed(self.cx.runtime.handle(), owner));
+                async move {
+                    let restore = match snapshot {
+                        Some(snapshot) => super::completed(snapshot).await?,
+                        None => Removed::default(),
+                    };
+                    sync::manual(owner, push, restore).await
+                }
+            },
+            move |screen, ui, result| {
+                let message = match result {
+                    Ok(count) if push => {
+                        tr("acct_sync_done").replace("{count}", &count.to_string())
+                    }
+                    Ok(count) => tr("acct_pull_done").replace("{count}", &count.to_string()),
+                    Err(error) => error,
                 };
-                sync::manual(owner, push, restore).await
-            }
-        }, move |screen, ui, result| {
-            let message = match result {
-                Ok(count) if push => tr("acct_sync_done").replace("{count}", &count.to_string()),
-                Ok(count) => tr("acct_pull_done").replace("{count}", &count.to_string()),
-                Err(error) => error,
-            };
-            screen.load(ui, message);
-        });
+                screen.load(ui, message);
+            },
+        );
     }
 
     fn confirm_forget(&self, ui: &mut Ui) {
@@ -501,10 +499,7 @@ pub(in crate::yoru_frontend) fn embedded_sign_in(
     cards::step(ui, "2", tr("paste_your_access_token_or_redirect_url"));
     let field = token_field(ui);
     let sign_in = action_button(tr("connect_to_anilist"), 178.0).build(ui);
-    summary(
-        ui,
-        tr("only_profile_metadata_is_saved_in_account"),
-    );
+    summary(ui, tr("only_profile_metadata_is_saved_in_account"));
     let notice = notice_text(ui);
     let browser = cx.clone();
     authorize.set_on_click(ui, move |ui| {
@@ -520,11 +515,7 @@ pub(in crate::yoru_frontend) fn embedded_sign_in(
             Err(error) => return set_notice(ui, notice, &error),
         };
         let Ok(active) = ACTIVE.try_lock() else {
-            return set_notice(
-                ui,
-                notice,
-                tr("acct_busy"),
-            );
+            return set_notice(ui, notice, tr("acct_busy"));
         };
         set_notice(ui, notice, tr("acct_verifying"));
         let connected = connected.clone();
