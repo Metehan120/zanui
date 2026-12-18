@@ -7184,7 +7184,7 @@ dependencies = [
 [[package]]
 name = "yoru"
 version = "0.1.0"
-source = "git+https://github.com/metehan120/yoru?rev=eb284c81d5817918fc25237750fd3dbbfd69c24f#eb284c81d5817918fc25237750fd3dbbfd69c24f"
+source = "git+https://github.com/metehan120/yoru?rev=1655e17ffb487019a43b3e3a0ab93116a32aacde#1655e17ffb487019a43b3e3a0ab93116a32aacde"
 dependencies = [
  "pulldown-cmark",
  "yoru-core",
@@ -7193,7 +7193,7 @@ dependencies = [
 [[package]]
 name = "yoru-core"
 version = "0.1.0"
-source = "git+https://github.com/metehan120/yoru?rev=eb284c81d5817918fc25237750fd3dbbfd69c24f#eb284c81d5817918fc25237750fd3dbbfd69c24f"
+source = "git+https://github.com/metehan120/yoru?rev=1655e17ffb487019a43b3e3a0ab93116a32aacde#1655e17ffb487019a43b3e3a0ab93116a32aacde"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -7201,6 +7201,7 @@ dependencies = [
  "etagere",
  "hashlink",
  "pollster 1.0.3",
+ "swash",
  "unicode-segmentation",
  "wgpu",
  "winit 0.31.0-beta.5",

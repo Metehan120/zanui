@@ -27,7 +27,10 @@ use yoru::{
     layout::{Axis, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Size, Vec2},
-    widgets::{DropdownHandle, Panel, ScrollAreaHandle, SliderHandle, SliderStyle, Slider, Text, TooltipHandle},
+    widgets::{
+        DropdownHandle, Panel, ScrollAreaHandle, Slider, SliderHandle, SliderStyle, Text,
+        TooltipHandle,
+    },
 };
 use zanui::backend::{
     chapters::{ChapterDiscovery, ChapterManga},
@@ -45,6 +48,7 @@ use store::{Fit, Media, Preference, Preferences, ProgressFailures, Save};
 /// How far the page must be dragged sideways to turn it.
 const SWIPE: f32 = 60.0;
 const STEP_WIDTH: f32 = 86.0;
+const PAGE_WIDTH: f32 = 120.0;
 const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 /// How long the cursor rests before the fullscreen controls hide.
 const IDLE_HIDE: Duration = Duration::from_secs(3);
@@ -194,7 +198,11 @@ struct Nodes {
     page_slider: SliderHandle,
     page_total: NodeId,
     page_buttons: [ButtonHandle; 2],
+    /// The open chapter, in the fullscreen panel.
     position: NodeId,
+    /// The fullscreen page counter at the bottom, which never hides.
+    page_badge: NodeId,
+    page_readout: NodeId,
     fs_panel: NodeId,
     fs_body: NodeId,
     fs_toggle: ButtonHandle,
@@ -398,9 +406,8 @@ impl Reader {
                             reader.webtoon_button(ui);
                         });
                         row(ui, |ui| {
-                            let left = reader.hinted(ui, tr("page"), 72.0, "", |r, ui| {
-                                r.step_toward(ui, false)
-                            });
+                            let left = reader
+                                .hinted(ui, tr("page"), 72.0, "", |r, ui| r.step_toward(ui, false));
                             hint(left, false, false);
                             let r = reader.clone();
                             page_button = Some(
@@ -408,10 +415,9 @@ impl Reader {
                                     .on_click(move |ui| r.page_dialog(ui))
                                     .build(ui),
                             );
-                            let right =
-                                reader.hinted(ui, tr("reader_page"), 72.0, "", |r, ui| {
-                                    r.step_toward(ui, true)
-                                });
+                            let right = reader.hinted(ui, tr("reader_page"), 72.0, "", |r, ui| {
+                                r.step_toward(ui, true)
+                            });
                             hint(right, true, false);
                             let (handle, label_node) = reader.page_slider(ui);
                             slider = Some(handle);
@@ -426,17 +432,13 @@ impl Reader {
                         let r = reader.clone();
                         frame.set_on_key(move |ui, _, key| r.key(ui, key));
                         let r = reader.clone();
-                        view = Some(View::mount(
-                            ui,
-                            frame.visible(false),
-                            move |ui, delta| {
-                                if !ui.ctrl() || !delta.is_finite() || delta == 0.0 {
-                                    return false;
-                                }
-                                r.zoom(ui, (-delta * 0.004).clamp(-1.0, 1.0).exp());
-                                true
-                            },
-                        ));
+                        view = Some(View::mount(ui, frame.visible(false), move |ui, delta| {
+                            if !ui.ctrl() || !delta.is_finite() || delta == 0.0 {
+                                return false;
+                            }
+                            r.zoom(ui, (-delta * 0.004).clamp(-1.0, 1.0).exp());
+                            true
+                        }));
                         crate::yoru_frontend::drag_scroll::vertical(
                             view.as_ref().expect("view").viewport,
                         );
@@ -453,54 +455,54 @@ impl Reader {
                 .radius(12)
                 .border(1.0, theme::border())
                 .build(ui, |ui| {
-                ui.stack(
-                    StackLayout::vertical(Size::Auto, Size::Auto)
-                        .padding(10.0)
-                        .gap(6.0),
-                    |ui| {
-                        auto_row(ui, |ui| {
-                            let toggle = super::action_button(tr("hide_controls"), 134.0)
-                                .on_click({
-                                    let r = reader.clone();
-                                    move |ui| r.toggle_controls(ui)
-                                })
-                                .build(ui);
-                            theme::tooltip(tr("hide_the_toolbar_to_see_the_artwork"))
-                                .attach(ui, toggle.root);
-                            fs_toggle = Some(toggle);
-                            let _ = reader.hinted(
-                                ui,
-                                tr("exit_fullscreen"),
-                                134.0,
-                                tr("escape_exits_fullscreen"),
-                                Self::restore_fullscreen,
+                    ui.stack(
+                        StackLayout::vertical(Size::Auto, Size::Auto)
+                            .padding(10.0)
+                            .gap(6.0),
+                        |ui| {
+                            auto_row(ui, |ui| {
+                                let toggle = super::action_button(tr("hide_controls"), 134.0)
+                                    .on_click({
+                                        let r = reader.clone();
+                                        move |ui| r.toggle_controls(ui)
+                                    })
+                                    .build(ui);
+                                theme::tooltip(tr("hide_the_toolbar_to_see_the_artwork"))
+                                    .attach(ui, toggle.root);
+                                fs_toggle = Some(toggle);
+                                let _ = reader.hinted(
+                                    ui,
+                                    tr("exit_fullscreen"),
+                                    134.0,
+                                    tr("escape_exits_fullscreen"),
+                                    Self::restore_fullscreen,
+                                );
+                                reader.options_button(ui);
+                            });
+                            fs_body = ui.stack(
+                                StackLayout::vertical(Size::Auto, Size::Auto).gap(6.0),
+                                |ui| {
+                                    auto_row(ui, |ui| {
+                                        position = theme::text(tr("no_chapter_selected"))
+                                            .width(Size::Auto)
+                                            .bold()
+                                            .font_size(13.0)
+                                            .selectable(false)
+                                            .build(ui);
+                                        fs_selector = Some(reader.chapter_selector(ui));
+                                        let r = reader.clone();
+                                        fs_page = Some(
+                                            super::action_button(tr("reader_page_2"), 120.0)
+                                                .on_click(move |ui| r.page_dialog(ui))
+                                                .build(ui),
+                                        );
+                                    });
+                                },
                             );
-                            reader.options_button(ui);
-                        });
-                        fs_body = ui.stack(
-                            StackLayout::vertical(Size::Auto, Size::Auto).gap(6.0),
-                            |ui| {
-                                auto_row(ui, |ui| {
-                                    position = theme::text(tr("no_chapter_selected"))
-                                        .width(Size::Auto)
-                                        .bold()
-                                        .font_size(13.0)
-                                        .selectable(false)
-                                        .build(ui);
-                                    fs_selector = Some(reader.chapter_selector(ui));
-                                    let r = reader.clone();
-                                    fs_page = Some(
-                                        super::action_button(tr("reader_page_2"), 120.0)
-                                            .on_click(move |ui| r.page_dialog(ui))
-                                            .build(ui),
-                                    );
-                                });
-                            },
-                        );
-                        fs_notes = Some(reader.notes(ui));
-                    },
-                );
-            });
+                            fs_notes = Some(reader.notes(ui));
+                        },
+                    );
+                });
             if let Some(mut panel) = ui.frame_mut(fs_panel) {
                 panel.geometry.offset = Vec2::new(12.0, 12.0);
                 panel.geometry.layer = 4;
@@ -533,6 +535,31 @@ impl Reader {
                 node
             };
             steps = [step(ui, false), step(ui, true)];
+            // White text with a black outline, so it reads over pages and the backdrop
+            // alike. Nested frames stack upwards and the page image sits several deep,
+            // hence the high layer.
+            let mut badge = Frame::new(Size::Px(PAGE_WIDTH), Size::Px(24.0), CLEAR);
+            badge.geometry.layer = 8;
+            badge.visible = false;
+            let page_badge = ui.frame(badge);
+            let mut page_readout = page_badge;
+            ui.child_of(page_badge, |ui| {
+                ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Fill)
+                        .align(yoru::layout::Align::Center)
+                        .justify(yoru::layout::Justify::Center),
+                    |ui| {
+                        page_readout = theme::text("")
+                            .width(Size::Auto)
+                            .color(Color::rgba(255, 255, 255, 255))
+                            .outline(1.0, Color::rgba(0, 0, 0, 255))
+                            .bold()
+                            .font_size(15.0)
+                            .selectable(false)
+                            .build(ui);
+                    },
+                );
+            });
             let selector_pair = selectors.take().expect("selector");
             let fs_selector = fs_selector.expect("fullscreen selector");
             let (slider, total) = page.take().expect("page controls");
@@ -550,8 +577,13 @@ impl Reader {
                 selectors: [selector_pair, fs_selector],
                 page_slider: slider,
                 page_total: total,
-                page_buttons: [page_button.take().expect("page button"), fs_page.take().expect("fullscreen page button")],
+                page_buttons: [
+                    page_button.take().expect("page button"),
+                    fs_page.take().expect("fullscreen page button"),
+                ],
                 position,
+                page_badge,
+                page_readout,
                 fs_panel,
                 fs_body,
                 fs_toggle: fs_toggle.expect("fullscreen toggle"),
@@ -589,8 +621,7 @@ impl Reader {
                 reader.arrow(ui, event);
                 return;
             }
-            if matches!(&event.logical_key, Key::Character(text) if text.as_str() == " ")
-            {
+            if matches!(&event.logical_key, Key::Character(text) if text.as_str() == " ") {
                 reader.space(ui, event);
                 return;
             }
@@ -602,7 +633,12 @@ impl Reader {
                     && !ui.shortcut()
                     && !reader.0.borrow().cx.modals.is_open()
                     && ui.focused().is_none_or(|node| {
-                        reader.0.borrow().view.as_ref().is_some_and(|v| v.viewport == node)
+                        reader
+                            .0
+                            .borrow()
+                            .view
+                            .as_ref()
+                            .is_some_and(|v| v.viewport == node)
                             || ui.text_mut(node).is_none()
                     })
                 {
@@ -665,10 +701,7 @@ impl Reader {
                 return;
             }
             let mut transients = transients.borrow_mut();
-            for dropdown in [transients.sources.take()]
-                .into_iter()
-                .flatten()
-            {
+            for dropdown in [transients.sources.take()].into_iter().flatten() {
                 dropdown.close(ui);
             }
             if let Some(previous) = transients.fullscreen.take() {
@@ -777,7 +810,11 @@ impl Reader {
 
     /// The left or right chapter button; right-to-left reading swaps what they open.
     fn chapter_step_button(&self, ui: &mut Ui, right: bool) -> TooltipHandle {
-        let title = tr(if right { "reader_chapter_2" } else { "reader_chapter" });
+        let title = tr(if right {
+            "reader_chapter_2"
+        } else {
+            "reader_chapter"
+        });
         self.hinted(ui, title, STEP_WIDTH, "", move |r, ui| {
             let forward = r.forward(right);
             r.step_chapter(ui, forward, false)
@@ -1028,8 +1065,11 @@ impl Reader {
         let mut rows = Vec::new();
         match &s.active {
             Some(Active::Online(release)) => {
-                if let Some(Browse::Chapters { provider, title, chapters }) =
-                    release.browse_back.as_deref()
+                if let Some(Browse::Chapters {
+                    provider,
+                    title,
+                    chapters,
+                }) = release.browse_back.as_deref()
                 {
                     for chapter in chapters.iter() {
                         rows.push((
@@ -1154,8 +1194,12 @@ impl Reader {
         let positions: Rc<Vec<Pick>> =
             Rc::new(rows.iter().map(|(_, pick, _)| pick.clone()).collect());
         dialog.body.add(ui, |ui| {
-            let (r, input_host, numbers, positions) =
-                (reader.clone(), host.clone(), numbers.clone(), positions.clone());
+            let (r, input_host, numbers, positions) = (
+                reader.clone(),
+                host.clone(),
+                numbers.clone(),
+                positions.clone(),
+            );
             theme::input(200.0)
                 .placeholder(tr("chapter"))
                 .on_submit(move |ui, value| {
@@ -1169,7 +1213,10 @@ impl Reader {
                             .and_then(|i| positions.get(i as usize))
                             .cloned()
                     } else {
-                        numbers.iter().find(|(n, _)| *n == number).map(|(_, p)| p.clone())
+                        numbers
+                            .iter()
+                            .find(|(n, _)| *n == number)
+                            .map(|(_, p)| p.clone())
                     };
                     if let Some(pick) = pick {
                         input_host.close(ui);
@@ -1179,7 +1226,11 @@ impl Reader {
                 .build(ui);
             for (caption, pick, current) in rows {
                 let (reader, host) = (reader.clone(), host.clone());
-                let caption = if current { format!("▸ {caption}") } else { caption };
+                let caption = if current {
+                    format!("▸ {caption}")
+                } else {
+                    caption
+                };
                 super::action_button(&caption, 380.0)
                     .on_click(move |ui| {
                         host.close(ui);
@@ -1216,15 +1267,22 @@ impl Reader {
                 ticket.set(id);
                 let (reader, ticket) = (reader.clone(), ticket.clone());
                 let anchor = reader.0.borrow().nodes.as_ref().unwrap().page_total;
-                ui.after(anchor, std::time::Duration::from_millis(180), move |ui, _| {
-                    if ticket.get() == id {
-                        reader.jump_to(ui, page);
-                    }
-                });
+                ui.after(
+                    anchor,
+                    std::time::Duration::from_millis(180),
+                    move |ui, _| {
+                        if ticket.get() == id {
+                            reader.jump_to(ui, page);
+                        }
+                    },
+                );
             })
             .build(ui);
         label(ui, tr("reader_page_2"));
-        let total = theme::text("").font_size(13.0).color(theme::muted()).build(ui);
+        let total = theme::text("")
+            .font_size(13.0)
+            .color(theme::muted())
+            .build(ui);
         (slider, total)
     }
 
@@ -1257,7 +1315,11 @@ impl Reader {
                 return;
             };
             let host = r.0.borrow().cx.modals.clone();
-            let height = if r.0.borrow().transients.borrow().fullscreen.is_some() { 470.0 } else { 350.0 };
+            let height = if r.0.borrow().transients.borrow().fullscreen.is_some() {
+                470.0
+            } else {
+                350.0
+            };
             let dialog = host.menu(ui, anchor, Vec2::new(300.0, height));
             r.0.borrow_mut().options = Some(dialog.body);
             r.options_body(ui);
@@ -1286,13 +1348,14 @@ impl Reader {
         let divider = |ui: &mut Ui| {
             ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
         };
-        let checkbox = |ui: &mut Ui, caption: &str, hint: &str, on: bool, f: Box<dyn FnMut(&mut Ui, bool)>| {
-            let check = theme::checkbox(caption, COLUMN)
-                .checked(on)
-                .on_change(f)
-                .build(ui);
-            theme::tooltip(hint).attach(ui, check.root);
-        };
+        let checkbox =
+            |ui: &mut Ui, caption: &str, hint: &str, on: bool, f: Box<dyn FnMut(&mut Ui, bool)>| {
+                let check = theme::checkbox(caption, COLUMN)
+                    .checked(on)
+                    .on_change(f)
+                    .build(ui);
+                theme::tooltip(hint).attach(ui, check.root);
+            };
         body.add(ui, |ui| {
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto)
@@ -1343,26 +1406,29 @@ impl Reader {
                     );
                     divider(ui);
                     // Three equal buttons: 3 × 84 + 2 × 8 = 268.
-                    ui.stack(StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0), |ui| {
-                        for (value, caption) in [
-                            (Fit::Width, tr("fit_width")),
-                            (Fit::Page, tr("fit_page")),
-                            (Fit::Zoom, tr("zoom")),
-                        ] {
-                            let r = reader.clone();
-                            let button = if fit == value {
-                                crate::yoru_frontend::modal::primary(caption, 84.0)
-                            } else {
-                                super::action_button(caption, 84.0)
-                            };
-                            button
-                                .on_click(move |ui| {
-                                    r.fit(ui, value);
-                                    r.options_body(ui);
-                                })
-                                .build(ui);
-                        }
-                    });
+                    ui.stack(
+                        StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
+                        |ui| {
+                            for (value, caption) in [
+                                (Fit::Width, tr("fit_width")),
+                                (Fit::Page, tr("fit_page")),
+                                (Fit::Zoom, tr("zoom")),
+                            ] {
+                                let r = reader.clone();
+                                let button = if fit == value {
+                                    crate::yoru_frontend::modal::primary(caption, 84.0)
+                                } else {
+                                    super::action_button(caption, 84.0)
+                                };
+                                button
+                                    .on_click(move |ui| {
+                                        r.fit(ui, value);
+                                        r.options_body(ui);
+                                    })
+                                    .build(ui);
+                            }
+                        },
+                    );
                     if fit == Fit::Zoom {
                         let r = reader.clone();
                         let ticket = Rc::new(Cell::new(0u64));
@@ -1442,6 +1508,7 @@ impl Reader {
             (n.header, !fullscreen),
             (n.reading, !fullscreen),
             (n.fs_body, fullscreen && controls),
+            (n.page_badge, fullscreen),
             (n.panel, shown && !fullscreen),
         ] {
             if let Some(mut frame) = ui.frame_mut(id) {
@@ -1885,7 +1952,11 @@ impl Reader {
         // Status lines and retry rows, in both the windowed and fullscreen blocks.
         let nodes = s.nodes.as_ref().unwrap();
         let blocks = [
-            (nodes.notes.status, nodes.notes.retry_progress, nodes.notes.retry_preferences),
+            (
+                nodes.notes.status,
+                nodes.notes.retry_progress,
+                nodes.notes.retry_preferences,
+            ),
             (
                 nodes.fs_notes.status,
                 nodes.fs_notes.retry_progress,
@@ -1931,17 +2002,12 @@ impl Reader {
             }
         }
 
-        // Position readout (fullscreen) and the page counter beside the slider.
+        // The page counters beside the slider and on the page buttons.
         let count = s.active.as_ref().map_or(0, Active::count);
-        let position = match &s.active {
-            Some(active) => format!(
-                "{}  •  {} {} / {count}",
-                active.title(),
-                tr("reader_page_2"),
-                s.page + 1
-            ),
-            None => tr("no_chapter_selected").to_owned(),
-        };
+        let position = s
+            .active
+            .as_ref()
+            .map_or_else(|| tr("no_chapter_selected").to_owned(), Active::title);
         let total = if count > 0 {
             format!("{} / {count}", s.page + 1)
         } else {
@@ -1960,6 +2026,7 @@ impl Reader {
             for button in n.page_buttons {
                 button.set_text(ui, &caption);
             }
+            Text::set_text(ui, n.page_readout, &caption);
             s.text_key = key;
         }
         let held = s
@@ -1971,7 +2038,11 @@ impl Reader {
             } else {
                 0.0
             };
-            s.nodes.as_ref().unwrap().page_slider.set_value(ui, fraction);
+            s.nodes
+                .as_ref()
+                .unwrap()
+                .page_slider
+                .set_value(ui, fraction);
             s.slider_key = (s.page, count);
         }
 
@@ -1999,7 +2070,11 @@ impl Reader {
             let (heading, detail) = match state {
                 1 => (
                     tr("loading_page"),
-                    if online { "" } else { tr("preparing_your_local_chapter") },
+                    if online {
+                        ""
+                    } else {
+                        tr("preparing_your_local_chapter")
+                    },
                 ),
                 2 => (
                     tr("your_next_chapter_awaits"),
@@ -2018,7 +2093,10 @@ impl Reader {
             }
             Text::set_text(ui, p.heading, heading);
             Text::set_text(ui, p.detail, detail);
-            for (id, visible) in [(p.heading, !heading.is_empty()), (p.detail, !detail.is_empty())] {
+            for (id, visible) in [
+                (p.heading, !heading.is_empty()),
+                (p.detail, !detail.is_empty()),
+            ] {
                 if let Some(mut text) = ui.text_mut(id) {
                     text.visible = visible;
                 }
@@ -2040,9 +2118,19 @@ impl Reader {
             let bottom = window.y() - 12.0 - theme::ACTION_HEIGHT;
             for (id, at) in [
                 (n.side[0], Vec2::new(12.0, window.y() * 0.5 - 22.0)),
-                (n.side[1], Vec2::new(window.x() - 44.0, window.y() * 0.5 - 22.0)),
+                (
+                    n.side[1],
+                    Vec2::new(window.x() - 44.0, window.y() * 0.5 - 22.0),
+                ),
                 (n.steps[0], Vec2::new(12.0, bottom)),
-                (n.steps[1], Vec2::new(window.x() - 12.0 - right_width, bottom)),
+                (
+                    n.steps[1],
+                    Vec2::new(window.x() - 12.0 - right_width, bottom),
+                ),
+                (
+                    n.page_badge,
+                    Vec2::new((window.x() - PAGE_WIDTH) * 0.5, window.y() - 36.0),
+                ),
             ] {
                 if let Some(mut frame) = ui.frame_mut(id) {
                     frame.geometry.offset = at;
