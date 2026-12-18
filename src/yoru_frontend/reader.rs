@@ -255,7 +255,7 @@ impl Active {
 
     fn title(&self) -> String {
         match self {
-            Self::Local { chapter, .. } => format!("Chapter {chapter}"),
+            Self::Local { chapter, .. } => tr("rd_chapter_n").replace("{chapter}", &chapter.to_string()),
             Self::Online(release) => release.label.clone(),
         }
     }
@@ -758,7 +758,7 @@ impl Reader {
                 self.button(ui, tr("retry_saving_reader_settings"), 208.0, |r, ui| {
                     r.retry_saves(ui, false)
                 });
-                self.button(ui, "Discard unsaved settings", 190.0, |r, ui| {
+                self.button(ui, tr("rd_discard_settings"), 190.0, |r, ui| {
                     r.discard_saves(ui, false)
                 });
             },
@@ -1047,7 +1047,7 @@ impl Reader {
     fn refresh_selector(&self, ui: &mut Ui) {
         let mut s = self.0.borrow_mut();
         let label = match &s.active {
-            Some(Active::Local { chapter, .. }) => format!("Chapter {chapter}"),
+            Some(Active::Local { chapter, .. }) => tr("rd_chapter_n").replace("{chapter}", &chapter.to_string()),
             Some(active @ Active::Online(_)) => active.title(),
             None => tr("select_chapter").to_owned(),
         };
@@ -1093,7 +1093,7 @@ impl Reader {
                 if let Some(manga) = &s.manga {
                     for (&n, entry) in &manga.chapters {
                         rows.push((
-                            format!("Chapter {n} — {}/{}", entry.page + 1, entry.page_count),
+                            tr("rd_chapter_progress").replace("{n}", &n.to_string()).replace("{page}", &(entry.page + 1).to_string()).replace("{count}", &entry.page_count.to_string()),
                             Pick::Local(n),
                             current == Some(n),
                         ));
@@ -1621,7 +1621,7 @@ impl Reader {
                         Ok(preferences) => s.preferences = preferences,
                         Err(error) => {
                             s.settings_read_error =
-                                Some(format!("Could not load reader settings: {error}"))
+                                Some(tr("rd_settings_load_failed").replace("{error}", &error.to_string()))
                         }
                     }
                     s.query = manga.title.clone();
@@ -1874,7 +1874,7 @@ impl Reader {
                 move |ui, result| {
                     if let Err(error) = result {
                         reader.0.borrow_mut().note =
-                            format!("Could not update library progress: {error}");
+                            tr("rd_progress_update_failed").replace("{error}", &error.to_string());
                         reader.status(ui);
                     }
                 },
@@ -1927,7 +1927,11 @@ impl Reader {
                 if !status.is_empty() {
                     status.push('\n');
                 }
-                status.push_str(&format!("Page {}: {error}", page + 1));
+                status.push_str(
+                    &tr("rd_page_error")
+                        .replace("{page}", &(page + 1).to_string())
+                        .replace("{error}", &error.to_string()),
+                );
             }
         }
         let mut append = |message: &str| {
@@ -1944,9 +1948,13 @@ impl Reader {
             progress |= target.is_progress();
             preferences |= !target.is_progress();
             if index < 2 {
-                append(&format!("Could not save {}: {error}", save.description()));
+                append(
+                    &tr("rd_save_failed")
+                        .replace("{what}", &save.description())
+                        .replace("{error}", &error.to_string()),
+                );
             } else if index == 2 {
-                append("More reader changes are unsaved.");
+                append(tr("rd_more_unsaved"));
             }
         }
         // Status lines and retry rows, in both the windowed and fullscreen blocks.
@@ -2152,7 +2160,7 @@ impl Reader {
             (result, target, serial)
         };
         self.task(ui, result, move |r, ui, result| {
-            let result = result.unwrap_or_else(|_| Err("Reader store worker stopped".into()));
+            let result = result.unwrap_or_else(|_| Err(tr("rd_worker_stopped").into()));
             r.0.borrow_mut().recovery.finish(target, serial, result);
             r.status(ui);
         });
@@ -2511,20 +2519,17 @@ impl Reader {
                 heading(
                     ui,
                     if edit.selected.is_some() {
-                        "Replace chapter link?"
+                        tr("rd_replace_link")
                     } else {
-                        "Unlink chapter?"
+                        tr("rd_unlink")
                     },
                 );
                 label(
                     ui,
-                    &format!(
-                        "Chapter {} will lose its saved page. Source files will not be changed.",
-                        edit.chapter
-                    ),
+                    &tr("rd_unlink_body").replace("{chapter}", &edit.chapter.to_string()),
                 );
                 row(ui, |ui| {
-                    self.button(ui, "Confirm", 90.0, move |r, ui| {
+                    self.button(ui, tr("rd_confirm"), 90.0, move |r, ui| {
                         r.edit_link(ui, edit.clone())
                     });
                     self.button(ui, tr("cancel"), 82.0, |r, ui| {
@@ -2556,10 +2561,7 @@ impl Reader {
             )
         };
         heading(ui, tr("local_chapter_setup"));
-        label(
-            ui,
-            "Choose a series folder to preview chapters before linking them. For example: Series/1/001.jpg, Series/Chapter 2/raw/001.jpg, or Series/Series - Chapter 3.cbz.",
-        );
+        label(ui, tr("rd_folder_help"));
         self.button(ui, tr("discover_chapters"), 164.0, Self::pick_discovery);
         if !conflicts.is_empty() {
             discovery::conflicts_panel(ui, &conflicts);
@@ -2569,7 +2571,7 @@ impl Reader {
         } else {
             let reader = Rc::downgrade(&self.0);
             let dropdown = theme::dropdown(
-                chapters.iter().map(|chapter| format!("Chapter {chapter}")),
+                chapters.iter().map(|chapter| tr("rd_chapter_n").replace("{chapter}", &chapter.to_string())),
                 240.0,
             )
             .placeholder(tr("select_chapter"))
@@ -2700,7 +2702,7 @@ impl Reader {
             return;
         };
         if expected.is_none() {
-            self.0.borrow_mut().note = format!("Chapter {chapter} isn't linked");
+            self.0.borrow_mut().note = tr("rd_not_linked").replace("{chapter}", &chapter.to_string());
             self.status(ui);
             return;
         }
@@ -2725,11 +2727,11 @@ impl Reader {
         };
         let chapter = edit.chapter;
         let linked = edit.selected.is_some();
-        self.work(ui, "Updating chapter links…", store::ordered(move || {
+        self.work(ui, tr("rd_updating_links"), store::ordered(move || {
             let store = media.store()?;
             store.update(|collection| {
                 let existing = collection.entries.get(&media.key).and_then(|m| m.chapters.get(&chapter));
-                if existing != edit.expected.as_ref() { return Err("The link or saved page changed; cancel and reload links before trying again".into()); }
+                if existing != edit.expected.as_ref() { return Err(tr("rd_link_changed").into()); }
                 if let Some((kind, path)) = &edit.selected {
                     if !collection.entries.contains_key(&media.key) { collection.register(media.key, title, total)?; }
                     collection.associate_chapter(media.key, chapter, *kind, path)?;
@@ -2738,10 +2740,10 @@ impl Reader {
                 }
                 Ok(())
             }).map_err(|e| e.to_string())?;
-            media.load()?.ok_or_else(|| "Manga disappeared from chapter store".into())
+            media.load()?.ok_or_else(|| tr("rd_manga_missing").into())
         }), move |r, ui, manga| {
             r.set_local(ui, manga, linked.then_some(chapter));
-            r.0.borrow_mut().note = if linked { format!("Linked chapter {chapter}") } else { format!("Unlinked chapter {chapter}; source files were not changed") };
+            r.0.borrow_mut().note = tr(if linked { "rd_linked" } else { "rd_unlinked" }).replace("{chapter}", &chapter.to_string());
         });
     }
 
@@ -2802,7 +2804,7 @@ impl Reader {
             return;
         }
         row(ui, |ui| {
-            self.button(ui, "Retry", 96.0, |r, ui| {
+            self.button(ui, tr("retry"), 96.0, |r, ui| {
                 let request =
                     r.0.borrow()
                         .provider_failure
@@ -2812,7 +2814,7 @@ impl Reader {
                     r.browse_task(ui, request);
                 }
             });
-            self.button(ui, "Dismiss", 96.0, |r, ui| {
+            self.button(ui, tr("rd_dismiss"), 96.0, |r, ui| {
                 r.0.borrow_mut().provider_failure = None;
                 r.panel(ui);
             });
@@ -2844,7 +2846,7 @@ impl Reader {
                 _ => None,
             };
             if let Some(release) = release {
-                self.button(ui, "Current releases", 138.0, move |r, ui| {
+                self.button(ui, tr("rd_current_releases"), 138.0, move |r, ui| {
                     r.browse(ui, Some(release.clone()))
                 });
             }
@@ -2852,7 +2854,7 @@ impl Reader {
         match browse {
             Browse::Providers(providers) => {
                 if providers.is_empty() {
-                    label(ui, "No verified manga providers are installed.");
+                    label(ui, tr("rd_no_providers"));
                 } else {
                     self.choice(
                         ui,
@@ -2864,11 +2866,16 @@ impl Reader {
             }
             Browse::Search(provider) => {
                 let filter = if provider_preferences::all_ages_only() {
-                    "all ages"
+                    tr("rd_filter_all_ages")
                 } else {
-                    "all ages and teen"
+                    tr("rd_filter_all_ages_teen")
                 };
-                label(ui, &format!("Search {} · {filter}", provider.label));
+                label(
+                    ui,
+                    &tr("rd_search_in")
+                        .replace("{provider}", &provider.label)
+                        .replace("{filter}", filter),
+                );
                 row(ui, |ui| {
                     let title = self
                         .0
@@ -2938,12 +2945,10 @@ impl Reader {
             Browse::Approve(release) => {
                 label(
                     ui,
-                    &format!(
-                        "{} · {} · {} pages",
-                        release.target.title,
-                        release.label,
-                        release.pages.len()
-                    ),
+                    &tr("rd_release_summary")
+                        .replace("{title}", &release.target.title)
+                        .replace("{label}", &release.label)
+                        .replace("{count}", &release.pages.len().to_string()),
                 );
                 let hosts = release
                     .pages
@@ -2955,7 +2960,7 @@ impl Reader {
                 super::catalog::wrapped(ui, &format!("Allow page image requests to: {hosts}"));
                 row(ui, |ui| {
                     let back = release.browse_back.as_deref().cloned();
-                    self.button(ui, "Allow and read", 132.0, move |r, ui| {
+                    self.button(ui, tr("rd_allow_and_read"), 132.0, move |r, ui| {
                         r.approve(ui, release.clone())
                     });
                     self.button(ui, tr("cancel"), 80.0, move |r, ui| {
@@ -2997,7 +3002,7 @@ impl Reader {
     fn search(&self, ui: &mut Ui, provider: Choice, query: &str) {
         let query = query.trim();
         if query.is_empty() || query.chars().count() > 256 || query.chars().any(char::is_control) {
-            self.0.borrow_mut().note = "Enter a title of 1–256 characters".into();
+            self.0.borrow_mut().note = tr("rd_title_length").into();
             self.status(ui);
             return;
         }

@@ -163,7 +163,7 @@ fn mount_sync(ui: &mut Ui, screen: &Screen) {
                     ui,
                     menu.root,
                     200.0,
-                    ["Sync With Removed", "Pull From AniList", "Pull With Removed"],
+                    [tr("sync_with_removed"), tr("pull_from_anilist"), tr("pull_with_removed")],
                     move |ui, index| match index {
                         0 => click(ui, true, true),
                         1 => click(ui, false, false),
@@ -203,7 +203,7 @@ impl Screen {
         if self.loading.replace(true) {
             return;
         }
-        self.show(ui, |ui| label(ui, "Opening your local library…"));
+        self.show(ui, |ui| label(ui, tr("lib_opening")));
         let shelf = self.shelf;
         let screen = self.clone();
         storage_task(
@@ -250,9 +250,9 @@ impl Screen {
             }
             Err(error) => self.show(ui, |ui| {
                 label(ui, &error);
-                label(ui, "No changes were made to your library.");
+                label(ui, tr("lib_no_changes"));
                 let screen = self.clone();
-                action(ui, "Retry", 90.0, move |ui| screen.load(ui));
+                action(ui, tr("retry"), 90.0, move |ui| screen.load(ui));
             }),
         }
     }
@@ -273,7 +273,7 @@ impl Screen {
         results: &Rc<collection::Results>,
         wide: bool,
     ) {
-        let unit = if entry.is_manga() { "ch." } else { "ep." };
+        let unit = if entry.is_manga() { tr("unit_chapter_short") } else { tr("unit_episode_short") };
         row(ui, |ui| {
             for (step, sign) in [(ProgressStep::Back, "−"), (ProgressStep::Forward, "+")] {
                 let title = format!("{sign}1 {unit}");
@@ -303,7 +303,7 @@ impl Screen {
         if results.saving.replace(true) {
             return;
         }
-        editor::message(ui, results.notice, "Saving progress…");
+        editor::message(ui, results.notice, tr("home_saving_progress"));
         let screen = self.clone();
         let shelf = self.shelf;
         let results = results.clone();
@@ -318,7 +318,7 @@ impl Screen {
                 match result {
                     Ok(library) => {
                         results.replace_entries(library.entries);
-                        editor::message(ui, results.notice, "Progress saved.");
+                        editor::message(ui, results.notice, tr("lib_progress_saved"));
                         screen.results(ui, &results);
                     }
                     Err(error) => editor::message(ui, results.notice, &error),
@@ -520,13 +520,13 @@ fn detail_edit(
                             cx_for_rating.notifications.push(
                                 ui,
                                 tr("your_rating"),
-                                "Enter a rating from 0 to 10.",
+                                tr("lib_rating_hint"),
                             );
                         }
                     })
                     .build(ui);
                 rating.set_text(ui, &format!("{:.1}", entry.score));
-                let unit = if manga { "ch." } else { "ep." };
+                let unit = if manga { tr("unit_chapter_short") } else { tr("unit_episode_short") };
                 theme::text(&format!(
                     "{} {unit}",
                     count(entry.progress, entry.progress_total())
@@ -569,7 +569,7 @@ fn detail_change(
     move |ui, edit| {
         let mut notice = controls.quick;
         ui.child_of(controls.quick, |ui| notice = editor::status_slot(ui));
-        editor::message(ui, notice, "Saving…");
+        editor::message(ui, notice, tr("lib_saving"));
         let view = cx.clone();
         let page = page.clone();
         storage_task(
@@ -581,7 +581,7 @@ fn detail_change(
                 Shelf::Catalog.change(|library| {
                     let entry = library
                         .entry_mut(id)
-                        .ok_or("This title is no longer in your library.")?;
+                        .ok_or(tr("lib_title_missing"))?;
                     match edit {
                         DetailEdit::Favorite => entry.favorite = !entry.favorite,
                         DetailEdit::Score(score) => {
@@ -626,7 +626,7 @@ impl ProgressStep {
         // Apply a relative edit to the latest stored entry, not the displayed snapshot.
         let entry = library
             .entry_mut(id)
-            .ok_or("This title is no longer in the library. Reload to refresh the list.")?;
+            .ok_or(tr("lib_title_missing_reload"))?;
         let Some(next) = self.next(entry) else {
             return Ok(false);
         };
@@ -661,9 +661,9 @@ pub(super) fn entry_title(entry: &Entry, language: TitleLanguage) -> &str {
 
 fn progress_unit(entry: &Entry) -> &'static str {
     if entry.is_manga() {
-        "chapters"
+        tr("unit_chapters")
     } else {
-        "episodes"
+        tr("unit_episodes")
     }
 }
 
@@ -685,7 +685,7 @@ fn optional_total(input: &str, label: &str) -> Result<Option<i32>, String> {
         .ok()
         .filter(|&n| n > 0)
         .map(Some)
-        .ok_or_else(|| format!("{label} must be a positive whole number or blank"))
+        .ok_or_else(|| tr("lib_positive_whole").replace("{label}", label))
 }
 
 fn reaches_total(total: Option<u32>, progress: u32) -> bool {
@@ -703,13 +703,13 @@ fn progress_value(input: &str, total: Option<u32>, label: &str) -> Result<u32, S
         .parse()
         .ok()
         .filter(|&n| n <= max)
-        .ok_or_else(|| format!("{label} must be a whole number from 0 to {max}"))
+        .ok_or_else(|| tr("lib_whole_range").replace("{label}", label).replace("{max}", &max.to_string()))
 }
 
 fn check_current(library: &Library, original: &Entry) -> Result<(), String> {
     let current = library
         .entry(original.media_id)
-        .ok_or("This title is no longer in the library")?;
+        .ok_or(tr("lib_title_missing_short"))?;
     // Favorite and manual metadata are local-only and can change without a sync revision.
     if current.revision != original.revision
         || current.title != original.title
@@ -724,9 +724,7 @@ fn check_current(library: &Library, original: &Entry) -> Result<(), String> {
         || current.favorite != original.favorite
         || current.sync_disabled != original.sync_disabled
     {
-        return Err(
-            "This title changed since you opened it. Return to the list and reopen it.".into(),
-        );
+        return Err(tr("lib_title_changed").into());
     }
     Ok(())
 }
@@ -735,7 +733,7 @@ fn edit_entry(library: &mut Library, original: &Entry, edited: Entry) -> Result<
     check_current(library, original)?;
     let entry = library
         .entry_mut(original.media_id)
-        .ok_or("This title is no longer in the library")?;
+        .ok_or(tr("lib_title_missing_short"))?;
     let mut fields = SyncFields::NONE;
     for (changed, field) in [
         (entry.status != edited.status, SyncFields::STATUS),
@@ -823,7 +821,7 @@ fn check_detail(ui: &mut Ui, cx: &Context, controls: DetailControls, page: Rc<An
                 Ok(None) => detail_add(ui, &callback_cx, controls, &page, id),
                 Err(error) => {
                     label(ui, &error);
-                    action(ui, "Retry library lookup", 174.0, move |ui| {
+                    action(ui, tr("lib_retry_lookup"), 174.0, move |ui| {
                         check_detail(ui, &callback_cx, controls, page.clone(), id)
                     });
                 }
@@ -866,7 +864,7 @@ fn detail_add(ui: &mut Ui, cx: &Context, controls: DetailControls, page: &Rc<Ani
                 return;
             }
             ui.clear_children(notice);
-            ui.child_of(notice, |ui| label(ui, "Saving…"));
+            ui.child_of(notice, |ui| label(ui, tr("lib_saving")));
             let entry_page = (*page).clone();
             let view = cx.clone();
             let page = page.clone();

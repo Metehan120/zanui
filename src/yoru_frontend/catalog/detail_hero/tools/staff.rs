@@ -22,7 +22,7 @@ pub(super) fn open(ui: &mut Ui, cx: &Context, id: u32) {
 }
 
 fn load(ui: &mut Ui, cx: &Context, results: NodeId, id: u32) {
-    replace(ui, results, |ui| label(ui, "Loading AniList credits…"));
+    replace(ui, results, |ui| label(ui, tr("staff_loading_credits")));
     let context = cx.clone();
     cx.task(
         ui,

@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{cell::Cell, io::Read, path::Path, rc::Rc};
 use yoru::{
     NodeId, Ui,
@@ -15,7 +16,9 @@ use crate::yoru_frontend::theme;
 
 macro_rules! colors {
     ($($field:ident => $label:literal),+ $(,)?) => {
-        const LABELS: &[&str] = &[$($label),+];
+        fn labels() -> Vec<&'static str> {
+            vec![$(tr($label)),+]
+        }
         const KEYS: &[&str] = &[$(stringify!($field)),+];
 
         fn channels(palette: ThemePalette) -> impl Iterator<Item = [u8; 4]> {
@@ -23,9 +26,9 @@ macro_rules! colors {
         }
 
         pub(super) fn read_palette(fields: &[Field]) -> Result<ThemePalette, String> {
-            let mut values = fields.iter().zip(LABELS).map(|(field, name)| {
+            let mut values = fields.iter().zip(labels()).map(|(field, name)| {
                 parse_color(&field.input.text()).ok_or_else(|| {
-                    format!("Invalid {name} color. Use #RRGGBB, #RRGGBBAA, or rgba(r, g, b, a).")
+                    tr("invalid_palette_color").replace("{name}", name)
                 })
             });
             Ok(ThemePalette { $($field: values.next().expect("all palette fields mounted")?,)+ })
@@ -34,15 +37,15 @@ macro_rules! colors {
 }
 
 colors! {
-    background => "Background",
-    sidebar => "Sidebar",
-    surface => "Surface",
-    text => "Text",
-    muted => "Muted text",
-    accent => "Accent",
-    logo => "Logo",
-    border => "Border",
-    gold => "Highlights",
+    background => "background",
+    sidebar => "sidebar",
+    surface => "palette_surface",
+    text => "palette_text",
+    muted => "palette_muted_text",
+    accent => "accent",
+    logo => "logo",
+    border => "palette_border",
+    gold => "highlights",
 }
 
 #[derive(Clone)]
@@ -58,13 +61,10 @@ pub(super) fn palette_fields(
     custom: &CheckboxHandle,
     palette: ThemePalette,
 ) -> Vec<Field> {
-    label(
-        ui,
-        "Custom palette · Enter hex or RGBA colors. Save settings to apply them.",
-    );
+    label(ui, tr("palette_intro"));
     let mut fields = Vec::new();
     let mut colors = channels(palette);
-    for names in LABELS.chunks(3) {
+    for names in labels().chunks(3) {
         row(ui, |ui| {
             for name in names {
                 let color = colors.next().expect("one color per label");
@@ -91,8 +91,8 @@ pub(super) fn palette_fields(
     }
     row(ui, |ui| {
         for (caption, palette) in [
-            ("Start from dark", ThemePalette::default()),
-            ("Start from light", ThemePalette::light()),
+            (tr("palette_start_dark"), ThemePalette::default()),
+            (tr("palette_start_light"), ThemePalette::light()),
         ] {
             let fields = fields.clone();
             action(ui, caption, 124.0, move |ui| {
@@ -129,7 +129,7 @@ fn file_actions(
     let busy = Rc::new(Cell::new(false));
     super::with_notice(ui, |ui, notice| {
     row(ui, |ui| {
-        for (caption, import) in [("Load theme JSON", true), ("Export theme JSON", false)] {
+        for (caption, import) in [(tr("load_theme_json"), true), (tr("export_theme_json"), false)] {
             let cx = cx.clone();
             let custom = custom.clone();
             let fields = fields.to_vec();
@@ -171,7 +171,7 @@ fn file_actions(
                         tokio::task::spawn_blocking(move || {
                             if let Some(json) = export {
                                 write_json_export(&path, &json, MAX_BYTES)
-                                    .map_err(|error| format!("Could not export theme: {error}"))?;
+                                    .map_err(|error| tr("palette_export_failed").replace("{error}", &error.to_string()))?;
                                 Ok(FileResult::Exported)
                             } else {
                                 read_file(&path).map(FileResult::Imported)
@@ -186,10 +186,10 @@ fn file_actions(
                             Ok(FileResult::Imported(palette)) => {
                                 set_draft(ui, &fields, palette);
                                 custom.set_checked(ui, true);
-                                "Theme loaded. Save settings to apply it.".into()
+                                tr("palette_loaded").into()
                             }
-                            Ok(FileResult::Exported) => "Theme exported.".into(),
-                            Ok(FileResult::Cancelled) => "No file selected.".into(),
+                            Ok(FileResult::Exported) => tr("palette_exported").into(),
+                            Ok(FileResult::Cancelled) => tr("no_file_selected").into(),
                             Err(error) => error,
                         };
                         super::set_notice(ui, notice, &message);
@@ -198,10 +198,10 @@ fn file_actions(
             });
         }
         let fields = fields.to_vec();
-        action(ui, "Copy theme JSON", 136.0, move |ui| {
+        action(ui, tr("copy_theme_json"), 136.0, move |ui| {
             let message = match read_palette(&fields).and_then(|palette| encode(&palette)) {
-                Ok(json) if yoru::clipboard::set(&json) => "Theme copied to the clipboard.".into(),
-                Ok(_) => "Could not copy the theme to the clipboard.".into(),
+                Ok(json) if yoru::clipboard::set(&json) => tr("palette_copied").into(),
+                Ok(_) => tr("palette_copy_failed").into(),
                 Err(error) => error,
             };
             super::set_notice(ui, notice, &message);
@@ -219,7 +219,7 @@ fn encode(palette: &ThemePalette) -> Result<String, String> {
 fn read_file(path: &Path) -> Result<ThemePalette, String> {
     let mut bytes = Vec::new();
     open_regular_import(path)
-        .map_err(|error| format!("Could not open theme: {error}"))?
+        .map_err(|error| tr("palette_open_failed").replace("{error}", &error.to_string()))?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
@@ -228,16 +228,16 @@ fn read_file(path: &Path) -> Result<ThemePalette, String> {
 
 fn decode(bytes: &[u8]) -> Result<ThemePalette, String> {
     if bytes.len() as u64 > MAX_BYTES {
-        return Err("Theme file exceeds 64 KiB.".into());
+        return Err(tr("palette_too_large").into());
     }
     let value: serde_json::Value =
         serde_json::from_slice(json_payload(bytes)?).map_err(|error| error.to_string())?;
     let fields = value
         .as_object()
         .filter(|fields| !fields.is_empty())
-        .ok_or("Expected a nonempty palette object.")?;
+        .ok_or(tr("palette_not_object"))?;
     if let Some(unknown) = fields.keys().find(|key| !KEYS.contains(&key.as_str())) {
-        return Err(format!("Unknown palette field: {unknown}"));
+        return Err(tr("palette_unknown_field").replace("{field}", unknown));
     }
     serde_json::from_value(value).map_err(|error| error.to_string())
 }

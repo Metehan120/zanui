@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{collections::BTreeMap, io::Cursor, ops::Range, sync::Arc};
 
 use image::ImageDecoder as _;
@@ -97,7 +98,7 @@ pub(super) async fn decode(
                 SourceKind::Cbz => LocalMangaSource::Cbz(ImageArchive::open(&entry.path)?),
             };
             if chapter.page_count() != entry.page_count {
-                return Err("Page count changed; link this chapter again".into());
+                return Err(tr("rd_page_count_changed").into());
             }
             local = chapter.read_page(page)?;
             &local
@@ -138,9 +139,9 @@ fn decode_bytes(
         || h > 65_535
         || u64::from(w) * u64::from(h) > MAX_DECODE_PIXELS
     {
-        return Err(format!(
-            "Image dimensions {w} × {h} exceed reader decode limits"
-        ));
+        return Err(tr("rd_image_too_large")
+            .replace("{w}", &w.to_string())
+            .replace("{h}", &h.to_string()));
     }
     limits
         .reserve(decoder.total_bytes())
@@ -636,7 +637,7 @@ impl View {
         page: usize,
         image: Decoded,
     ) -> Result<(), String> {
-        let (device, queue) = ui.gpu().ok_or("Reader GPU is unavailable")?;
+        let (device, queue) = ui.gpu().ok_or(tr("rd_no_gpu"))?;
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let size = wgpu::Extent3d {
             width: image.width,
@@ -669,7 +670,7 @@ impl View {
             // What is on screen comes before anything only being kept around.
             while self.total + bytes > TEXTURE_LIMIT {
                 let Some(&held) = self.nodes.keys().find(|p| !self.visible.contains(p)) else {
-                    return Err("Page is too large for the reader's memory budget".into());
+                    return Err(tr("rd_page_too_large").into());
                 };
                 self.drop_page(ui, held);
             }

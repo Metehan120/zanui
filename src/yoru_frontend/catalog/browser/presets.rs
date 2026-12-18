@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use anilist_moe::enums::media::MediaSort;
 use yoru::{NodeId, Ui};
 use zanui::backend::settings::{
@@ -14,8 +15,8 @@ use crate::yoru_frontend::{row, theme};
 impl Browser {
     pub(super) fn saved_filters(&self, ui: &mut Ui) {
         let title = match self.mode {
-            Mode::Search => "Saved search filters",
-            Mode::Discover => "Saved discover filters",
+            Mode::Search => tr("presets_saved_search"),
+            Mode::Discover => tr("presets_saved_discover"),
         };
         let host = &self.context.modals;
         let dialog = host.show(ui, None, title, 390.0);
@@ -24,22 +25,22 @@ impl Browser {
         dialog.body.add(ui, |ui| {
             let notice = slot(ui);
             if presets.is_empty() {
-                label(ui, "No saved filters yet.");
+                label(ui, tr("presets_none"));
             }
             for &(name, manga) in &presets {
-                let media = if manga { "Manga" } else { "Anime" };
+                let media = if manga { tr("manga") } else { tr("anime") };
                 wrapped(ui, &format!("{name} · {media}"));
                 row(ui, |ui| {
                     let (view, apply_name) = (self.clone(), name.to_owned());
-                    action(ui, "Apply", 76.0, move |ui| {
+                    action(ui, tr("presets_apply"), 76.0, move |ui| {
                         view.apply_preset(ui, notice, &apply_name);
                     });
                     let (view, rename_name) = (self.clone(), name.to_owned());
-                    action(ui, "Rename", 76.0, move |ui| {
+                    action(ui, tr("presets_rename"), 76.0, move |ui| {
                         view.preset_name_dialog(ui, Some(rename_name.clone()));
                     });
                     let (view, name) = (self.clone(), name.to_owned());
-                    action(ui, "Delete", 76.0, move |ui| {
+                    action(ui, tr("presets_delete"), 76.0, move |ui| {
                         view.delete_preset_dialog(ui, name.clone());
                     });
                 });
@@ -48,27 +49,27 @@ impl Browser {
         ui.child_of(dialog.footer, |ui| {
             if presets.len() < MAX_FILTER_PRESETS {
                 let view = self.clone();
-                action(ui, "Save current filters", 172.0, move |ui| {
+                action(ui, tr("discover_save_current_filters"), 172.0, move |ui| {
                     view.preset_name_dialog(ui, None);
                 });
             } else {
-                wrapped(ui, &format!("Limit: {MAX_FILTER_PRESETS} saved filters."));
+                wrapped(ui, &tr("presets_limit").replace("{count}", &MAX_FILTER_PRESETS.to_string()));
             }
         });
     }
 
     fn preset_name_dialog(&self, ui: &mut Ui, target: Option<String>) {
         let (title, button) = if target.is_some() {
-            ("Rename preset", "Save name")
+            (tr("presets_rename_title"), tr("save_name"))
         } else {
-            ("Save current filters", "Save preset")
+            (tr("discover_save_current_filters"), tr("presets_save_preset"))
         };
         let dialog = self.context.modals.show(ui, None, title, 245.0);
         let mut input = None;
         dialog.body.add(ui, |ui| {
-            label(ui, "Preset name");
+            label(ui, tr("discover_preset_name"));
             let field = theme::input(dialog.field_width)
-                .placeholder("e.g. Weekend picks")
+                .placeholder(tr("presets_name_placeholder"))
                 .build(ui);
             field.set_text(ui, target.as_deref().unwrap_or_default());
             field.focus(ui);
@@ -95,28 +96,28 @@ impl Browser {
                     .on_click(move |ui| submit(ui, &field.text()))
                     .build(ui);
                 let view = self.clone();
-                action(ui, "Back", 74.0, move |ui| view.saved_filters(ui));
+                action(ui, tr("back"), 74.0, move |ui| view.saved_filters(ui));
             });
         });
     }
 
     fn delete_preset_dialog(&self, ui: &mut Ui, name: String) {
-        let dialog = self.context.modals.show(ui, None, "Delete preset?", 220.0);
+        let dialog = self.context.modals.show(ui, None, tr("presets_delete_title"), 220.0);
         dialog.body.add(ui, |ui| {
-            wrapped(ui, &format!("Delete the saved filters “{name}”?"));
+            wrapped(ui, &tr("presets_delete_body").replace("{name}", &name));
         });
         ui.child_of(dialog.footer, |ui| {
             let notice = slot(ui);
             row(ui, |ui| {
                 let view = self.clone();
-                modal::danger("Delete", 86.0)
+                modal::danger(tr("presets_delete"), 86.0)
                     .on_click(move |ui| {
                         let result = view.persist(PresetEdit::Delete(&name));
                         view.complete_preset_edit(ui, notice, result);
                     })
                     .build(ui);
                 let view = self.clone();
-                action(ui, "Keep preset", 104.0, move |ui| view.saved_filters(ui));
+                action(ui, tr("presets_keep"), 104.0, move |ui| view.saved_filters(ui));
             });
         });
     }
@@ -133,7 +134,7 @@ impl Browser {
             .mode
             .preset_criteria(&self.context.settings.borrow(), name);
         let Some(criteria) = criteria else {
-            show_error(ui, notice, "This preset no longer exists.");
+            show_error(ui, notice, tr("presets_missing"));
             return;
         };
         self.state.borrow_mut().apply_preset(criteria);
@@ -162,13 +163,13 @@ fn show_error(ui: &mut Ui, notice: NodeId, error: &str) {
 impl BrowserState {
     fn filters_to_save(&self) -> Result<Criteria, String> {
         let Some(year) = parse_year(&self.year_input) else {
-            return Err("Enter a four-digit release year or leave it blank.".into());
+            return Err(tr("presets_year_invalid").into());
         };
         if year.is_some_and(|year| !(1900..=2100).contains(&year)) {
-            return Err("Saved filters support release years from 1900 to 2100.".into());
+            return Err(tr("presets_year_range").into());
         }
         if self.draft.order == Order::Upcoming && self.draft.status.is_some() {
-            return Err("Set release status to Any status, or choose a different chart.".into());
+            return Err(tr("presets_upcoming_conflict").into());
         }
         let mut draft = self.draft.clone();
         draft.year = year;
@@ -336,7 +337,7 @@ enum PresetEdit<'a> {
 }
 
 fn storage_error(error: String) -> String {
-    format!("Could not save filters: {error}")
+    tr("presets_save_failed").replace("{error}", &error)
 }
 
 fn edit_preset(
@@ -375,23 +376,22 @@ fn edit_list<T>(
             presets
                 .iter_mut()
                 .position(|p| name(p) == old)
-                .ok_or("This preset no longer exists.")
+                .ok_or(tr("presets_missing"))
         })
         .transpose()?;
     let new = new
         .map(|new| {
             let new = new.trim();
             if new.is_empty() || new.chars().count() > MAX_FILTER_PRESET_NAME {
-                return Err(format!(
-                    "Use 1–{MAX_FILTER_PRESET_NAME} characters for the preset name."
-                ));
+                return Err(tr("presets_name_length")
+                    .replace("{max}", &MAX_FILTER_PRESET_NAME.to_string()));
             }
             if presets
                 .iter_mut()
                 .enumerate()
                 .any(|(i, p)| Some(i) != index && name(p) == new)
             {
-                return Err("A preset with that name already exists.".into());
+                return Err(tr("presets_name_taken").into());
             }
             Ok(new)
         })
@@ -399,7 +399,7 @@ fn edit_list<T>(
     match edit {
         PresetEdit::Save(_, criteria) => {
             if presets.len() >= MAX_FILTER_PRESETS {
-                return Err(format!("You can save up to {MAX_FILTER_PRESETS} presets."));
+                return Err(tr("presets_too_many").replace("{max}", &MAX_FILTER_PRESETS.to_string()));
             }
             presets.push(make(new.expect("save name").to_owned(), criteria));
         }

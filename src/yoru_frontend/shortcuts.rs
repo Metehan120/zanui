@@ -1,4 +1,5 @@
 //! Adapt Yoru's window key events to the portable backend bindings.
+use crate::yoru_frontend::i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
 use yoru::{
@@ -195,7 +196,7 @@ pub(super) fn assign(
                     .is_some_and(|saved| same_chord(saved, binding))
         })
     {
-        return Err(format!("Already assigned to {}", other.label()));
+        return Err(tr("shortcut_assigned").replace("{action}", other.label()));
     }
     shortcuts.set(action, binding)
 }

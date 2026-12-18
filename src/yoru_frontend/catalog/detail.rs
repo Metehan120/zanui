@@ -51,7 +51,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32) {
     });
     scroll.add(ui, |ui| {
         if media_id(id as usize).is_none() {
-            label(ui, "This AniList ID is invalid.");
+            label(ui, tr("detail_invalid_id"));
             return;
         }
         let detail = Detail {
@@ -82,9 +82,9 @@ impl Detail {
             // Open with whatever a card already showed, then fill in the rest.
             if let Some(known) = super::recall(self.id) {
                 self.show(ui, &known, false);
-                replace(ui, self.notice, |ui| label(ui, "Loading full details…"));
+                replace(ui, self.notice, |ui| label(ui, tr("loading_full_details")));
             } else {
-                replace(ui, self.notice, |ui| label(ui, "Loading title…"));
+                replace(ui, self.notice, |ui| label(ui, tr("detail_loading_title")));
             }
         } else {
             ui.clear_children(self.notice);
@@ -120,13 +120,13 @@ impl Detail {
                         view.loading.set(false);
                         replace(ui, view.notice, |ui| {
                             let prefix = if view.rendered.get().is_some() {
-                                "Could not refresh cached details"
+                                tr("detail_refresh_failed")
                             } else {
-                                "Could not load this title"
+                                tr("detail_load_failed")
                             };
                             wrapped(ui, &format!("{prefix}: {error}"));
                             let view = view.clone();
-                            action(ui, "Retry", 84.0, move |ui| view.load(ui, force));
+                            action(ui, tr("retry"), 84.0, move |ui| view.load(ui, force));
                         });
                     }
                 },
@@ -156,8 +156,8 @@ impl Detail {
         sections.track(self.notice);
         replace(ui, self.overview, |ui| {
             if blocked {
-                wrapped(ui, "This title is hidden by your adult-content setting.");
-                link(ui, &self.context, "Settings", 108.0, Route::Settings);
+                wrapped(ui, tr("hidden_by_adult_setting"));
+                link(ui, &self.context, tr("settings"), 108.0, Route::Settings);
             } else {
                 let hero = detail_hero::mount(ui, &self.context, self.id, page);
                 // The synopsis is the second child of `overview` (an 8 px gap).

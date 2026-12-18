@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::{fill as fill_template, tr};
 use std::{
     cell::RefCell,
     cmp::Reverse,
@@ -143,15 +144,15 @@ pub(super) fn mount(
                             eyebrow(
                                 ui,
                                 if manga {
-                                    "CONTINUE READING"
+                                    tr("continue_reading_heading")
                                 } else {
-                                    "CONTINUE WATCHING"
+                                    tr("continue_watching_heading")
                                 },
                             );
                             theme::text(if manga {
-                                "Continue reading"
+                                tr("continue_reading")
                             } else {
-                                "Pick up where you left off"
+                                tr("continue_watching_title")
                             })
                             .font_size(23.0)
                             .bold()
@@ -160,15 +161,15 @@ pub(super) fn mount(
                             label(
                                 ui,
                                 if manga {
-                                    "Your next chapter is waiting. Most recently read first."
+                                    tr("continue_reading_subtitle")
                                 } else {
-                                    "Your next episode is waiting."
+                                    tr("continue_watching_subtitle")
                                 },
                             );
                         }
                     },
                 );
-                toggle = Some(super::super::action_button("Up Next", 90.0).build(ui));
+                toggle = Some(super::super::action_button(tr("up_next"), 90.0).build(ui));
             },
         ));
         if has_continue && !manga {
@@ -178,7 +179,7 @@ pub(super) fn mount(
                         .gap(10.0)
                         .align(Align::Center),
                     |ui| {
-                        theme::text("Sort by")
+                        theme::text(tr("sort_by"))
                             .font_size(11.0)
                             .color(theme::muted())
                             .width(Size::Auto)
@@ -309,12 +310,9 @@ impl View {
         replace(ui, self.ranking, |ui| {
             if sort != ContinueWatchingSort::LatestWatched {
                 if state.loading && state.metadata.is_empty() {
-                    label(ui, "Loading release and trending data…");
+                    label(ui, tr("watch_ranking_loading"));
                 } else if state.ranking_error {
-                    label(
-                        ui,
-                        "Ranking unavailable. Titles without data are ordered by watch history.",
-                    );
+                    label(ui, tr("home_ranking_unavailable"));
                 }
             }
         });
@@ -436,11 +434,11 @@ impl View {
                 super::wrapped(ui, error);
             }
             if state.saving_progress {
-                label(ui, "Saving progress…");
+                label(ui, tr("home_saving_progress"));
             } else if let Some(undo) = state.undo {
                 super::row(ui, |ui| {
-                    label(ui, &format!("Episode {} logged", undo.episode()));
-                    let button = super::super::action_button("Undo", 74.0).build(ui);
+                    label(ui, &fill_template(tr("episode_logged"), &[&undo.episode().to_string()]));
+                    let button = super::super::action_button(tr("undo"), 74.0).build(ui);
                     let view = self.clone();
                     button.set_on_click(ui, move |ui| {
                         view.edit_progress(ui, Edit::Undo(undo, Instant::now()));
@@ -452,16 +450,13 @@ impl View {
                 label(
                     ui,
                     if state.loading {
-                        "Checking for recent releases…"
+                        tr("home_queue_checking")
                     } else {
-                        "Nothing queued yet."
+                        tr("home_queue_empty")
                     },
                 );
                 if !state.loading {
-                    label(
-                        ui,
-                        "Add a planned title, follow an airing, or link a manga chapter.",
-                    );
+                    label(ui, tr("home_queue_empty_hint"));
                 }
                 return;
             }
@@ -521,7 +516,7 @@ impl View {
                         true
                     }
                     Err(error) => {
-                        state.progress_error = Some(format!("Could not save progress: {error}"));
+                        state.progress_error = Some(tr("home_progress_save_failed").replace("{error}", &error.to_string()));
                         false
                     }
                 };
@@ -636,18 +631,20 @@ fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId
     open_on_click(ui, card, cx, entry.media_id);
     super::super::motion::poster_hover(ui, card, &cx.settings);
     let name = entry_title(entry, cx.settings.borrow().title_language);
-    let (unit, units, verb, status) = match (entry.is_manga(), entry.status) {
-        (true, ListStatus::Repeating) => ("Chapter", "chapters", "read", "Rereading"),
-        (true, _) => ("Chapter", "chapters", "read", "Reading"),
-        (false, ListStatus::Repeating) => ("Episode", "episodes", "watched", "Rewatching"),
-        (false, _) => ("Episode", "episodes", "watched", "Watching"),
+    let status = match (entry.is_manga(), entry.status) {
+        (true, ListStatus::Repeating) => tr("library_rereading"),
+        (true, _) => tr("reading"),
+        (false, ListStatus::Repeating) => tr("watch_rewatching"),
+        (false, _) => tr("library_watching"),
     };
     let total = total(entry);
     let caught_up = total.is_some_and(|total| entry.progress >= total);
     let next = if caught_up {
-        "Caught up".into()
+        tr("watch_caught_up").into()
     } else {
-        format!("Up next · {unit} {}", entry.progress.saturating_add(1))
+        let next = entry.progress.saturating_add(1).to_string();
+        tr(if entry.is_manga() { "watch_next_chapter" } else { "watch_next_episode" })
+            .replace("{next}", &next)
     };
     ui.child_of(card, |ui| {
         ui.stack(
@@ -713,24 +710,29 @@ fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId
                         );
                     });
                 }
-                let progress = total.map_or_else(
-                    || format!("{} {units} {verb}", entry.progress),
-                    |total| format!("{} / {total} {units} {verb}", entry.progress),
-                );
+                let manga = entry.is_manga();
+                let done = entry.progress.to_string();
+                let progress = match (total, manga) {
+                    (None, true) => fill_template(tr("watch_chapters_read"), &[&done]),
+                    (None, false) => fill_template(tr("quick_editor_episodes"), &[&done]),
+                    (Some(total), true) => {
+                        fill_template(tr("watch_chapters_read_total"), &[&done]).replace("{total}", &total.to_string())
+                    }
+                    (Some(total), false) => {
+                        fill_template(tr("quick_editor_episode_total"), &[&done]).replace("{total}", &total.to_string())
+                    }
+                };
                 let remaining = total.map_or_else(
-                    || "Ongoing".into(),
+                    || tr("watch_ongoing").into(),
                     |total| {
                         let left = total.saturating_sub(entry.progress);
-                        let unit = if left == 1 {
-                            if entry.is_manga() {
-                                "chapter"
-                            } else {
-                                "episode"
-                            }
-                        } else {
-                            units
+                        let key = match (manga, left == 1) {
+                            (true, true) => "watch_chapter_left",
+                            (true, false) => "watch_chapters_left",
+                            (false, true) => "watch_episode_left",
+                            (false, false) => "watch_episodes_left",
                         };
-                        format!("{left} {unit} left")
+                        tr(key).replace("{remaining}", &left.to_string())
                     },
                 );
                 ui.stack(
@@ -750,7 +752,7 @@ fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId
                                     .build(ui);
                             },
                         );
-                        super::link(ui, cx, "Details", 70.0, Route::Detail(entry.media_id));
+                        super::link(ui, cx, tr("details"), 70.0, Route::Detail(entry.media_id));
                     },
                 );
             },
@@ -773,11 +775,11 @@ fn airing_text(target: i64, timestamp: u64) -> String {
     let h = remaining / 3600 % 24;
     let m = remaining / 60 % 60;
     if d > 0 {
-        format!("Next airs in {d}d {h}h")
+        tr("home_next_airs_dh").replace("{d}", &d.to_string()).replace("{h}", &h.to_string())
     } else if h > 0 {
-        format!("Next airs in {h}h {m}m")
+        tr("home_next_airs_hm").replace("{h}", &h.to_string()).replace("{m}", &m.to_string())
     } else {
-        format!("Next airs in {}m", m.max(1))
+        tr("home_next_airs_m").replace("{m}", &m.max(1).to_string())
     }
 }
 
@@ -803,7 +805,7 @@ fn refresh_countdown(
                 ui,
                 crate::yoru_frontend::notifications::Event::EpisodeAired,
                 &title,
-                format!("Episode {episode} has aired."),
+                tr("home_episode_aired").replace("{episode}", &episode.to_string()),
             );
         }
         refresh_countdown(ui, cx, caption, target, title, episode);
@@ -875,13 +877,13 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
     let cx = &view.cx;
     let (tag, caption) = match reason {
         Reason::Release(release) => (
-            "RECENTLY AIRED",
-            format!("Episode {} confirmed aired", release.confirmed),
+            tr("home_tag_recently_aired"),
+            tr("episode_confirmed_aired").replace("{confirmed}", &release.confirmed.to_string()),
         ),
-        Reason::Resume => ("CONTINUE READING", "Resume your saved position".into()),
+        Reason::Resume => (tr("continue_reading_heading"), tr("home_resume_hint").into()),
         Reason::Backlog => (
-            "FROM YOUR BACKLOG",
-            "A pick from your planned titles".into(),
+            tr("home_tag_backlog"),
+            tr("home_backlog_hint").into(),
         ),
     };
     let card = ui.frame(panel(Size::Fill, Size::Px(160.0), panel_fill(cx)).clip(true));
@@ -923,14 +925,14 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
                                         Reason::Resume => super::link(
                                             ui,
                                             cx,
-                                            "Resume",
+                                            tr("resume"),
                                             74.0,
                                             Route::Reader(entry.media_id),
                                         ),
                                         Reason::Backlog => super::link(
                                             ui,
                                             cx,
-                                            "Details",
+                                            tr("details"),
                                             74.0,
                                             Route::Detail(entry.media_id),
                                         ),
@@ -948,7 +950,7 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
                     ui.child_of(hit, body);
                     super::row(ui, |ui| {
                         let button = super::super::action_button(
-                            &format!("Log episode {}", release.episode),
+                            &tr("log_episode_next").replace("{next}", &release.episode.to_string()),
                             140.0,
                         );
                         if state.saving_progress || state.undo.is_some() {
@@ -960,7 +962,7 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
                                 view.edit_progress(ui, Edit::Log(previous, release));
                             });
                         }
-                        super::link(ui, cx, "Details", 74.0, Route::Detail(entry.media_id));
+                        super::link(ui, cx, tr("details"), 74.0, Route::Detail(entry.media_id));
                     });
                 } else {
                     body(ui);

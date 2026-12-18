@@ -47,7 +47,7 @@ pub(super) fn route_label(route: Route) -> &'static str {
         Route::Account => "account_sync",
         Route::Settings => "settings",
         Route::Detail(_) => "title_details",
-        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => return "Manga reader",
+        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => "manga_reader",
     })
 }
 

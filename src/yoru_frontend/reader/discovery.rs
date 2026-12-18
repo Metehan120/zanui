@@ -16,7 +16,7 @@ impl Reader {
             tr("manga_plugins_picking"),
             async {
                 Ok(rfd::AsyncFileDialog::new()
-                    .set_title("Select the manga series folder")
+                    .set_title(tr("rd_discovery_title"))
                     .pick_folder()
                     .await
                     .map(|folder| folder.path().to_path_buf()))
@@ -29,7 +29,7 @@ impl Reader {
                     ui,
                     tr("scanning_chapters"),
                     store::blocking(move || {
-                        scan_title(&path).map_err(|e| format!("Discovery failed: {e}"))
+                        scan_title(&path).map_err(|e| tr("rd_discovery_failed").replace("{error}", &e.to_string()))
                     }),
                     |r, ui, scan| {
                         let mut s = r.0.borrow_mut();
@@ -54,10 +54,7 @@ impl Reader {
             if scan.candidates.is_empty() {
                 label(ui, tr("reader_no_chapters_found"));
             } else {
-                label(
-                    ui,
-                    "Updated links keep the saved page, or move it to the last page if the new source is shorter.",
-                );
+                label(ui, tr("rd_discovery_note"));
             }
             if !scan.candidates.is_empty() || !scan.conflicts.is_empty() {
                 let s = self.0.borrow();
@@ -74,16 +71,16 @@ impl Reader {
                                 .as_ref()
                                 .is_some_and(|manga| manga.chapters.contains_key(chapter));
                             let action = if update {
-                                "update existing link"
+                                tr("rd_update_link")
                             } else {
-                                "new link"
+                                tr("rd_new_link")
                             };
                             label(
                                 ui,
-                                &format!(
-                                    "Chapter {chapter} ({action}): {}",
-                                    candidate.path.display()
-                                ),
+                                &tr("rd_discovery_row")
+                                    .replace("{chapter}", &chapter.to_string())
+                                    .replace("{action}", action)
+                                    .replace("{path}", &candidate.path.display().to_string()),
                             );
                         }
                     });
@@ -135,11 +132,11 @@ impl Reader {
             tr("applying_discovery"),
             store::ordered(move || {
                 if let Some(chapter) = failures.affected_by(&scan) {
-                    return Err(format!("Chapter {chapter} has unsaved progress. Discard the preview and retry saving that chapter before applying discovery."));
+                    return Err(tr("rd_discovery_unsaved").replace("{chapter}", &chapter.to_string()));
                 }
                 let store = media.store()?;
                 commit_discovery(&store, media.key, title, total, &scan).map_err(|e| {
-                    format!("Could not apply discovery: {e}. Reload links before retrying.")
+                    tr("rd_discovery_apply_failed").replace("{error}", &e.to_string())
                 })
             }),
             |r, ui, (report, manga)| r.discovery_applied(ui, report, manga),
@@ -155,16 +152,13 @@ impl Reader {
         // The backend can report the same conflict on both the preview and apply scans.
         report.conflicts.sort_unstable();
         report.conflicts.dedup();
-        let mut note = format!(
-            "Discovery applied: {} added, {} updated.",
-            report.added.len(),
-            report.reassociated.len(),
-        );
+        let mut note = tr("rd_discovery_applied")
+            .replace("{added}", &report.added.len().to_string())
+            .replace("{updated}", &report.reassociated.len().to_string());
         if !report.conflicts.is_empty() {
-            note.push_str(&format!(
-                " {} conflicts; see Sources for details.",
-                report.conflicts.len()
-            ));
+            note.push_str(
+                &tr("rd_discovery_conflicts").replace("{count}", &report.conflicts.len().to_string()),
+            );
         }
         {
             let mut s = self.0.borrow_mut();
@@ -201,9 +195,9 @@ impl Reader {
                     self.0.borrow_mut().source_panel = true;
                 }
             }
-            Err(error) => note.push_str(&format!(
-                " Could not reload links: {error}. Reload before continuing."
-            )),
+            Err(error) => {
+                note.push_str(&tr("rd_reload_failed").replace("{error}", &error.to_string()))
+            }
         }
         self.0.borrow_mut().note = note;
         self.panel(ui);
@@ -211,13 +205,13 @@ impl Reader {
 }
 
 fn conflict_label(ui: &mut Ui, conflict: &str) {
-    theme::text(&format!("Conflict: {conflict}"))
+    theme::text(&tr("rd_conflict").replace("{conflict}", conflict))
         .color(theme::gold())
         .build(ui);
 }
 
 pub(super) fn conflicts_panel(ui: &mut Ui, conflicts: &[String]) {
-    label(ui, "Conflicts from the last discovery apply:");
+    label(ui, tr("rd_conflicts_heading"));
     ScrollArea::new(Size::Fill, Size::Px(80.0))
         .gap(4.0)
         .scroll_bar(true)
@@ -231,8 +225,8 @@ pub(super) fn conflicts_panel(ui: &mut Ui, conflicts: &[String]) {
 fn scan_title(path: &Path) -> Result<ChapterDiscovery, String> {
     let parent = path
         .parent()
-        .ok_or("Select a series folder with a parent")?;
-    let name = path.file_name().ok_or("Select a named series folder")?;
+        .ok_or(tr("rd_folder_parent"))?;
+    let name = path.file_name().ok_or(tr("rd_folder_named"))?;
     scan_chapters(parent, Path::new(name))
 }
 
@@ -257,7 +251,7 @@ fn commit_discovery(
         collection
             .entries
             .remove(&id)
-            .ok_or_else(|| "Manga disappeared from chapter store".into())
+            .ok_or_else(|| tr("rd_manga_missing").into())
     });
     Ok((report, manga))
 }

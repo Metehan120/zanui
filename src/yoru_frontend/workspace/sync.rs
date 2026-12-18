@@ -29,13 +29,15 @@ pub(super) enum Progress {
 impl Progress {
     pub(super) fn message(self) -> String {
         match self {
-            Self::Preparing => "Preparing AniList lists…".into(),
-            Self::Verifying => "Verifying the AniList account…".into(),
+            Self::Preparing => tr("sync_preparing").into(),
+            Self::Verifying => tr("sync_verifying").into(),
             Self::Uploading { current, total } => {
-                format!("Checking and uploading edit {current} of {total}…")
+                tr("sync_uploading")
+                    .replace("{current}", &current.to_string())
+                    .replace("{total}", &total.to_string())
             }
             Self::Pulling => tr("pulling_anilist_anime_and_manga_pending_local").into(),
-            Self::Merging => "Merging AniList lists with the current catalog…".into(),
+            Self::Merging => tr("sync_merging").into(),
         }
     }
 }
@@ -370,18 +372,18 @@ async fn perform(
 
 fn report(push: bool, automatic: bool, result: &Result<usize, String>) {
     let action = match (automatic, push) {
-        (true, true) => "Automatic sync",
-        (true, false) => "Automatic pull",
-        (false, true) => "Sync",
-        (false, false) => "Pull",
+        (true, true) => tr("automatic_sync"),
+        (true, false) => tr("sync_automatic_pull"),
+        (false, true) => tr("sync"),
+        (false, false) => tr("pull"),
     };
     let message = match result {
-        Ok(count) => format!("{action} complete · {count} AniList entries received."),
+        Ok(count) => tr("sync_report_complete").replace("{action}", action).replace("{count}", &count.to_string()),
         Err(error) => {
             if automatic {
                 log::warn!("{action} failed: {error}");
             }
-            format!("{action} failed: {error}")
+            tr("sync_report_failed").replace("{action}", action).replace("{error}", error)
         }
     };
     let mut state = schedule();

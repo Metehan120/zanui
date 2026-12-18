@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use yoru::{NodeId, Ui, utils::Vec2};
@@ -53,7 +54,7 @@ pub(super) fn open(ui: &mut Ui, parent: &LibraryScreen) {
 
 impl Screen {
     fn load(&self, ui: &mut Ui) {
-        self.parent.show(ui, |ui| wrapped(ui, "Opening My Lists…"));
+        self.parent.show(ui, |ui| wrapped(ui, tr("cl_opening")));
         let screen = self.clone();
         let shelf = self.parent.shelf;
         storage_task(
@@ -69,7 +70,7 @@ impl Screen {
                     row(ui, |ui| {
                         screen.back_button(ui);
                         let screen = screen.clone();
-                        action(ui, "Retry", 82.0, move |ui| screen.load(ui));
+                        action(ui, tr("retry"), 82.0, move |ui| screen.load(ui));
                     });
                 }),
             },
@@ -78,7 +79,7 @@ impl Screen {
 
     fn back_button(&self, ui: &mut Ui) {
         let screen = self.clone();
-        action(ui, "All titles", 94.0, move |ui| {
+        action(ui, tr("cl_all_titles"), 94.0, move |ui| {
             if !screen.view.borrow().saving {
                 screen.parent.load(ui);
             }
@@ -104,17 +105,17 @@ impl Screen {
                 self.parent
                     .list_tabs(ui, &library, move || view.borrow().saving);
             });
-            styled_text_block(ui, "My Lists", 21.0, |text| text.bold());
-            caption(ui, "Organize titles from this library into local lists.");
+            styled_text_block(ui, tr("collection_my_lists"), 21.0, |text| text.bold());
+            caption(ui, tr("cl_organize"));
             let screen = self.clone();
-            action(ui, "New list", 94.0, move |ui| screen.name_dialog(ui, None));
+            action(ui, tr("new_list"), 94.0, move |ui| screen.name_dialog(ui, None));
             let status = editor::status_slot(ui);
             if !notice.is_empty() {
                 editor::message(ui, status, notice);
             }
             let Some(index) = index else {
                 panel(ui, |ui| {
-                    wrapped(ui, "Make your first list to group titles however you like.")
+                    wrapped(ui, tr("cl_first_list"))
                 });
                 return;
             };
@@ -164,15 +165,13 @@ impl Screen {
                 let count = list.media_ids.len();
                 caption(
                     ui,
-                    &format!(
-                        "{count} {} · Local list",
-                        if count == 1 { "title" } else { "titles" }
-                    ),
+                    &tr(if count == 1 { "cl_count_one" } else { "cl_count_other" })
+                        .replace("{count}", &count.to_string()),
                 );
                 row(ui, |ui| {
                     let screen = self.clone();
                     let snapshot = library.clone();
-                    let title = if adding { "Done" } else { "Add titles" };
+                    let title = if adding { tr("done") } else { tr("add_titles") };
                     action(ui, title, 96.0, move |ui| {
                         screen.view.borrow_mut().set_adding(!adding);
                         screen.contents(ui, root, status, &snapshot);
@@ -181,19 +180,19 @@ impl Screen {
                         let screen = self.clone();
                         let name = list.name.clone();
                         let id = list.id;
-                        action(ui, "Rename", 86.0, move |ui| {
+                        action(ui, tr("presets_rename"), 86.0, move |ui| {
                             screen.name_dialog(ui, Some((id, &name)))
                         });
                         let screen = self.clone();
                         let name = list.name.clone();
-                        action(ui, "Delete list…", 106.0, move |ui| {
+                        action(ui, tr("delete_list"), 106.0, move |ui| {
                             screen.delete_dialog(ui, id, &name)
                         });
                     }
                 });
                 let field = adding.then(|| {
                     let field = theme::input(FIELD_WIDTH)
-                        .placeholder("Search titles or aliases")
+                        .placeholder(tr("cl_search_placeholder"))
                         .build(ui);
                     field.set_text(ui, &query);
                     field
@@ -225,9 +224,9 @@ impl Screen {
         ui.child_of(root, |ui| {
             if entries.peek().is_none() {
                 wrapped(ui, if adding {
-                    "No available titles match this search. Only titles already in this library can be added."
+                    tr("cl_no_matches")
                 } else {
-                    "Nothing in this list yet. Add anime or manga from this library."
+                    tr("cl_empty_list")
                 });
             }
             let limit = if adding { PICKER_LIMIT } else { usize::MAX };
@@ -235,7 +234,7 @@ impl Screen {
                 self.title_row(ui, entry, list.id, adding, status);
             }
             if entries.next().is_some() {
-                caption(ui, "Showing the first 20 matches. Search to narrow the results.");
+                caption(ui, tr("showing_the_first_20_matches_search_to"));
             }
         });
     }
@@ -245,27 +244,27 @@ impl Screen {
         let language = cx.settings.borrow().title_language;
         panel(ui, |ui| {
             styled_text_block(ui, entry_title(entry, language), 15.0, |text| text.bold());
-            caption(ui, if entry.is_manga() { "Manga" } else { "Anime" });
+            caption(ui, if entry.is_manga() { tr("manga") } else { tr("anime") });
             row(ui, |ui| {
                 let media = entry.media_id;
                 if self.parent.shelf == Shelf::Catalog {
                     self.parent
-                        .link(ui, "Details", move || Route::Detail(media));
+                        .link(ui, tr("details"), move || Route::Detail(media));
                 } else {
                     let screen = self.clone();
                     let entry = entry.clone();
                     let manga = entry.is_manga();
-                    action(ui, "Edit", 60.0, move |ui| screen.edit_manual(ui, &entry));
+                    action(ui, tr("edit"), 60.0, move |ui| screen.edit_manual(ui, &entry));
                     if manga {
                         self.parent
-                            .link(ui, "Read", move || Route::ManualReader(media));
+                            .link(ui, tr("read_manga"), move || Route::ManualReader(media));
                     }
                 }
                 let screen = self.clone();
                 let label = if adding {
-                    "Add to list"
+                    tr("add_to_list")
                 } else {
-                    "Remove from list"
+                    tr("remove_from_list")
                 };
                 action(ui, label, 140.0, move |ui| {
                     screen.save(
@@ -308,14 +307,14 @@ impl Screen {
         let cx = &self.parent.cx;
         let (id, name) = target.map_or((None, ""), |(id, name)| (Some(id), name));
         let title = if id.is_some() {
-            "Rename list"
+            tr("rename_list")
         } else {
-            "New list"
+            tr("new_list")
         };
         let dialog = cx.modals.show(ui, None, title, 250.0);
         dialog.body.add(ui, |ui| {
             let field = theme::input(dialog.field_width)
-                .placeholder("List name")
+                .placeholder(tr("list_name"))
                 .build(ui);
             field.set_text(ui, name);
             field.focus(ui);
@@ -331,7 +330,7 @@ impl Screen {
                                 editor::message(
                                     ui,
                                     notice,
-                                    "Use no more than 80 characters for the list name.",
+                                    tr("cl_name_too_long"),
                                 );
                             }
                             return;
@@ -343,16 +342,16 @@ impl Screen {
                 row(ui, |ui| {
                     modal::primary(
                         if id.is_some() {
-                            "Save name"
+                            tr("save_name")
                         } else {
-                            "Create list"
+                            tr("create_list")
                         },
                         112.0,
                     )
                     .on_click(move |ui| submit(ui, &field.text()))
                     .build(ui);
                     let host = cx.modals.clone();
-                    action(ui, "Cancel", 82.0, move |ui| host.cancel(ui));
+                    action(ui, tr("cancel"), 82.0, move |ui| host.cancel(ui));
                 });
             });
         });
@@ -363,11 +362,11 @@ impl Screen {
             return;
         }
         let cx = &self.parent.cx;
-        let dialog = cx.modals.show(ui, None, "Delete list?", 255.0);
+        let dialog = cx.modals.show(ui, None, tr("custom_lists_delete_list"), 255.0);
         dialog.body.add(ui, |ui| {
             wrapped(
                 ui,
-                &format!("“{name}” will be deleted. Its titles will stay in your library."),
+                &tr("cl_delete_body").replace("{name}", &name),
             );
         });
         ui.child_of(dialog.footer, |ui| {
@@ -375,11 +374,11 @@ impl Screen {
             row(ui, |ui| {
                 let screen = self.clone();
                 let dialog = dialog.clone();
-                modal::danger("Delete list", 104.0)
+                modal::danger(tr("custom_lists_delete_list_2"), 104.0)
                     .on_click(move |ui| screen.save(ui, notice, Some(&dialog), Edit::Delete(id)))
                     .build(ui);
                 let host = cx.modals.clone();
-                action(ui, "Keep list", 92.0, move |ui| host.cancel(ui));
+                action(ui, tr("keep_list"), 92.0, move |ui| host.cancel(ui));
             });
         });
     }
@@ -391,7 +390,7 @@ impl Screen {
         if let Some(dialog) = dialog {
             dialog.busy.set(true);
         }
-        editor::message(ui, notice, "Saving…");
+        editor::message(ui, notice, tr("lib_saving"));
         let dialog = dialog.cloned();
         let screen = self.clone();
         let shelf = self.parent.shelf;
@@ -466,11 +465,11 @@ enum Edit {
 impl Edit {
     fn success(&self) -> &'static str {
         match self {
-            Self::Name(None, _) => "List created.",
-            Self::Name(Some(_), _) => "List renamed.",
-            Self::Delete(_) => "List deleted.",
-            Self::Membership { add: true, .. } => "Title added to list.",
-            Self::Membership { add: false, .. } => "Title removed from list.",
+            Self::Name(None, _) => tr("cl_created"),
+            Self::Name(Some(_), _) => tr("cl_renamed"),
+            Self::Delete(_) => tr("cl_deleted"),
+            Self::Membership { add: true, .. } => tr("cl_title_added"),
+            Self::Membership { add: false, .. } => tr("cl_title_removed"),
         }
     }
 
@@ -481,13 +480,13 @@ impl Edit {
                 .rename_custom_list(id, &name)
                 .map(|()| (true, Some(id))),
             Self::Delete(id) if library.remove_custom_list(id) => Ok((true, None)),
-            Self::Delete(_) => Err("Custom list not found".into()),
+            Self::Delete(_) => Err(tr("cl_not_found").into()),
             Self::Membership { list, media, add } => {
                 if active_list(library, Some(list)).is_none() {
-                    return Err("Custom list not found".into());
+                    return Err(tr("cl_not_found").into());
                 }
                 if add && library.entry(media).is_none() {
-                    return Err("Title is no longer in this library".into());
+                    return Err(tr("cl_title_gone").into());
                 }
                 Ok((library.set_custom_list_membership(list, media, add), None))
             }

@@ -25,7 +25,7 @@ const OVERLAP: f32 = 32.0;
 pub(super) fn connected(ui: &mut Ui, screen: &Screen, profile: &super::operation::Profile) {
     let viewer = &*profile.viewer;
     if let Some(warning) = &profile.storage_warning {
-        preference_panel(ui, "AniList", "Session only", |ui| summary(ui, warning));
+        preference_panel(ui, "AniList", tr("acct_session_only"), |ui| summary(ui, warning));
     }
     hero(ui, screen, viewer);
     columns(
@@ -254,9 +254,9 @@ fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
         });
         row(ui, |ui| {
             let push = screen.clone();
-            action(ui, "Sync With Removed", 150.0, move |ui| push.sync(ui, owner, true, true));
+            action(ui, tr("sync_with_removed"), 150.0, move |ui| push.sync(ui, owner, true, true));
             let pull = screen.clone();
-            action(ui, "Pull With Removed", 150.0, move |ui| pull.sync(ui, owner, false, true));
+            action(ui, tr("pull_with_removed"), 150.0, move |ui| pull.sync(ui, owner, false, true));
         });
         divider(ui);
         inset(ui, true, |ui| {
@@ -278,7 +278,7 @@ fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
                     Ok(_) => {
                         before = next;
                         failed = None;
-                        "Sync preferences saved.".to_owned()
+                        tr("acct_sync_prefs_saved").to_owned()
                     }
                     Err(error) => {
                         failed = Some(next);
@@ -323,7 +323,7 @@ fn snapshot(ui: &mut Ui, screen: &Screen, viewer: u32) {
                     fact(
                         ui,
                         tr("account_view_status"),
-                        "Checking local library…",
+                        tr("acct_checking_library"),
                         true,
                     ),
                     fact(ui, tr("last_successful_pull"), "—", false),
@@ -356,7 +356,7 @@ fn snapshot(ui: &mut Ui, screen: &Screen, viewer: u32) {
         move |ui, result| match result {
             Ok((owner, last_synced, count)) => {
                 let label = if owner.is_some_and(|id| id != viewer) {
-                    "Different library owner"
+                    tr("acct_other_owner")
                 } else if count > 0 {
                     tr("local_edits_pending")
                 } else if last_synced.is_some() {
@@ -379,7 +379,7 @@ fn snapshot(ui: &mut Ui, screen: &Screen, viewer: u32) {
                     Text::set_text(
                         ui,
                         notice,
-                        &format!("The catalog library is bound to AniList account #{owner}."),
+                        &tr("acct_library_bound").replace("{owner}", &owner.to_string()),
                     );
                 }
             }

@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -108,7 +109,7 @@ impl Picks {
         };
         self.header(ui);
         replace(ui, self.status, |ui| {
-            label(ui, "Fetching anime from AniList…")
+            label(ui, tr("fetching_anime_from_anilist"))
         });
 
         let genre = self.genre.clone();
@@ -163,12 +164,12 @@ impl Picks {
                     let empty = view.state.borrow().ids.is_empty();
                     replace(ui, view.status, |ui| match (failed, empty) {
                         (true, true) => {
-                            label(ui, "Couldn’t reach AniList and found no cached picks.")
+                            label(ui, tr("couldn_t_reach_anilist_and_found_no"))
                         }
                         (true, false) => {
-                            label(ui, "Couldn’t reach AniList. Showing available picks.")
+                            label(ui, tr("couldn_t_reach_anilist_showing_cached_picks"))
                         }
-                        (false, true) => label(ui, "No matching anime yet. Try Refresh picks."),
+                        (false, true) => label(ui, tr("no_matching_anime_yet_try_refresh_picks")),
                         _ => (),
                     });
                     view.state.borrow_mut().busy = false;
@@ -191,8 +192,8 @@ impl Picks {
                     .gap(10.0)
                     .align(Align::Center),
                 |ui| {
-                    section_title(ui, "Recommended for you", Size::Auto);
-                    let refresh = Button::new("Refresh picks", 108.0, theme::ACTION_HEIGHT);
+                    section_title(ui, tr("recommended_for_you"), Size::Auto);
+                    let refresh = Button::new(tr("refresh_picks"), 108.0, theme::ACTION_HEIGHT);
                     if self.state.borrow().busy {
                         refresh.disabled().build(ui);
                     } else {
@@ -203,7 +204,7 @@ impl Picks {
             );
             label(
                 ui,
-                "Anime that match your favorite genres, refreshed every 10 minutes.",
+                tr("anime_that_match_your_favorite_genres_refreshed"),
             );
             space(ui, 18.0);
         });

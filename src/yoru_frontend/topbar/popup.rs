@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -238,17 +239,17 @@ impl Popup {
                         popup.complete(ui, &choice)
                     });
                 }
-                caption(ui, "↑ ↓ Select · Tab Fill · Enter Search");
+                caption(ui, tr("popup_hint"));
             }
             Content::Recent(recent) => {
                 ui.stack(
                     StackLayout::horizontal(Size::Fill, Size::Auto).align(Align::Center),
                     |ui| {
-                        caption(ui, "Recent searches");
+                        caption(ui, tr("recent_searches"));
                         if !recent.is_empty() {
                             let cx = cx.clone();
                             let field = field.clone();
-                            button("Clear", 62.0)
+                            button(tr("clear"), 62.0)
                                 .on_click(move |ui| {
                                     browser::clear_history(&cx);
                                     field.focus(ui);
@@ -258,7 +259,7 @@ impl Popup {
                     },
                 );
                 if recent.is_empty() {
-                    caption(ui, "No recent searches yet.");
+                    caption(ui, tr("popup_no_recent"));
                 } else {
                     for criteria in recent {
                         let cx = cx.clone();
@@ -268,7 +269,7 @@ impl Popup {
                         row(
                             ui,
                             if title.is_empty() {
-                                "Filters only"
+                                tr("popup_filters_only")
                             } else {
                                 title
                             },
@@ -280,7 +281,7 @@ impl Popup {
                             },
                         );
                     }
-                    caption(ui, "Restore a draft, then press Search to apply it.");
+                    caption(ui, tr("popup_restore_hint"));
                 }
             }
         }

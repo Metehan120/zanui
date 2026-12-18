@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use crate::yoru_frontend::theme;
 use std::rc::Rc;
 
@@ -43,11 +44,11 @@ impl Editor {
         let dialog = self
             .cx
             .modals
-            .show(ui, anchor, "Edit library entry", height);
+            .show(ui, anchor, tr("editor_edit_library_entry"), height);
         let width = dialog.field_width;
         let language = self.cx.settings.borrow().title_language;
         dialog.body.add(ui, |ui| {
-            theme::text("YOUR LIST, YOUR WAY")
+            theme::text(tr("your_list_your_way"))
                 .font_size(11.0)
                 .color(accent())
                 .bold()
@@ -59,12 +60,12 @@ impl Editor {
                 21.0,
                 |text| text.bold(),
             );
-            let name = manual.then(|| field(ui, width, "Title", &entry.title, false));
+            let name = manual.then(|| field(ui, width, tr("title"), &entry.title, false));
             let total = manual.then(|| {
                 field(
                     ui,
                     width,
-                    "Total episodes or chapters (optional)",
+                    tr("editor_total_optional"),
                     &total_text(entry.progress_total()),
                     false,
                 )
@@ -73,12 +74,12 @@ impl Editor {
                 field(
                     ui,
                     width,
-                    "Total volumes (optional)",
+                    tr("manual_volumes"),
                     &total_text(entry.volumes),
                     false,
                 )
             });
-            caption(ui, "Status");
+            caption(ui, tr("status"));
             let status = theme::dropdown(
                 ListStatus::ALL.map(|s| s.label_for(entry.media_kind)),
                 width,
@@ -95,7 +96,7 @@ impl Editor {
             let progress = field(
                 ui,
                 width,
-                &format!("Progress in {}", progress_unit(entry)),
+                &tr("editor_progress_in").replace("{unit}", progress_unit(entry)),
                 &entry.progress.to_string(),
                 false,
             );
@@ -103,7 +104,7 @@ impl Editor {
                 field(
                     ui,
                     width,
-                    "Volumes read",
+                    tr("volumes_read"),
                     &entry.volume_progress.to_string(),
                     false,
                 )
@@ -136,7 +137,7 @@ impl Editor {
             let total_field = total.clone();
             progress.set_on_change(move |ui, text| {
                 let total = known_total(total_field.as_ref(), progress_total);
-                if let Ok(value) = progress_value(text, total, "Progress")
+                if let Ok(value) = progress_value(text, total, tr("progress"))
                     && reaches_total(total, value)
                     && let Some(status) = dropdown.upgrade()
                 {
@@ -146,19 +147,19 @@ impl Editor {
             let score = field(
                 ui,
                 width,
-                "Your rating (0–10, 0 means unrated)",
+                tr("editor_rating"),
                 &entry.score.to_string(),
                 false,
             );
-            let notes = field(ui, width, "Notes", &entry.notes, true);
+            let notes = field(ui, width, tr("notes"), &entry.notes, true);
             // Only replace original text if its displayed value was actually edited.
             let initial_notes = notes.text();
             let initial_name = name.as_ref().map(|field| field.text());
-            let favorite = theme::checkbox("Favorite (local)", width)
+            let favorite = theme::checkbox(tr("editor_favorite_local"), width)
                 .checked(entry.favorite)
                 .build(ui);
             let excluded = (!manual).then(|| {
-                theme::checkbox("Exclude from AniList sync", width)
+                theme::checkbox(tr("editor_exclude_sync"), width)
                     .checked(entry.sync_disabled)
                     .build(ui)
             });
@@ -169,7 +170,7 @@ impl Editor {
                     let editor = self.clone();
                     let original = entry.clone();
                     let apply = dialog.clone();
-                    modal::primary("Apply changes", 128.0)
+                    modal::primary(tr("apply_changes"), 128.0)
                         .on_click(move |ui| {
                             if apply.busy.get() {
                                 return;
@@ -181,13 +182,13 @@ impl Editor {
                                 {
                                     edited.title = name.trim().to_owned();
                                     if edited.title.is_empty() {
-                                        return Err("A title is required".to_owned());
+                                        return Err(tr("editor_title_required").to_owned());
                                     }
                                 }
                                 if let Some(total) = total.as_ref().map(|field| field.text())
                                     && total != total_text(original.progress_total())
                                 {
-                                    let value = optional_total(&total, "Episode or chapter total")?
+                                    let value = optional_total(&total, tr("editor_total_label"))?
                                         .map(|n| n as u32);
                                     if manga {
                                         edited.chapters = value;
@@ -199,19 +200,19 @@ impl Editor {
                                     && volumes != total_text(original.volumes)
                                 {
                                     edited.volumes =
-                                        optional_total(&volumes, "Volume total")?.map(|n| n as u32);
+                                        optional_total(&volumes, tr("editor_volume_total"))?.map(|n| n as u32);
                                 }
                                 edited.status = ListStatus::ALL[status.selected().unwrap_or(0)];
                                 edited.progress = progress_value(
                                     &progress.text(),
                                     edited.progress_total(),
-                                    "Progress",
+                                    tr("progress"),
                                 )?;
                                 if let Some(volume) = &volume {
                                     edited.volume_progress = progress_value(
                                         &volume.text(),
                                         edited.volumes,
-                                        "Volume progress",
+                                        tr("editor_volume_progress"),
                                     )?;
                                 }
                                 edited.score = score
@@ -220,7 +221,7 @@ impl Editor {
                                     .parse::<f32>()
                                     .ok()
                                     .filter(|s| (0.0..=10.0).contains(s))
-                                    .ok_or("Score must be a number from 0 to 10")?;
+                                    .ok_or(tr("editor_score_range"))?;
                                 let notes = notes.text();
                                 if notes != initial_notes {
                                     edited.notes = notes;
@@ -238,7 +239,7 @@ impl Editor {
                                         ui,
                                         &apply,
                                         notice,
-                                        "Changes saved.",
+                                        tr("editor_changes_saved"),
                                         move |library| edit_entry(library, &original, edited),
                                     );
                                 }
@@ -249,7 +250,7 @@ impl Editor {
                     let editor = self.clone();
                     let original = entry.clone();
                     let busy = dialog.busy.clone();
-                    modal::danger("Remove from library…", 172.0)
+                    modal::danger(tr("editor_remove"), 172.0)
                         .on_click(move |ui| {
                             if !busy.get() {
                                 editor.confirm_removal(ui, anchor, &original);
@@ -257,7 +258,7 @@ impl Editor {
                         })
                         .build(ui);
                 });
-                caption(ui, "Changes are saved when you apply.");
+                caption(ui, tr("changes_are_saved_when_you_apply"));
             });
         });
     }
@@ -266,11 +267,11 @@ impl Editor {
         let dialog = self
             .cx
             .modals
-            .show(ui, anchor, "Remove from library?", 255.0);
+            .show(ui, anchor, tr("editor_remove_title"), 255.0);
         let language = self.cx.settings.borrow().title_language;
         dialog.body.add(ui, |ui| {
             wrapped(ui, entry_title(entry, language));
-            wrapped(ui, "This removes the local entry and its progress. It does not delete anything from AniList or remove source files.");
+            wrapped(ui, tr("editor_remove_body"));
         });
         ui.child_of(dialog.footer, |ui| {
             let notice = status_slot(ui);
@@ -278,14 +279,14 @@ impl Editor {
                 let editor = self.clone();
                 let original = entry.clone();
                 let confirm = dialog.clone();
-                modal::danger("Remove title", 124.0)
+                modal::danger(tr("editor_remove_confirm"), 124.0)
                     .on_click(move |ui| {
                         let original = original.clone();
                         editor.save(
                             ui,
                             &confirm,
                             notice,
-                            "Title removed locally.",
+                            tr("editor_title_removed"),
                             move |library| {
                                 check_current(library, &original)?;
                                 Ok(library.remove(original.media_id))
@@ -294,7 +295,7 @@ impl Editor {
                     })
                     .build(ui);
                 let host = self.cx.modals.clone();
-                crate::yoru_frontend::action(ui, "Cancel", 84.0, move |ui| host.cancel(ui));
+                crate::yoru_frontend::action(ui, tr("cancel"), 84.0, move |ui| host.cancel(ui));
             });
         });
     }
@@ -310,7 +311,7 @@ impl Editor {
         if dialog.busy.replace(true) {
             return;
         }
-        message(ui, notice, "Saving…");
+        message(ui, notice, tr("lib_saving"));
         let busy = dialog.busy.clone();
         let editor = self.clone();
         let shelf = self.shelf;
@@ -336,7 +337,7 @@ impl Editor {
 
 fn known_total(field: Option<&TextInputHandle>, stored: Option<u32>) -> Option<u32> {
     match field {
-        Some(field) => optional_total(&field.text(), "Total")
+        Some(field) => optional_total(&field.text(), tr("progress"))
             .ok()
             .flatten()
             .map(|n| n as u32),

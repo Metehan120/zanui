@@ -21,6 +21,7 @@ mod topbar;
 mod welcome;
 mod workspace;
 
+use crate::yoru_frontend::i18n::tr;
 use std::{
     cell::RefCell,
     error::Error,
@@ -364,7 +365,7 @@ pub(super) fn run(runtime: Arc<Runtime>, started: std::time::Instant) -> Result<
         Ok(settings) => (settings, None),
         Err(error) => (
             Settings::default(),
-            Some(format!("Could not read settings: {error}")),
+            Some(tr("set_read_failed").replace("{error}", &error.to_string())),
         ),
     };
     set_request_interval(Duration::from_millis(settings.request_interval_ms));
@@ -529,7 +530,7 @@ fn setup(
             drag_scroll::install(ui, move || modals.is_open());
             workspace::sync::start(&cx);
             if let Some(notice) = &notice {
-                cx.notifications.push(ui, "Settings", notice.as_str());
+                cx.notifications.push(ui, tr("settings"), notice.as_str());
             }
             let bar = topbar::TopBar::build(ui, &cx, bar_root);
             cx.navigation.borrow_mut().topbar = Some(bar);
@@ -735,8 +736,8 @@ pub(super) fn instance_warning(ui: &mut Ui) {
             .padding(14.0)
             .gap(8.0),
         |ui| {
-            label(ui, "ZanUI is already using this profile.");
-            action(ui, "OK", 72.0, |ui| ui.close());
+            label(ui, tr("app_profile_in_use"));
+            action(ui, tr("ok"), 72.0, |ui| ui.close());
         },
     );
 }

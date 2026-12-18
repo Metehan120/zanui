@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -39,9 +40,9 @@ pub(in crate::yoru_frontend) enum Source {
 impl Source {
     pub(in crate::yoru_frontend) fn heading(self) -> &'static str {
         match self {
-            Self::Cached => "Cached titles",
-            Self::Correction => "Did you mean? · Cached title",
-            Self::Online => "AniList suggestions",
+            Self::Cached => tr("suggest_cached"),
+            Self::Correction => tr("suggest_correction"),
+            Self::Online => tr("suggest_online"),
         }
     }
 }

@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -191,22 +192,22 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
             let shelves = [
                 (
                     browser::Order::Trending,
-                    "In the conversation",
+                    tr("in_the_conversation"),
                     if kind == MediaKind::Manga {
-                        "The manga everyone is talking about."
+                        tr("the_manga_everyone_is_talking_about")
                     } else {
-                        "The anime everyone is talking about."
+                        tr("the_anime_everyone_is_talking_about")
                     },
                 ),
                 (
                     browser::Order::Popular,
-                    "Worth the obsession",
-                    "Big worlds. Unforgettable characters. All-time favorites.",
+                    tr("worth_the_obsession"),
+                    tr("big_worlds_unforgettable_characters_all_time_favorites"),
                 ),
                 (
                     browser::Order::Upcoming,
-                    "On the horizon",
-                    "Your next obsession is on its way.",
+                    tr("on_the_horizon"),
+                    tr("home_your_next_obsession_is_on_its_way"),
                 ),
             ]
             .into_iter()
@@ -269,7 +270,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                             ui.clear_children(recommendations);
                             replace(ui, activity, |ui| {
                                 space(ui, 24.0);
-                                wrapped(ui, &format!("Could not load your library: {error}"));
+                                wrapped(ui, &tr("home_library_load_failed").replace("{error}", &error.to_string()));
                             });
                         }
                     });
@@ -358,7 +359,7 @@ impl Shelf {
                 arrows = Some([shelf_button(ui, "‹"), shelf_button(ui, "›")]);
                 let cx = cx.clone();
                 let mut view_all = view_all;
-                Button::new("View all", 70.0, 36.0)
+                Button::new(tr("view_all"), 70.0, 36.0)
                     .style(link_style())
                     .on_click(move |ui| view_all(ui, &cx))
                     .build(ui);
@@ -514,9 +515,9 @@ impl Shelf {
                         shelf.rail.set_height(ui, 0.0);
                     }
                     replace(ui, shelf.status, |ui| {
-                        wrapped(ui, &format!("Couldn’t reach AniList: {error}"));
+                        wrapped(ui, &tr("anilist_unreachable").replace("{error}", &error.to_string()));
                         let shelf = shelf.clone();
-                        super::action(ui, "Try again", 92.0, move |ui| shelf.load(ui, refresh));
+                        super::action(ui, tr("try_again"), 92.0, move |ui| shelf.load(ui, refresh));
                     });
                 }
             },
@@ -527,7 +528,7 @@ impl Shelf {
         if self.busy.replace(true) {
             return;
         }
-        replace(ui, self.status, |ui| label(ui, "Loading more…"));
+        replace(ui, self.status, |ui| label(ui, tr("loading_more")));
         let target = self.target.clone();
         let shelf = self.clone();
         self.cx.task(
@@ -543,7 +544,7 @@ impl Shelf {
                     Ok(Ok(data)) => Ok(data),
                     result => target.cached(page).await.ok_or_else(|| match result {
                         Ok(Err(error)) => error,
-                        _ => "AniList took too long to respond.".into(),
+                        _ => tr("anilist_took_too_long").into(),
                     }),
                 }
             },
@@ -555,7 +556,7 @@ impl Shelf {
                         replace(ui, shelf.status, |ui| {
                             if !data.has_next_page && shelf.seen.borrow().is_empty() {
                                 shelf.rail.set_height(ui, 0.0);
-                                label(ui, "No titles found.");
+                                label(ui, tr("no_titles_found"));
                             }
                         });
                         shelf
@@ -563,9 +564,9 @@ impl Shelf {
                             .set(page.checked_add(1).filter(|_| data.has_next_page));
                     }
                     Err(error) => replace(ui, shelf.status, |ui| {
-                        wrapped(ui, &format!("Could not load more titles: {error}"));
+                        wrapped(ui, &format!("{}: {error}", tr("could_not_load_more_titles")));
                         let shelf = shelf.clone();
-                        super::action(ui, "Try again", 92.0, move |ui| shelf.load_more(ui, page));
+                        super::action(ui, tr("try_again"), 92.0, move |ui| shelf.load_more(ui, page));
                     }),
                 }
             },
@@ -609,7 +610,7 @@ impl Shelf {
         self.rail.restore(ui, offset);
         replace(ui, self.status, |ui| {
             if items.is_empty() && !data.has_next_page {
-                label(ui, "No titles found.");
+                label(ui, tr("no_titles_found"));
             }
         });
         if let Some(spotlight) = &self.spotlight {
@@ -936,7 +937,7 @@ impl Spotlight {
                 .gap(2.0),
             |ui| {
                 if count < 2 || width >= 360.0 {
-                    eyebrow(ui, "IN THE SPOTLIGHT");
+                    eyebrow(ui, tr("in_the_spotlight"));
                 } else {
                     space(ui, 0.0);
                 }
@@ -1041,10 +1042,10 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
             }
             if page.media_type.unwrap_or(media) == MediaKind::Manga {
                 if let Some(chapters) = page.chapters {
-                    meta.push(format!("{chapters} chapters"));
+                    meta.push(tr("meta_chapters").replace("{count}", &chapters.to_string()));
                 }
             } else if let Some(episodes) = page.episodes {
-                meta.push(format!("{episodes} episodes"));
+                meta.push(tr("meta_episodes").replace("{count}", &episodes.to_string()));
             }
             label(ui, &meta.join("  ·  "));
         },
@@ -1052,7 +1053,7 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
     space(ui, 14.0);
     let summary = detail::description(&page.description);
     let summary = if summary.is_empty() {
-        "A new world is waiting. Find your next favorite."
+        tr("a_new_world_is_waiting_find_your")
     } else {
         &summary
     };
@@ -1066,11 +1067,14 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
         space(ui, 14.0);
         let cx = cx.clone();
         modal::primary(
-            if page.media_type.unwrap_or(media) == MediaKind::Manga {
-                "›  Explore this manga"
-            } else {
-                "›  Explore this anime"
-            },
+            &format!(
+                "›  {}",
+                if page.media_type.unwrap_or(media) == MediaKind::Manga {
+                    tr("explore_this_manga")
+                } else {
+                    tr("explore_this_anime")
+                }
+            ),
             160.0,
         )
         .on_click(move |ui| cx.navigate(ui, Route::Detail(id)))
@@ -1082,20 +1086,20 @@ fn welcome(ui: &mut Ui, cx: &Context, media: MediaKind) {
     ui.stack(
         StackLayout::vertical(Size::Fill, Size::Auto).padding(29.0),
         |ui| {
-            eyebrow(ui, "WELCOME TO YOUR NEXT OBSESSION");
+            eyebrow(ui, tr("welcome_to_your_next_obsession"));
             space(ui, 14.0);
-            theme::text("Great stories start here.")
+            theme::text(tr("great_stories_start_here"))
                 .font_size(36.0)
                 .selectable(false)
                 .build(ui);
             space(ui, 8.0);
             label(
                 ui,
-                "Discover what’s trending, find an old favorite, or fall into something new.",
+                tr("discover_what_s_trending_find_an_old"),
             );
             space(ui, 20.0);
             let cx = cx.clone();
-            modal::primary("Explore the catalog", 162.0)
+            modal::primary(tr("explore_the_catalog"), 162.0)
                 .on_click(move |ui| {
                     browser::open_discover(ui, &cx, media, browser::Order::Trending)
                 })

@@ -13,7 +13,7 @@ use super::{
     Context, cards, detail::links, format_name, image_url, kind_name, poster, replace, slot,
     styled_text_block, title,
 };
-use crate::yoru_frontend::{CLEAR, accent, background, chrome, i18n::tr, muted, rail_width};
+use crate::yoru_frontend::{CLEAR, accent, background, chrome, i18n::{self, tr}, muted, rail_width};
 
 mod artwork;
 mod info;
@@ -209,7 +209,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
                                             for genre in &page.genres {
                                                 items.push(badge(
                                                     ui,
-                                                    genre,
+                                                    i18n::genre_name(genre),
                                                     accent(),
                                                     theme::surface().lerp(accent(), 0.09),
                                                     theme::border().lerp(accent(), 0.08),
@@ -655,14 +655,14 @@ pub(super) fn metadata(page: &AnimePage) -> Vec<String> {
             .map_or_else(|| kind_name(page), format_name)
             .to_owned(),
     ];
-    let mut count = |total: Option<i32>, unit: &str| {
+    let mut count = |total: Option<i32>, key: &'static str| {
         if let Some(total) = total.filter(|total| *total > 0) {
-            facts.push(format!("·  {total} {unit}"));
+            facts.push(tr(key).replace("{total}", &total.to_string()));
         }
     };
     if page.media_type == Some(MediaKind::Manga) {
-        count(page.chapters, "chapters");
-        count(page.volumes, "volumes");
+        count(page.chapters, "metadata_chapters");
+        count(page.volumes, "metadata_volumes");
     } else {
         let season = page.season.map(|season| match season {
             Season::Winter => tr("winter"),
@@ -671,18 +671,20 @@ pub(super) fn metadata(page: &AnimePage) -> Vec<String> {
             Season::Fall => tr("fall"),
         });
         match (season, page.season_year) {
-            (Some(season), Some(year)) => facts.push(format!("·  {season} {year}")),
+            (Some(season), Some(year)) => facts.push(
+                tr("metadata_season_year")
+                    .replace("{season}", season)
+                    .replace("{year}", &year.to_string()),
+            ),
             (Some(season), None) => facts.push(format!("·  {season}")),
             (None, Some(year)) => facts.push(format!("·  {year}")),
             (None, None) => (),
         }
-        for (total, unit) in [
-            (page.episodes, "episodes"),
-            (page.duration_minutes, "min/ep"),
-        ] {
-            if let Some(total) = total.filter(|total| *total > 0) {
-                facts.push(format!("·  {total} {unit}"));
-            }
+        if let Some(total) = page.episodes.filter(|total| *total > 0) {
+            facts.push(tr("metadata_episodes").replace("{episodes}", &total.to_string()));
+        }
+        if let Some(total) = page.duration_minutes.filter(|total| *total > 0) {
+            facts.push(tr("metadata_minutes_per_episode").replace("{minutes}", &total.to_string()));
         }
     }
     facts

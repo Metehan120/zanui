@@ -1,5 +1,6 @@
 //! Native month calendar backed by the shared AniList schedule cache.
 
+use crate::yoru_frontend::i18n::{self, tr};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet},
@@ -42,8 +43,8 @@ enum Scope {
 impl Scope {
     fn label(self) -> &'static str {
         match self {
-            Self::Library => "My Library",
-            Self::All => "All Airings",
+            Self::Library => tr("week_my_library"),
+            Self::All => tr("week_all"),
         }
     }
 }
@@ -146,8 +147,8 @@ impl Calendar {
                 data: Rc::new(RefCell::new(Data {
                     airings: None,
                     message: match scope {
-                        Scope::Library => "Opening your library and cached schedule…",
-                        Scope::All => "Loading the public schedule…",
+                        Scope::Library => tr("calendar_opening_library"),
+                        Scope::All => tr("calendar_loading_public"),
                     }
                     .into(),
                     loading: true,
@@ -211,7 +212,7 @@ impl MonthView {
                     {
                         let mut data = view.data.borrow_mut();
                         data.airings = Some(airings);
-                        data.message = "Showing cached airings while updating…".into();
+                        data.message = tr("calendar_showing_cached").into();
                     }
                     view.draw(ui);
                 }
@@ -223,7 +224,7 @@ impl MonthView {
                         let schedule =
                             tokio::time::timeout(REQUEST_TIMEOUT, week::load(start, end, force))
                                 .await
-                                .map_err(|_| "AniList took too long to respond.".to_owned())??;
+                                .map_err(|_| tr("anilist_took_too_long").to_owned())??;
                         Ok(airing_days(month, Some(&schedule), None, language))
                     },
                     move |ui, result| done.finish(ui, result),
@@ -243,9 +244,9 @@ impl MonthView {
                 }
                 Err(error) => {
                     data.message = if data.airings.is_some() {
-                        format!("Could not update the schedule; showing cached airings. {error}")
+                        tr("calendar_update_failed").replace("{error}", &error)
                     } else {
-                        format!("Could not load airings: {error}")
+                        tr("calendar_load_failed").replace("{error}", &error)
                     };
                 }
             }
@@ -278,11 +279,8 @@ impl MonthView {
             .unwrap_or_default();
         self.area.clear(ui);
         self.area.add(ui, |ui| {
-            heading(ui, "Airing Calendar");
-            label(
-                ui,
-                "Select a day to see its episodes. Airing times are shown in your local timezone.",
-            );
+            heading(ui, tr("week_heading"));
+            label(ui, tr("calendar_subtitle"));
             row(ui, |ui| {
                 for scope in [Scope::Library, Scope::All] {
                     let calendar = self.calendar.clone();
@@ -298,7 +296,7 @@ impl MonthView {
                 }
                 if !data.loading {
                     let calendar = self.calendar.clone();
-                    action(ui, "Refresh", 92.0, move |ui| {
+                    action(ui, tr("refresh"), 92.0, move |ui| {
                         calendar.open(ui, selection.scope == Scope::All);
                     });
                 }
@@ -316,7 +314,7 @@ impl MonthView {
                         let view = self.clone();
                         action(ui, "‹", 36.0, move |ui| view.select(ui, previous));
                     }
-                    theme::text(&month.format("%B %Y").to_string())
+                    theme::text(&month_title(month))
                         .bold()
                         .centered(true)
                         .build(ui);
@@ -328,7 +326,7 @@ impl MonthView {
                         action(ui, "›", 36.0, move |ui| view.select(ui, next));
                     }
                     let view = self.clone();
-                    action(ui, "Today", 80.0, move |ui| {
+                    action(ui, tr("week_today"), 80.0, move |ui| {
                         view.select(ui, Local::now().date_naive())
                     });
                 },
@@ -373,8 +371,10 @@ impl MonthView {
                     .columns(7)
                     .gap(CELL_GAP),
                 |ui| {
-                    for day in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] {
-                        theme::text(day)
+                    for day in [
+                        "week_mon", "week_tue", "week_wed", "week_thu", "week_fri", "week_sat", "week_sun",
+                    ] {
+                        theme::text(tr(day))
                             .font_size(12.0)
                             .color(theme::muted())
                             .bold()
@@ -485,16 +485,14 @@ impl MonthView {
     }
 
     fn agenda(&self, ui: &mut Ui, day: NaiveDate, airings: Option<&Airings>) {
-        heading(ui, &day.format("%A, %B %-d").to_string());
+        heading(ui, &agenda_heading(day));
         let Some(airings) = airings else { return };
         if let Some(episodes) = airings.get(&day) {
             for episode in episodes {
-                let caption = format!(
-                    "{} · Ep. {} · {}",
-                    episode.time.format("%H:%M"),
-                    episode.number,
-                    episode.title
-                );
+                let caption = tr("calendar_agenda_episode")
+                    .replace("{time}", &episode.time.format("%H:%M").to_string())
+                    .replace("{number}", &episode.number.to_string())
+                    .replace("{title}", &episode.title);
                 let (id, cx) = (episode.id, self.calendar.cx.clone());
                 super::catalog::styled_text_block(ui, &caption, 14.0, |text| {
                     text.color(theme::accent())
@@ -507,9 +505,9 @@ impl MonthView {
             label(
                 ui,
                 if airings.is_empty() {
-                    "No airings this month."
+                    tr("calendar_no_airings_month")
                 } else {
-                    "No airings on this day."
+                    tr("calendar_no_airings_day")
                 },
             );
         }
@@ -530,7 +528,7 @@ fn day_preview(
             .gap(2.0),
         |ui| {
             let caption = if today {
-                format!("{} · Today", date.day())
+                tr("calendar_today_cell").replace("{day}", &date.day().to_string())
             } else {
                 date.day().to_string()
             };
@@ -548,10 +546,16 @@ fn day_preview(
                 .color(date_ink)
                 .build(ui);
             for episode in episodes.iter().take(2) {
-                small(&format!("E{} · {}", episode.number, episode.title)).build(ui);
+                small(
+                    &tr("calendar_cell_episode")
+                        .replace("{number}", &episode.number.to_string())
+                        .replace("{title}", &episode.title),
+                )
+                .build(ui);
             }
             if episodes.len() > 2 {
-                small(&format!("+{} more", episodes.len() - 2)).build(ui);
+                small(&tr("calendar_more_episodes").replace("{count}", &(episodes.len() - 2).to_string()))
+                    .build(ui);
             }
         },
     );
@@ -576,6 +580,21 @@ fn artwork_url(image: &ImageType) -> Option<&str> {
         ImageType::CachedImage(url) | ImageType::ImageUrl(url) if !url.is_empty() => Some(url),
         _ => None,
     }
+}
+
+fn month_name(date: NaiveDate) -> &'static str {
+    i18n::month_long(date.month0())
+}
+
+fn month_title(date: NaiveDate) -> String {
+    i18n::fill(tr("calendar_month"), &[month_name(date), &date.year().to_string()])
+}
+
+fn agenda_heading(day: NaiveDate) -> String {
+    tr("calendar_agenda_heading")
+        .replace("{weekday}", i18n::weekday_long(day.weekday()))
+        .replace("{month}", month_name(day))
+        .replace("{day}", &day.day().to_string())
 }
 
 fn month_start(date: NaiveDate) -> NaiveDate {

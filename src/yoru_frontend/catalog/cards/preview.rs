@@ -19,7 +19,10 @@ use super::super::{
     detail_hero::{metadata, status_name},
     media_id, replace, slot, styled_text_block, title, wrapped,
 };
-use crate::yoru_frontend::{i18n::tr, people, row, theme};
+use crate::yoru_frontend::{
+    i18n::{self, tr},
+    people, row, theme,
+};
 
 pub(in crate::yoru_frontend::catalog) fn install(
     ui: &mut Ui,
@@ -78,12 +81,12 @@ fn menu(ui: &mut Ui, cx: &Context, node: NodeId, page: &Rc<AnimePage>, anchor: A
         Copy,
     }
     let items = [
-        Some(("Quick preview", Action::Preview)),
-        Some(("View details", Action::Navigate(Route::Detail(id)))),
+        Some((tr("preview_quick_preview"), Action::Preview)),
+        Some((tr("view_details"), Action::Navigate(Route::Detail(id)))),
         (page.media_type == Some(MediaKind::Manga))
-            .then_some(("Read manga", Action::Navigate(Route::Reader(id)))),
-        Some(("View on AniList ↗", Action::Open)),
-        Some(("Copy AniList link", Action::Copy)),
+            .then_some((tr("preview_read_manga"), Action::Navigate(Route::Reader(id)))),
+        Some((tr("studios_view_on_anilist"), Action::Open)),
+        Some((tr("copy_anilist_link"), Action::Copy)),
     ];
     let context = cx.clone();
     let page = page.clone();
@@ -121,7 +124,7 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
     let Some(id) = media_id(page.id) else {
         return;
     };
-    let dialog = cx.modals.show_wide(ui, "Quick preview", 760.0, ui.window_size().y() * 0.92);
+    let dialog = cx.modals.show_wide(ui, tr("preview_quick_preview"), 760.0, ui.window_size().y() * 0.92);
     let mut context = cx.clone();
     context.clips.clear();
     let context = context.clipped_to(dialog.body.root);
@@ -169,10 +172,7 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
             }
             Update::Finished(Err(_)) => {
                 replace(ui, notice, |ui| {
-                    wrapped(
-                        ui,
-                        "Full preview details are unavailable. Showing available information.",
-                    )
+                    wrapped(ui, tr("preview_unavailable"))
                 });
             }
             Update::Finished(Ok(_)) => (),
@@ -182,7 +182,7 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
 
 fn overview(ui: &mut Ui, cx: &Context, page: &AnimePage, width: f32) {
     if hidden(cx, page) {
-        wrapped(ui, "This title is hidden by your adult-content setting.");
+        wrapped(ui, tr("hidden_by_adult_setting"));
         return;
     }
     let name = title(page, cx.settings.borrow().title_language);
@@ -228,9 +228,17 @@ fn overview(ui: &mut Ui, cx: &Context, page: &AnimePage, width: f32) {
                         text.color(theme::muted())
                     });
                     if !page.genres.is_empty() {
-                        styled_text_block(ui, &page.genres.join(" · "), 13.0, |text| {
-                            text.color(theme::accent())
-                        });
+                        styled_text_block(
+                            ui,
+                            &page
+                                .genres
+                                .iter()
+                                .map(|genre| i18n::genre_name(genre))
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                            13.0,
+                            |text| text.color(theme::accent()),
+                        );
                     }
                     if axis == Axis::Horizontal {
                         ScrollArea::new(Size::Fill, Size::Fill)
@@ -249,7 +257,7 @@ fn overview(ui: &mut Ui, cx: &Context, page: &AnimePage, width: f32) {
 
 fn synopsis(ui: &mut Ui, page: &AnimePage) {
     ui.frame(Frame::new(Size::Fill, Size::Px(4.0), crate::yoru_frontend::CLEAR));
-    theme::text("SYNOPSIS")
+    theme::text(tr("synopsis"))
         .font_size(11.0)
         .bold()
         .color(theme::muted())
@@ -259,7 +267,7 @@ fn synopsis(ui: &mut Ui, page: &AnimePage) {
     wrapped(
         ui,
         if synopsis.is_empty() {
-            "No synopsis in this preview. Open details for more."
+            tr("preview_no_synopsis")
         } else {
             &synopsis
         },
@@ -287,7 +295,7 @@ fn status_badge(ui: &mut Ui, status: &str) {
 
 fn detail_action(ui: &mut Ui, cx: &Context, id: u32, width: f32) {
     let cx = cx.clone();
-    action(ui, "View details", width, move |ui| {
+    action(ui, tr("view_details"), width, move |ui| {
         cx.navigate(ui, Route::Detail(id))
     });
 }

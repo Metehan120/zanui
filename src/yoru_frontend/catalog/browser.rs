@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::{genre_name, tr};
 use crate::yoru_frontend::theme;
 use std::{
     cell::{Cell, RefCell},
@@ -384,20 +385,20 @@ impl Browser {
                 let chart = DISCOVER_ORDERS
                     .iter()
                     .find(|(_, order)| *order == criteria.order)
-                    .map_or("Browse", |(label, _)| *label);
+                    .map_or(tr("browse_heading_fallback"), |(key, _)| tr(key));
                 heading(
                     ui,
                     &format!(
                         "{chart} {}",
                         if criteria.kind == MediaKind::Manga {
-                            "manga"
+                            tr("media_manga")
                         } else {
-                            "anime"
+                            tr("media_anime")
                         }
                     ),
                 );
             } else {
-                heading(ui, "Search results");
+                heading(ui, tr("browse_search_results"));
             }
         });
         let loading = feed::mount(
@@ -413,7 +414,7 @@ impl Browser {
 
     fn invalid_year(&self, ui: &mut Ui) {
         super::show_slot(ui, self.validation, |ui| {
-            label(ui, "Enter a four-digit year or leave it blank.")
+            label(ui, tr("browse_year_hint"))
         });
     }
 
@@ -429,10 +430,7 @@ impl Browser {
         };
         if conflicts {
             super::show_slot(ui, self.validation, |ui| {
-                wrapped(
-                    ui,
-                    "The Upcoming chart only shows upcoming titles. Set release status to Any status, or choose a different chart.",
-                );
+                wrapped(ui, tr("browse_upcoming_conflict"));
             });
             return;
         }
@@ -484,7 +482,7 @@ impl Browser {
             filter_panel(ui, 16.0, theme::alpha(theme::surface(), 100), |ui| {
                 let search_mode = self.mode == Mode::Search;
                 if search_mode {
-                    theme::text("Find your next favorite")
+                    theme::text(tr("browse_find_favorite_heading"))
                         .font_size(18.0)
                         .bold()
                         .build(ui);
@@ -495,25 +493,17 @@ impl Browser {
                             (cell * columns as f32 + 12.0 * (columns - 1) as f32 - 108.0)
                                 .max(120.0),
                         )
-                        .placeholder(&format!("Search by title…"))
+                        .placeholder(tr("browse_search_placeholder"))
                         .on_change(move |_, text| state.borrow_mut().draft.query = text.to_owned())
                         .on_submit(move |ui, _| view.submit(ui))
                         .build(ui);
                         input.set_text(ui, &draft.query);
                         let view = self.clone();
-                        modal::primary("Search", 100.0)
+                        modal::primary(tr("search"), 100.0)
                             .on_click(move |ui| view.submit(ui))
                             .build(ui);
                     });
-                    let toggle = Button::new(
-                        if FILTERS_OPEN.get() {
-                            "Filters ▾"
-                        } else {
-                            "Filters ▸"
-                        },
-                        100.0,
-                        32.0,
-                    )
+                    let toggle = Button::new(&filters_caption(FILTERS_OPEN.get()), 100.0, 32.0)
                     .style(theme::segment(FILTERS_OPEN.get()))
                     .build(ui);
                     let body = ui.stack(
@@ -525,7 +515,7 @@ impl Browser {
                     toggle.set_on_click(ui, move |ui| {
                         let open = !FILTERS_OPEN.get();
                         FILTERS_OPEN.set(open);
-                        toggle.set_text(ui, if open { "Filters ▾" } else { "Filters ▸" });
+                        toggle.set_text(ui, &filters_caption(open));
                         toggle.set_style(ui, theme::segment(open));
                         if let Some(mut stack) = ui.stack_mut(body) {
                             stack.visible = open;
@@ -574,54 +564,54 @@ impl Browser {
                         .gap(12.0),
                     |ui| {
                         let default_sort = match self.mode {
-                            Mode::Discover => "Chart default",
-                            Mode::Search => "Relevance",
+                            Mode::Discover => tr("browse_chart_default"),
+                            Mode::Search => tr("browse_relevance"),
                         };
                         if draft.order != Order::Newest {
                             self.select(
                                 ui,
-                                "Sort by",
-                                std::iter::once((default_sort, None)).chain(SORTS.iter().copied()),
+                                tr("sort_by"),
+                                std::iter::once((default_sort, None)).chain(labelled(SORTS)),
                                 draft.sort,
                                 |s, v| s.sort = v,
                             );
                         }
-                        let genres = std::iter::once(("Any genre", None)).chain(
+                        let genres = std::iter::once((tr("browse_any_genre"), None)).chain(
                             GENRES
                                 .iter()
                                 .copied()
                                 .filter(|genre| adult_allowed || *genre != "Hentai")
-                                .map(|genre| (genre, Some(genre))),
+                                .map(|genre| (genre_name(genre), Some(genre))),
                         );
-                        self.select(ui, "Genre", genres, draft.genre, |s, v| s.genre = v);
+                        self.select(ui, tr("genre"), genres, draft.genre, |s, v| s.genre = v);
 
                         self.select(
                             ui,
-                            "Format",
-                            formats(draft.kind).iter().copied(),
+                            tr("format"),
+                            labelled(formats(draft.kind)),
                             draft.format,
                             |s, v| s.format = v,
                         );
                         if draft.kind == MediaKind::Anime {
                             self.select(
                                 ui,
-                                "Anime season",
-                                SEASONS.iter().copied(),
+                                tr("browse_anime_season"),
+                                labelled(SEASONS),
                                 draft.season,
                                 |s, v| s.season = v,
                             );
                         }
                         self.select(
                             ui,
-                            "Release status",
-                            STATUSES.iter().copied(),
+                            tr("browse_release_status"),
+                            labelled(STATUSES),
                             draft.status,
                             |s, v| s.status = v,
                         );
                         self.field(
                             ui,
-                            "Release year",
-                            "e.g. 2024",
+                            tr("browse_release_year"),
+                            tr("browse_year_placeholder"),
                             &year_input,
                             CELL_WIDTH.get(),
                             |s, text| s.year_input = text,
@@ -632,10 +622,10 @@ impl Browser {
                         }
                         self.select(
                             ui,
-                            "Minimum score",
+                            tr("minimum_score"),
                             scores.into_iter().map(|score| {
                                 let text = if score == 0 {
-                                    "Any score".into()
+                                    tr("browse_any_score").into()
                                 } else {
                                     format!("{score}%")
                                 };
@@ -647,8 +637,8 @@ impl Browser {
                         if self.mode == Mode::Search {
                             self.field(
                                 ui,
-                                "AniList tag",
-                                "e.g. Time Skip",
+                                tr("browse_anilist_tag"),
+                                tr("browse_tag_placeholder"),
                                 &draft.tag,
                                 CELL_WIDTH.get(),
                                 |s, text| s.draft.tag = text,
@@ -658,7 +648,7 @@ impl Browser {
                 );
                 if adult_allowed {
                     let state = self.state.clone();
-                    theme::checkbox("Include adult titles", 180.0)
+                    theme::checkbox(tr("browse_include_adult"), 180.0)
                         .checked(draft.include_adult)
                         .on_change(move |_, checked| {
                             state.borrow_mut().draft.include_adult = checked
@@ -672,12 +662,12 @@ impl Browser {
                     |ui| {
                         if self.mode == Mode::Discover {
                             let view = self.clone();
-                            modal::primary("Apply filters", 126.0)
+                            modal::primary(tr("browse_apply_filters"), 126.0)
                                 .on_click(move |ui| view.submit(ui))
                                 .build(ui);
                         }
                         let view = self.clone();
-                        action(ui, "Reset filters", 126.0, move |ui| {
+                        action(ui, tr("reset_filters"), 126.0, move |ui| {
                             let query = view.state.borrow().draft.query.clone();
                             let mut fresh = Criteria::for_mode(view.mode);
                             fresh.query = query;
@@ -687,7 +677,7 @@ impl Browser {
                         });
                         if self.mode == Mode::Search {
                             let view = self.clone();
-                            action(ui, "Clear all", 126.0, move |ui| {
+                            action(ui, tr("clear_all"), 126.0, move |ui| {
                                 view.state
                                     .borrow_mut()
                                     .set_draft(Criteria::for_mode(view.mode));
@@ -696,7 +686,7 @@ impl Browser {
                             });
                         }
                         let view = self.clone();
-                        action(ui, "Saved filters", 126.0, move |ui| view.saved_filters(ui));
+                        action(ui, tr("discover_saved_filters"), 126.0, move |ui| view.saved_filters(ui));
                     },
                 );
             }
@@ -717,7 +707,8 @@ impl Browser {
                 label(ui, subtitle);
                 space(ui, 9.0);
                 super::row(ui, |ui| {
-                    for &(name, order) in DISCOVER_ORDERS {
+                    for &(key, order) in DISCOVER_ORDERS {
+                        let name = tr(key);
                         let active = draft.order == order;
                         let view = self.clone();
                         Button::new(name, 90.0, 34.0)
@@ -858,58 +849,58 @@ fn filter_panel(
 fn discover_copy(order: Order, kind: MediaKind) -> (&'static str, &'static str) {
     match order {
         Order::Trending => (
-            "In the conversation",
+            tr("in_the_conversation"),
             if kind == MediaKind::Manga {
-                "The manga everyone is talking about. Find the story that draws you in."
+                tr("the_manga_everyone_is_talking_about_find")
             } else {
-                "The anime everyone is talking about. Find the story that draws you in."
+                tr("the_anime_everyone_is_talking_about_find")
             },
         ),
         Order::Popular => (
-            "Worth the obsession",
-            "Big worlds. Unforgettable characters. Explore the all-time favorites.",
+            tr("worth_the_obsession"),
+            tr("big_worlds_unforgettable_characters_explore_the_all"),
         ),
         Order::TopRated => (
-            "Stories that stay with you",
-            "Explore the highest-rated titles and find a story worth remembering.",
+            tr("stories_that_stay_with_you"),
+            tr("browse_top_rated_blurb"),
         ),
-        Order::Upcoming => ("On the horizon", "Your next obsession is on its way."),
-        Order::Newest => ("Fresh arrivals", "Explore the newest releases."),
-        Order::Relevance => ("Discover", "Find your next favorite."),
+        Order::Upcoming => (tr("on_the_horizon"), tr("home_your_next_obsession_is_on_its_way")),
+        Order::Newest => (tr("browse_fresh_arrivals"), tr("browse_newest_blurb")),
+        Order::Relevance => (tr("discover"), tr("find_your_next_favorite")),
     }
 }
 
 const DISCOVER_ORDERS: &[(&str, Order)] = &[
-    ("Trending", Order::Trending),
-    ("Popular", Order::Popular),
-    ("Top rated", Order::TopRated),
-    ("Upcoming", Order::Upcoming),
-    ("Newest", Order::Newest),
+    ("feed_trending", Order::Trending),
+    ("feed_popular", Order::Popular),
+    ("feed_top_rated", Order::TopRated),
+    ("browse_upcoming", Order::Upcoming),
+    ("browse_newest", Order::Newest),
 ];
 const SORTS: &[(&str, Option<MediaSort>)] = &[
-    ("Popular", Some(MediaSort::PopularityDesc)),
-    ("Top rated", Some(MediaSort::ScoreDesc)),
-    ("Trending", Some(MediaSort::TrendingDesc)),
-    ("Most favorites", Some(MediaSort::FavouritesDesc)),
-    ("Newest", Some(MediaSort::StartDateDesc)),
-    ("Oldest", Some(MediaSort::StartDate)),
-    ("Title", Some(MediaSort::TitleRomaji)),
-    ("Most episodes / chapters", Some(MediaSort::EpisodesDesc)),
+    ("feed_popular", Some(MediaSort::PopularityDesc)),
+    ("feed_top_rated", Some(MediaSort::ScoreDesc)),
+    ("feed_trending", Some(MediaSort::TrendingDesc)),
+    ("browse_most_favorites", Some(MediaSort::FavouritesDesc)),
+    ("browse_newest", Some(MediaSort::StartDateDesc)),
+    ("browse_oldest", Some(MediaSort::StartDate)),
+    ("title", Some(MediaSort::TitleRomaji)),
+    ("most_episodes_chapters", Some(MediaSort::EpisodesDesc)),
 ];
 const STATUSES: &[(&str, Option<MediaStatus>)] = &[
-    ("Any status", None),
-    ("Releasing", Some(MediaStatus::Releasing)),
-    ("Finished", Some(MediaStatus::Finished)),
-    ("Hiatus", Some(MediaStatus::Hiatus)),
-    ("Cancelled", Some(MediaStatus::Cancelled)),
-    ("Upcoming", Some(MediaStatus::NotYetReleased)),
+    ("browse_any_status", None),
+    ("browse_releasing", Some(MediaStatus::Releasing)),
+    ("finished", Some(MediaStatus::Finished)),
+    ("browse_hiatus", Some(MediaStatus::Hiatus)),
+    ("cancelled", Some(MediaStatus::Cancelled)),
+    ("browse_upcoming", Some(MediaStatus::NotYetReleased)),
 ];
 const SEASONS: &[(&str, Option<MediaSeason>)] = &[
-    ("Any season", None),
-    ("Winter", Some(MediaSeason::Winter)),
-    ("Spring", Some(MediaSeason::Spring)),
-    ("Summer", Some(MediaSeason::Summer)),
-    ("Fall", Some(MediaSeason::Fall)),
+    ("browse_any_season", None),
+    ("winter", Some(MediaSeason::Winter)),
+    ("spring", Some(MediaSeason::Spring)),
+    ("summer", Some(MediaSeason::Summer)),
+    ("fall", Some(MediaSeason::Fall)),
 ];
 const GENRES: &[&str] = &[
     "Action",
@@ -933,23 +924,34 @@ const GENRES: &[&str] = &[
     "Thriller",
 ];
 
+/// Table labels are language keys; resolve them where they are displayed.
+fn labelled<T: Copy>(
+    table: &'static [(&'static str, T)],
+) -> impl Iterator<Item = (&'static str, T)> {
+    table.iter().map(|&(key, value)| (tr(key), value))
+}
+
+fn filters_caption(open: bool) -> String {
+    format!("{} {}", tr("filters"), if open { "▾" } else { "▸" })
+}
+
 fn formats(kind: MediaKind) -> &'static [(&'static str, Option<MediaFormat>)] {
     match kind {
         MediaKind::Anime => &[
-            ("Any format", None),
-            ("TV series", Some(MediaFormat::Tv)),
-            ("TV short", Some(MediaFormat::TvShort)),
-            ("Movie", Some(MediaFormat::Movie)),
-            ("Special", Some(MediaFormat::Special)),
-            ("OVA", Some(MediaFormat::Ova)),
-            ("ONA", Some(MediaFormat::Ona)),
-            ("Music", Some(MediaFormat::Music)),
+            ("browse_any_format", None),
+            ("tv_series", Some(MediaFormat::Tv)),
+            ("tv_short", Some(MediaFormat::TvShort)),
+            ("movie", Some(MediaFormat::Movie)),
+            ("special", Some(MediaFormat::Special)),
+            ("browse_ova", Some(MediaFormat::Ova)),
+            ("browse_ona", Some(MediaFormat::Ona)),
+            ("music", Some(MediaFormat::Music)),
         ],
         MediaKind::Manga => &[
-            ("Any format", None),
-            ("Manga", Some(MediaFormat::Manga)),
-            ("Novel", Some(MediaFormat::Novel)),
-            ("One-shot", Some(MediaFormat::OneShot)),
+            ("browse_any_format", None),
+            ("manga", Some(MediaFormat::Manga)),
+            ("novel", Some(MediaFormat::Novel)),
+            ("one_shot", Some(MediaFormat::OneShot)),
         ],
     }
 }

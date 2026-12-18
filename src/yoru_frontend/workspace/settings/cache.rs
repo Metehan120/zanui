@@ -99,10 +99,7 @@ impl Section {
                 }
             }
             self.buttons(ui);
-            small(
-                ui,
-                "Images usually take up more cache space; clearing metadata typically has a smaller effect. The database file may not shrink immediately.",
-            );
+            small(ui, tr("cache_note"));
             styled_text_block(
                 ui,
                 tr("your_library_notes_scores_and_favorites_will"),
@@ -112,7 +109,7 @@ impl Section {
             if self.state.borrow().details {
                 small(
                     ui,
-                    "Search results refresh after 15 minutes. Catalog feeds, anime details, characters and artwork refresh after 7 minutes 30 seconds. Cached content appears immediately, stays visible while refreshing, and is kept if an update fails. Refreshing does not renew the old record's timestamp. When cached data reaches the limit, all cached images are cleared rather than individual oldest records. Metadata reaching 25% of the limit clears both groups. Database overhead is not included in the cached data limit. Cleared pages are reused, so the file may not shrink. Already displayed artwork stays visible; missing cached artwork is downloaded again when needed.",
+                    tr("cache_details"),
                 );
             }
             let section = self.clone();
@@ -200,7 +197,7 @@ impl Section {
                 match result {
                     Ok(()) => {
                         section.cx.settings.borrow_mut().cache_size_gib = gib;
-                        section.say(ui, format!("Cache limit set to {}.", describe(gib)));
+                        section.say(ui, tr("cache_limit_set").replace("{limit}", &describe(gib)));
                     }
                     Err(error) => section.say(ui, error),
                 }
@@ -213,12 +210,12 @@ impl Section {
             let section = self.clone();
             action(ui, tr("inspect_cache_usage"), 168.0, move |ui| section.inspect(ui));
             for (caption, scope, description) in [
-                (tr("clear_images"), ClearScope::Images, "cached images"),
-                (tr("clear_metadata"), ClearScope::Metadata, "cached metadata"),
+                (tr("clear_images"), ClearScope::Images, tr("cache_images_desc")),
+                (tr("clear_metadata"), ClearScope::Metadata, tr("cache_metadata_desc")),
                 (
                     tr("clear_all_cache"),
                     ClearScope::All,
-                    "all cached images and metadata",
+                    tr("cache_all_desc"),
                 ),
             ] {
                 let section = self.clone();
@@ -235,7 +232,7 @@ impl Section {
         if std::mem::replace(&mut self.state.borrow_mut().busy, true) {
             return;
         }
-        self.say(ui, "Checking cache usage…");
+        self.say(ui, tr("cache_checking"));
         let section = self.clone();
         self.cx.task(
             ui,
@@ -276,26 +273,23 @@ impl Section {
         let dialog = self
             .cx
             .modals
-            .show_wide(ui, &format!("Clear {description}?"), 440.0, 300.0);
+            .show_wide(ui, &tr("cache_clear_title").replace("{what}", description), 440.0, 300.0);
         dialog.body.add(ui, |ui| {
-            summary(
-                ui,
-                "Your library, notes, scores and favorites are not affected. Cached artwork and catalog data are downloaded again when needed.",
-            );
+            summary(ui, tr("cache_clear_body"));
         });
         let section = self.clone();
         ui.child_of(dialog.footer, |ui| {
             row(ui, |ui| {
                 let host = section.cx.modals.clone();
                 let run = section.clone();
-                modal::danger("Clear", 120.0)
+                modal::danger(tr("clear"), 120.0)
                     .on_click(move |ui| {
                         host.close(ui);
                         run.clear(ui, scope, description);
                     })
                     .build(ui);
                 let host = section.cx.modals.clone();
-                action(ui, "Cancel", 88.0, move |ui| host.close(ui));
+                action(ui, tr("cancel"), 88.0, move |ui| host.close(ui));
             });
         });
     }
@@ -304,7 +298,7 @@ impl Section {
         if std::mem::replace(&mut self.state.borrow_mut().busy, true) {
             return;
         }
-        self.say(ui, format!("Clearing {description}…"));
+        self.say(ui, tr("cache_clearing").replace("{what}", description));
         let section = self.clone();
         self.cx.task(
             ui,
@@ -322,7 +316,7 @@ impl Section {
                 section.state.borrow_mut().busy = false;
                 section.say(
                     ui,
-                    result.map_or_else(|error| error, |()| format!("Cleared {description}.")),
+                    result.map_or_else(|error| error, |()| tr("cache_cleared").replace("{what}", description)),
                 );
             },
         );
@@ -332,7 +326,7 @@ impl Section {
 fn show_usage(ui: &mut Ui, usage: Usage) {
     {
         row(ui, |ui| {
-            theme::text(&format!("{:.1} MiB cached", usage.payload as f64 / MIB))
+            theme::text(&tr("cache_cached_mib").replace("{mib}", &format!("{:.1}", usage.payload as f64 / MIB)))
                 .font_size(18.0)
                 .bold()
                 .width(Size::Px(150.0))
@@ -341,12 +335,10 @@ fn show_usage(ui: &mut Ui, usage: Usage) {
             let detail = match (usage.file, usage.limit) {
                 (Some(file), Some(INFINITE_CACHE_BYTES)) => tr("cache_size_infinite_usage")
                     .replace("{mib}", &format!("{:.1}", file as f64 / MIB)),
-                (Some(file), Some(limit)) => format!(
-                    "{:.1} MiB on disk · {:.0} MiB cached data limit",
-                    file as f64 / MIB,
-                    limit as f64 / MIB
-                ),
-                _ => "Memory fallback · 256 MiB cached data limit".into(),
+                (Some(file), Some(limit)) => tr("cache_on_disk")
+                    .replace("{file}", &format!("{:.1}", file as f64 / MIB))
+                    .replace("{limit}", &format!("{:.0}", limit as f64 / MIB)),
+                _ => tr("cache_memory_fallback").into(),
             };
             small(ui, &detail);
         });

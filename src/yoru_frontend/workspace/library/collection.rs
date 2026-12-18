@@ -433,7 +433,7 @@ impl Screen {
             }
             caption(
                 ui,
-                &format!("{} of {} titles", matching.len(), entries.len()),
+                &tr("lib_titles_of").replace("{shown}", &matching.len().to_string()).replace("{total}", &entries.len().to_string()),
             );
             let shown = ((page + 1) * PAGE_SIZE).min(matching.len());
             let page_entries = matching.into_iter().take(shown);
@@ -604,7 +604,7 @@ impl Screen {
                     .border(1.0, theme::border()),
             );
             ui.child_of(cover, |ui| {
-                theme::text("No cover")
+                theme::text(tr("no_cover"))
                     .font_size(12.0)
                     .color(theme::muted())
                     .height(Size::Fill)
@@ -691,10 +691,8 @@ impl Screen {
         if entry.is_manga() && (entry.volume_progress > 0 || entry.volumes.is_some()) {
             body_caption(
                 ui,
-                &format!(
-                    "{} volumes read",
-                    count(entry.volume_progress, entry.volumes)
-                ),
+                &tr("lib_volumes_read")
+                    .replace("{count}", &count(entry.volume_progress, entry.volumes)),
             );
         }
         indicator(
@@ -739,7 +737,7 @@ impl Screen {
             };
             if shelf == Shelf::Catalog {
                 let cx = self.cx.clone();
-                let button = action_button("Details", 65.0)
+                let button = action_button(tr("details"), 65.0)
                     .on_click(move |ui| cx.navigate(ui, Route::Detail(id)))
                     .build(ui);
                 share_row(ui, button.root, wide);
@@ -747,7 +745,7 @@ impl Screen {
             edit_button(ui, editor, entry, tr("edit"), 59.0, wide);
             if entry.is_manga() {
                 let cx = self.cx.clone();
-                let button = action_button("Read", 52.0)
+                let button = action_button(tr("read_manga"), 52.0)
                     .on_click(move |ui| {
                         cx.navigate(
                             ui,
@@ -817,7 +815,7 @@ impl Screen {
                             }
                             let title = name.text();
                             if title.trim().is_empty() {
-                                editor::message(ui, notice, "Enter a title.");
+                                editor::message(ui, notice, tr("lib_enter_title"));
                                 return;
                             }
                             let manga = kind.selected() == Some(1);
@@ -844,7 +842,7 @@ impl Screen {
                                 }
                             };
                             busy.set(true);
-                            editor::message(ui, notice, "Saving…");
+                            editor::message(ui, notice, tr("lib_saving"));
                             let screen = screen.clone();
                             let busy = busy.clone();
                             storage_task(
@@ -874,7 +872,7 @@ impl Screen {
                                         Ok(library) => {
                                             screen.cx.modals.close(ui);
                                             screen.filters.borrow_mut().clear();
-                                            screen.list(ui, library, "Title added.");
+                                            screen.list(ui, library, tr("lib_title_added"));
                                         }
                                         Err(error) => editor::message(ui, notice, &error),
                                     }
@@ -903,7 +901,7 @@ fn tab_rows<F: FnMut(&mut Ui) + 'static>(
 ) {
     let mut tabs = vec![(
         Tab::Status(None),
-        format!("All  {}", counts.iter().sum::<usize>()),
+        format!("{}  {}", tr("lib_tab_all"), counts.iter().sum::<usize>()),
     )];
     if shelf == Shelf::Catalog {
         tabs.push((Tab::UpNext, tr("up_next").into()));

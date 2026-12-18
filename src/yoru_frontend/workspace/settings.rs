@@ -254,7 +254,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                     let glass = theme::checkbox(tr("glass_pages"), FIELD_WIDTH)
                         .checked(initial.glass_home_page)
                         .build(ui);
-                    let spotlight = theme::checkbox(tr("spotlight"), FIELD_WIDTH)
+                    let spotlight = theme::checkbox(tr("use_spotlight_banner_for_home_background"), FIELD_WIDTH)
                         .checked(initial.use_spotlight_banner_for_home_background)
                         .build(ui);
                     summary(ui, tr("use_the_first_spotlight_title_s_banner"));
@@ -284,7 +284,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                         let title = setting_row(
                             ui,
                             tr("anime_title_language"),
-                            "Falls back to the available title when a translation is missing.",
+                            tr("set_title_fallback"),
                             |ui| {
                                 dropdown(
                                     ui,
@@ -295,7 +295,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                             },
                         );
                         divider(ui);
-                        let sort = setting_row(ui, "Continue watching order", "", |ui| {
+                        let sort = setting_row(ui, tr("set_continue_order"), "", |ui| {
                             dropdown(
                                 ui,
                                 ContinueWatchingSort::ALL,
@@ -318,7 +318,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                             },
                         );
                         divider(ui);
-                        let adult = theme::checkbox("Allow adult titles", FIELD_WIDTH)
+                        let adult = theme::checkbox(tr("set_allow_adult"), FIELD_WIDTH)
                             .checked(initial.enable_hentai)
                             .build(ui);
                         (title, sort, add_mode, adult)
@@ -326,11 +326,11 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                 });
             let (request, (sync, periodic)) =
                 pane(ui, &mut nodes, active, Jump::StorageNetwork, |ui| {
-                    let request = preference_panel(ui, "", "Network pacing", |ui| {
+                    let request = preference_panel(ui, "", tr("network_pacing"), |ui| {
                         setting_row(
                             ui,
-                            "AniList request spacing (milliseconds)",
-                            "Control how often ZanUI sends requests to AniList.",
+                            tr("set_request_spacing"),
+                            tr("set_request_spacing_hint"),
                             |ui| {
                                 let request = theme::input(FIELD_WIDTH).build(ui);
                                 request.set_text(ui, &initial.request_interval_ms.to_string());
@@ -450,9 +450,11 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
                 let palette_draft = read_palette(&palette);
                 // Invalid text in one category must not block changes in another.
                 let validation = if interval.is_none() {
-                    Some(format!(
-                        "Request spacing must be between {min} and {max} ms."
-                    ))
+                    Some(
+                        tr("set_request_spacing_range")
+                            .replace("{min}", &min.to_string())
+                            .replace("{max}", &max.to_string()),
+                    )
                 } else {
                     palette_draft.as_ref().err().cloned()
                 };

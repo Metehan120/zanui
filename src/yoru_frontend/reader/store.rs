@@ -1,6 +1,7 @@
 //! ChapterStore owns local links and page offsets. The wire types below mirror the
 //! egui reader's private settings archive so both frontends can resume each other.
 
+use crate::yoru_frontend::i18n::tr;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs::{self, File, Metadata, OpenOptions},
@@ -39,7 +40,7 @@ impl Media {
             .checked_sub(offset)
             .and_then(|id| i32::try_from(id).ok())
             .filter(|&id| id > 0)
-            .ok_or("Invalid reader media ID")?;
+            .ok_or(tr("rd_bad_media_id"))?;
         Ok(Self { key, manual })
     }
 
@@ -61,7 +62,7 @@ pub(super) async fn blocking<T: Send + 'static>(
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|e| format!("Reader worker stopped: {e}"))?
+        .map_err(|e| tr("rd_worker_stopped_detail").replace("{error}", &e.to_string()))?
 }
 
 pub(super) async fn open(
@@ -81,12 +82,12 @@ pub(super) async fn open(
         };
         let entry = library.as_ref().and_then(|library| library.entry(id));
         if media.manual && entry.is_none() {
-            return Err("This title is no longer in the Manual library".into());
+            return Err(tr("rd_not_in_manual").into());
         }
         let metadata = entry
             .map(|entry| {
                 if entry.media_kind != MediaKind::Manga {
-                    return Err("This title is not manga".to_owned());
+                    return Err(tr("rd_not_manga").to_owned());
                 }
                 Ok((entry.title.clone(), entry.chapters))
             })
@@ -109,7 +110,7 @@ pub(super) async fn open(
                         .map_err(|e| e.to_string())?,
                 };
                 if page.media_type != Some(MediaKind::Manga) {
-                    return Err("This AniList title is not manga".into());
+                    return Err(tr("rd_anilist_not_manga").into());
                 }
                 (
                     page.title,
@@ -127,7 +128,7 @@ pub(super) async fn open(
         manga.title = title;
         manga.total = total;
     }
-    Ok((manga.ok_or("Manga metadata is missing")?, prefs))
+    Ok((manga.ok_or(tr("rd_no_metadata"))?, prefs))
 }
 
 const HEADER: &[u8; 16] = b"ZANUI-READER-V2\0";
@@ -276,11 +277,17 @@ impl Save {
 
     pub(super) fn description(&self) -> String {
         match self {
-            Self::Local { chapter, page, .. } => format!("Chapter {chapter}, page {}", page + 1),
+            Self::Local { chapter, page, .. } => tr("rd_description_local")
+                .replace("{chapter}", &chapter.to_string())
+                .replace("{page}", &(page + 1).to_string()),
             Self::Online { target, page, .. } => {
-                format!("{}, online page {}", target.title, page + 1)
+                tr("rd_description_online")
+                    .replace("{title}", &target.title)
+                    .replace("{page}", &(page + 1).to_string())
             }
-            Self::Preference(_) => format!("Reader preference ({:?})", self.target()),
+            Self::Preference(_) => {
+                tr("rd_description_pref").replace("{target}", &format!("{:?}", self.target()))
+            }
         }
     }
 
@@ -373,7 +380,7 @@ pub(super) async fn ordered<T: Send + 'static>(
     );
     receive
         .await
-        .map_err(|_| "Reader store worker stopped".to_owned())?
+        .map_err(|_| tr("rd_worker_stopped").to_owned())?
 }
 
 fn enqueue(runtime: &Handle, job: Job) {
@@ -453,11 +460,9 @@ fn write(media: Media, save: Save, failures: &ProgressFailures) -> Result<(), St
                         .entries
                         .get(&media.key)
                         .and_then(|m| m.chapters.get(&chapter))
-                        .ok_or("Chapter is no longer linked")?;
+                        .ok_or(tr("rd_unlinked_chapter"))?;
                     if !same_source(current, source) {
-                        return Err(
-                            "Linked chapter changed; reload it before saving progress".into()
-                        );
+                        return Err(tr("rd_link_changed_progress").into());
                     }
                     collection.set_page(media.key, chapter, page)
                 })
@@ -489,7 +494,7 @@ fn settings_path(store: &ChapterStore) -> PathBuf {
 fn stable_file(path: &Path, opened: &Metadata) -> Result<(), String> {
     let current = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !opened.is_file() || !current.is_file() || !same_file(opened, &current) {
-        return Err("Reader settings path changed or is not a regular file".into());
+        return Err(tr("rd_settings_path_changed").into());
     }
     Ok(())
 }
@@ -531,12 +536,12 @@ fn private(options: &mut OpenOptions) {
 fn read(path: &Path) -> Result<Preferences, String> {
     let before = match fs::symlink_metadata(path) {
         Ok(file) if file.is_file() => file,
-        Ok(_) => return Err("Reader settings are not a regular file".into()),
+        Ok(_) => return Err(tr("rd_settings_not_file").into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Preferences::default()),
         Err(e) => return Err(e.to_string()),
     };
     if before.len() > MAX_FILE {
-        return Err("Reader settings exceed the size limit".into());
+        return Err(tr("rd_settings_too_large").into());
     }
     let mut opts = OpenOptions::new();
     opts.read(true);
@@ -545,14 +550,14 @@ fn read(path: &Path) -> Result<Preferences, String> {
     let opened = file.metadata().map_err(|e| e.to_string())?;
     stable_file(path, &opened)?;
     if !same_file(&before, &opened) {
-        return Err("Reader settings changed while opening".into());
+        return Err(tr("reader_settings_changed_while_opening").into());
     }
     let mut bytes = AlignedVec::<16>::new();
     bytes
         .extend_from_reader(&mut file.take(MAX_FILE + 1))
         .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_FILE {
-        return Err("Reader settings exceed the size limit".into());
+        return Err(tr("rd_settings_too_large").into());
     }
     decode_settings(zanui::persistence::archive_payload(&bytes)?)
 }
@@ -564,7 +569,7 @@ fn decode_settings(payload: &[u8]) -> Result<Preferences, String> {
         let old =
             rkyv::from_bytes::<LegacyPreferences, Error>(payload).map_err(|e| e.to_string())?;
         if old.version != 1 {
-            return Err("Unsupported legacy reader settings version".into());
+            return Err(tr("rd_settings_legacy").into());
         }
         Preferences {
             fit: old.fit,
@@ -583,7 +588,7 @@ fn decode_settings(payload: &[u8]) -> Result<Preferences, String> {
         || settings.webtoon_manga.len() > 10_000
         || settings.webtoon_manga.iter().any(|&id| id <= 0)
     {
-        return Err("Invalid reader settings".into());
+        return Err(tr("rd_settings_invalid").into());
     }
     settings
         .online_resume
@@ -598,7 +603,7 @@ fn decode_settings(payload: &[u8]) -> Result<Preferences, String> {
 }
 
 fn update(path: &Path, media: Media, save: Save) -> Result<(), String> {
-    let dir = path.parent().ok_or("Missing reader settings directory")?;
+    let dir = path.parent().ok_or(tr("rd_settings_no_dir"))?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let lock_path = path.with_file_name("reader_settings_v1.rkyv.lock");
     let mut opts = OpenOptions::new();
@@ -644,7 +649,7 @@ fn update(path: &Path, media: Media, save: Save) -> Result<(), String> {
         }
     }
     if prefs.last_chapters.len() > 10_000 || prefs.webtoon_manga.len() > 10_000 {
-        return Err("Reader chapter history is full".into());
+        return Err(tr("rd_history_full").into());
     }
     let mut resumes = prefs
         .online_resume
@@ -679,7 +684,7 @@ fn update(path: &Path, media: Media, save: Save) -> Result<(), String> {
             }
         }
         if before == prefs.online_resume.len() + prefs.online_positions.len() {
-            return Err("Reader settings exceed the size limit".into());
+            return Err(tr("rd_settings_too_large").into());
         }
     };
     let mut payload = Vec::with_capacity(HEADER.len() + bytes.len());

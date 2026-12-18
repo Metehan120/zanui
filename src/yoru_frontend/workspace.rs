@@ -1,5 +1,6 @@
 //! Native workspace screens using the same stores as the egui frontend.
 
+use crate::yoru_frontend::i18n::tr;
 use super::{Context, Route, action, column, heading, label, row};
 use crate::yoru_frontend::{chrome::page_inset, theme};
 use std::{collections::VecDeque, sync::Mutex};
@@ -144,7 +145,7 @@ pub(super) async fn completed<T>(
 ) -> Result<T, String> {
     result
         .await
-        .map_err(|_| "Storage operation stopped".to_owned())?
+        .map_err(|_| tr("storage_stopped").to_owned())?
 }
 
 fn storage_task<T: Send + 'static>(

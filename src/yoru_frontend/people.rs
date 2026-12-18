@@ -25,7 +25,7 @@ use zanui::backend::{
 
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
-use super::{CLEAR, Context, Route, action, heading, i18n::tr, label, markdown, motion, row};
+use super::{CLEAR, Context, Route, action, heading, i18n::{fill, tr}, label, markdown, motion, row};
 
 const APPEARANCES_PER_PAGE: usize = 20;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
@@ -200,7 +200,7 @@ pub(super) fn open_cast(ui: &mut Ui, cx: &Context, id: u32) {
     let scroll = dialog.body;
     let page = cx.clone();
     ui.child_of(dialog.footer, |ui| {
-        super::action(ui, "Open characters page", 190.0, move |ui| {
+        super::action(ui, tr("open_characters_page"), 190.0, move |ui| {
             CAST_PAGE.set(Some(id));
             page.modals.close(ui);
             page.navigate(ui, Route::Characters);
@@ -493,7 +493,7 @@ impl Browser {
         }
         let (favorites, include_adult) = self.fetch_args(&request);
         let scope = self.screen(ui, |ui| {
-            label(ui, "Loading from AniList…");
+            label(ui, tr("anilist_loading"));
             if !matches!(&request, Request::List(_)) {
                 self.back(ui);
             }
@@ -527,7 +527,7 @@ impl Browser {
                     Ok(Data::Character(character)) => browser.character(ui, Rc::new(character)),
                     Ok(Data::Studio(catalog, page)) => browser.studio(ui, catalog, page),
                     Err(error) => {
-                        heading(ui, "Could not load from AniList");
+                        heading(ui, tr("anilist_load_failed"));
                         browser.paragraph(ui, &error);
                         row(ui, |ui| {
                             let retry = browser.clone();
@@ -606,7 +606,7 @@ impl Browser {
             return;
         };
         ui.clear_children(status);
-        ui.child_of(status, |ui| label(ui, "Loading more…"));
+        ui.child_of(status, |ui| label(ui, tr("loading_more")));
         let (favorites, include_adult) = self.fetch_args(&request);
         let kind = self.kind;
         let pending = request.clone();
@@ -904,7 +904,7 @@ impl Browser {
                 ],
             ),
         );
-        heading(ui, "Anime · Main studio credits");
+        heading(ui, tr("studio_main_credits"));
         ui.stack(
             StackLayout::horizontal(Size::Fill, Size::Auto)
                 .align(Align::Center)
@@ -1187,29 +1187,15 @@ impl Browser {
                     ui,
                     status,
                     if saved {
-                        "Saved locally."
+                        tr("favorite_saved_locally")
                     } else {
-                        "Removed from favorites."
+                        tr("favorite_removed")
                     },
                 );
             }
-            Err(error) => Text::set_text(ui, status, &format!("Could not save favorite: {error}")),
+            Err(error) => Text::set_text(ui, status, &tr("favorite_save_failed").replace("{error}", &error.to_string())),
         });
     }
-}
-
-/// Fill positional `{}` placeholders in a language-pack template.
-fn fill(template: &str, values: &[&str]) -> String {
-    let mut out = String::new();
-    let mut values = values.iter();
-    let mut rest = template;
-    while let Some(at) = rest.find("{}") {
-        out.push_str(&rest[..at]);
-        out.push_str(values.next().copied().unwrap_or_default());
-        rest = &rest[at + 2..];
-    }
-    out.push_str(rest);
-    out
 }
 
 fn surface() -> Frame {
@@ -1268,7 +1254,7 @@ fn panel(ui: &mut Ui, axis: Axis, content: impl FnOnce(&mut Ui)) -> NodeId {
 }
 
 fn favorite_count(ui: &mut Ui, count: u32) {
-    theme::text(&format!("♥ {count} AniList favorites"))
+    theme::text(&tr("anilist_favorites_count").replace("{count}", &count.to_string()))
         .font_size(12.0)
         .color(theme::gold())
         .build(ui);

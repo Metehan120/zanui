@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use crate::yoru_frontend::theme;
 use std::{future::Future, time::Duration};
 
@@ -137,7 +138,7 @@ fn poster(ui: &mut Ui, cx: &Context, image: &ImageType, width: f32, height: f32)
         let frame =
             ui.frame(Frame::new(Size::Px(width), Size::Px(height), theme::surface()).radius(7));
         ui.child_of(frame, |ui| {
-            theme::text("No cover")
+            theme::text(tr("no_cover"))
                 .height(Size::Fill)
                 .centered(true)
                 .selectable(false)
@@ -149,24 +150,24 @@ fn poster(ui: &mut Ui, cx: &Context, image: &ImageType, width: f32, height: f32)
 
 fn format_name(format: Format) -> &'static str {
     match format {
-        Format::Tv => "TV series",
-        Format::TvShort => "TV short",
-        Format::Movie => "Movie",
-        Format::Special => "Special",
+        Format::Tv => tr("tv_series"),
+        Format::TvShort => tr("tv_short"),
+        Format::Movie => tr("movie"),
+        Format::Special => tr("special"),
         Format::Ova => "OVA",
         Format::Ona => "ONA",
-        Format::Music => "Music",
-        Format::Manga => "Manga",
-        Format::Novel => "Novel",
-        Format::OneShot => "One-shot",
+        Format::Music => tr("music"),
+        Format::Manga => tr("manga"),
+        Format::Novel => tr("novel"),
+        Format::OneShot => tr("one_shot"),
     }
 }
 
 fn kind_name(page: &AnimePage) -> &'static str {
     match page.media_type {
-        Some(MediaKind::Anime) => "Anime",
-        Some(MediaKind::Manga) => "Manga",
-        None => "Media",
+        Some(MediaKind::Anime) => tr("anime"),
+        Some(MediaKind::Manga) => tr("manga"),
+        None => tr("media"),
     }
 }
 
@@ -194,7 +195,7 @@ fn cache_first<T: Send + 'static>(
             async move {
                 tokio::time::timeout(Duration::from_secs(40), fetch)
                     .await
-                    .unwrap_or_else(|_| Err("AniList took too long to respond.".into()))
+                    .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
             },
             move |ui, result| apply(ui, Update::Finished(result)),
         );

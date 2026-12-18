@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use yoru::Ui;
 
 use super::{
@@ -34,9 +35,9 @@ impl Criteria {
     pub(in crate::yoru_frontend) fn history_summary(&self) -> String {
         let mut parts = vec![
             if self.kind == MediaKind::Manga {
-                "Manga"
+                tr("manga")
             } else {
-                "Anime"
+                tr("anime")
             }
             .into(),
         ];
@@ -44,10 +45,10 @@ impl Criteria {
             parts.push(year.to_string());
         }
         if let Some(genre) = self.genre {
-            parts.push(genre.into());
+            parts.push(crate::yoru_frontend::i18n::genre_name(genre).into());
         }
         if !self.tag.is_empty() {
-            parts.push(format!("Tag: {}", self.tag));
+            parts.push(tr("history_tag").replace("{tag}", &self.tag));
         }
         for value in [
             option_label(formats(self.kind), self.format),
@@ -64,7 +65,7 @@ impl Criteria {
             parts.push(format!("{}%+", self.minimum_score));
         }
         if self.include_adult {
-            parts.push("Includes adult".into());
+            parts.push(tr("history_includes_adult").into());
         }
         parts.join(" · ")
     }
@@ -77,7 +78,7 @@ fn option_label<T: PartialEq>(
     let value = value?;
     choices
         .iter()
-        .find_map(|(label, choice)| (choice.as_ref() == Some(&value)).then_some(*label))
+        .find_map(|(key, choice)| (choice.as_ref() == Some(&value)).then(|| tr(key)))
 }
 
 pub(in crate::yoru_frontend) fn recent_searches(cx: &Context) -> Vec<Criteria> {

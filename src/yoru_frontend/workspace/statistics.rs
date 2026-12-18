@@ -40,7 +40,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: super::ScrollAreaHandle) {
             root = ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto).gap(CARD_GAP),
                 |ui| {
-                    label(ui, "Reading your local libraries…");
+                    label(ui, tr("stats_reading"));
                 },
             );
         });
@@ -64,7 +64,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: super::ScrollAreaHandle) {
         move |ui, result| {
             ui.clear_children(root);
             ui.child_of(root, |ui| {
-                action(ui, "Reload", 90.0, move |ui| mount(ui, &callback, area));
+                action(ui, tr("reload"), 90.0, move |ui| mount(ui, &callback, area));
                 match result {
                     Ok(libraries) => {
                         for (shelf, library) in
@@ -224,12 +224,12 @@ fn summary(
                 (
                     "anime_titles",
                     stats.anime.to_string(),
-                    format!("{} completed anime", stats.completed_anime),
+                    tr("stats_completed_anime").replace("{count}", &stats.completed_anime.to_string()),
                 ),
                 (
                     "manga_titles",
                     stats.manga.to_string(),
-                    format!("{} completed manga", stats.completed_manga),
+                    tr("stats_completed_manga").replace("{count}", &stats.completed_manga.to_string()),
                 ),
                 (
                     "statistics_chapters_read",
@@ -261,7 +261,7 @@ fn summary(
                     stats
                         .mean
                         .map_or_else(|| "—".into(), |score| format!("{score:.1}")),
-                    format!("{rated} rated anime + manga · out of 10"),
+                    tr("stats_rated").replace("{count}", &rated.to_string()),
                 ),
                 (
                     "favorites",
@@ -290,10 +290,7 @@ fn summary(
     }
     muted(
         ui,
-        &format!(
-            "Watch hours are anime-only and exclude {} episodes with unknown duration. Chapters and volumes are tracked separately; rewatch/reread history is not inferred.",
-            stats.unknown
-        ),
+        &tr("stats_note").replace("{count}", &stats.unknown.to_string()),
     );
     ui.grid(
         GridLayout::new(Size::Fill, Size::Auto)
@@ -309,7 +306,7 @@ fn summary(
                         anime + manga,
                         total,
                         status_color(status),
-                        Some(&format!("{anime} anime · {manga} manga")),
+                        Some(&tr("stats_anime_manga").replace("{anime}", &anime.to_string()).replace("{manga}", &manga.to_string())),
                     );
                 }
             });
@@ -323,7 +320,7 @@ fn summary(
                     muted(ui, tr("no_genre_metadata_yet_genres_appear_when"));
                 }
                 for (genre, count) in stats.genres.iter().take(6) {
-                    labeled_bar(ui, genre, *count, total, theme::accent(), None);
+                    labeled_bar(ui, crate::yoru_frontend::i18n::genre_name(genre), *count, total, theme::accent(), None);
                 }
             });
             surface(ui, Size::Px(300.0), 16.0, |ui| {
@@ -333,7 +330,12 @@ fn summary(
                 } else {
                     muted(ui, tr("give_a_title_a_score_in_its"));
                 }
-                caption(ui, &format!("{rated} rated · {} unrated", total - rated));
+                caption(
+                    ui,
+                    &tr("stats_rated_unrated")
+                        .replace("{rated}", &rated.to_string())
+                        .replace("{unrated}", &(total - rated).to_string()),
+                );
             });
             surface(ui, Size::Px(300.0), 16.0, |ui| {
                 panel_heading(
@@ -463,7 +465,13 @@ fn histogram(ui: &mut Ui, scores: [usize; 10], max: usize) {
                     },
                 );
             });
-            theme::tooltip(&format!("Above {i} to {} / 10: {count} titles", i + 1)).attach(ui, bin);
+            theme::tooltip(
+                &tr("stats_bin_tooltip")
+                    .replace("{from}", &i.to_string())
+                    .replace("{to}", &(i + 1).to_string())
+                    .replace("{count}", &count.to_string()),
+            )
+            .attach(ui, bin);
         }
     });
 }

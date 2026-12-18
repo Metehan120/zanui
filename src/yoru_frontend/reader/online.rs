@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{
     collections::BTreeSet,
     sync::Arc,
@@ -279,7 +280,7 @@ async fn resolve_with(
         .pages_online(&chapter.id, plugin.manifest().catalog_host.as_deref())
         .await?;
     if pages.len() > 512 {
-        return Err("Provider returned too many pages".into());
+        return Err(tr("rd_too_many_pages").into());
     }
     // Construction checks URL descriptors only; reader.rs still needs user approval
     // of the actual image hosts before calling fetch.
@@ -318,7 +319,7 @@ fn choices(rows: impl Iterator<Item = Choice>, limit: usize) -> Result<Arc<[Choi
             .iter()
             .any(|row| !valid(&row.id, 256) || !valid(&row.label, 512) || !ids.insert(&row.id))
     {
-        return Err("Provider returned invalid or duplicate entries".into());
+        return Err(tr("rd_bad_entries").into());
     }
     Ok(rows.into())
 }

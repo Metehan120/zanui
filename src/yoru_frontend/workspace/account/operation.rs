@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use super::super::{ACCOUNT_IO, LIBRARY_IO, Queue, completed, sync::Progress};
 use std::{
     collections::BTreeMap,
@@ -58,9 +59,9 @@ fn session() -> MutexGuard<'static, Session> {
 
 impl Identity {
     fn new(client: AccountClient, viewer: Viewer, saved: Result<(), String>) -> Self {
-        let storage_warning = saved.err().map(|error| format!(
-            "Signed in for this session. Secure storage could not confirm the save: {error} No plaintext token was saved. A previous or partially saved sign-in may still exist."
-        ));
+        let storage_warning = saved
+            .err()
+            .map(|error| tr("acct_storage_warning").replace("{error}", &error));
         Self {
             client,
             profile: Profile {
@@ -77,23 +78,20 @@ impl Session {
             Self::Connected(identity) if identity.profile.viewer.id == owner => {
                 Ok(identity.clone())
             }
-            _ => Err("The AniList sign-in changed. Reopen the account page.".into()),
+            _ => Err(tr("acct_signin_changed").into()),
         }
     }
 
     fn update(&mut self, previous: &Profile, viewer: Viewer) -> Result<Profile, String> {
         if viewer.id != previous.viewer.id {
-            return Err(
-                "The credential belongs to a different AniList account. Sign out and reconnect."
-                    .into(),
-            );
+            return Err(tr("acct_other_account").into());
         }
         match self {
             Self::Connected(current) if Arc::ptr_eq(&current.profile.viewer, &previous.viewer) => {
                 current.profile.viewer = Arc::new(viewer);
                 Ok(current.profile.clone())
             }
-            _ => Err("The AniList profile changed while refreshing.".into()),
+            _ => Err(tr("acct_profile_changed").into()),
         }
     }
 }
@@ -136,18 +134,18 @@ async fn request<T>(
 ) -> Result<T, String> {
     tokio::time::timeout(REQUEST_TIMEOUT, work)
         .await
-        .map_err(|_| "AniList did not respond in time")?
+        .map_err(|_| tr("acct_timeout"))?
         .map_err(|_| failure.into())
 }
 
 pub(super) async fn refresh(profile: Profile) -> Result<Profile, String> {
     let identity = session().identity(profile.viewer.id)?;
     if !Arc::ptr_eq(&identity.profile.viewer, &profile.viewer) {
-        return Err("The AniList profile changed before refreshing.".into());
+        return Err(tr("acct_profile_changed_before").into());
     }
     let viewer = request(
         identity.client.viewer(),
-        "Could not refresh the AniList profile.",
+        tr("acct_refresh_failed"),
     )
     .await?;
     // Startup refresh doesn't hold ACTIVE across the network. A sign-out,
@@ -158,11 +156,11 @@ pub(super) async fn refresh(profile: Profile) -> Result<Profile, String> {
 pub(super) fn access_token(input: &str) -> Result<Token, String> {
     let input = input.trim();
     if input.contains("://") {
-        let url = reqwest::Url::parse(input).map_err(|_| "Invalid authorization redirect URL.")?;
-        let missing = "The redirect URL does not contain an access token.";
+        let url = reqwest::Url::parse(input).map_err(|_| tr("acct_bad_redirect"))?;
+        let missing = tr("acct_no_token_in_url");
         let fragment = url.fragment().ok_or(missing)?;
         let params = reqwest::Url::parse(&format!("https://localhost/?{fragment}"))
-            .map_err(|_| "Invalid authorization fragment.")?;
+            .map_err(|_| tr("acct_bad_fragment"))?;
         params
             .query_pairs()
             .find(|(key, _)| key == "access_token")
@@ -170,7 +168,7 @@ pub(super) fn access_token(input: &str) -> Result<Token, String> {
             .map(|(_, token)| Token::new(token.into_owned()))
             .ok_or_else(|| missing.into())
     } else if input.is_empty() {
-        Err("Paste an AniList access token or authorization redirect URL first.".into())
+        Err(tr("acct_paste_token").into())
     } else {
         Ok(input.into())
     }
@@ -180,7 +178,7 @@ pub(super) async fn sign_in(token: Token) -> Result<Profile, String> {
     let client = AccountClient::new(&token)?;
     let viewer = request(
         client.viewer(),
-        "Could not verify the AniList sign-in. Check the access token and try again.",
+        tr("acct_verify_failed"),
     )
     .await?;
     // Persist ownership before saving the credential. As in egui, forgetting a
@@ -260,7 +258,7 @@ pub(super) async fn sync(
     progress(Progress::Verifying);
     request(
         client.verify_owner(owner),
-        "Could not verify the AniList sign-in. Refresh the profile or sign out and reconnect.",
+        tr("acct_verify_failed_refresh"),
     )
     .await?;
     let total = pending.len();
@@ -278,7 +276,7 @@ pub(super) async fn sync(
         let Some(entry) = entry else { continue };
         request(
             client.save_entry(&entry),
-            "Could not upload a catalog edit. Unconfirmed edits remain pending.",
+            tr("acct_upload_failed"),
         )
         .await?;
         catalog(owner, move |library| {
@@ -294,7 +292,7 @@ pub(super) async fn sync(
     progress(Progress::Pulling);
     let remote = request(
         client.list(owner),
-        "Could not pull the AniList lists. Pending local edits were not discarded.",
+        tr("acct_pull_failed"),
     )
     .await?;
     let count = remote.len();

@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use yoru::{
     NodeId, Ui,
     input::{MouseButton, MouseEvent, MouseKind},
@@ -53,9 +54,9 @@ pub(in crate::yoru_frontend::catalog) fn anilist(page: &AnimePage) -> Option<Str
 
 pub(in crate::yoru_frontend::catalog) fn copy_message(url: &str) -> String {
     if yoru::clipboard::set(url) {
-        "AniList link copied.".into()
+        tr("link_copied").into()
     } else {
-        format!("Could not copy the link: {url}")
+        tr("link_copy_failed").replace("{url}", url)
     }
 }
 
@@ -113,8 +114,8 @@ pub(in crate::yoru_frontend::catalog) fn open_reporting(
         move |ui, result| {
             let message = match result {
                 Ok(Ok(())) => None,
-                Ok(Err(url)) => Some(format!("Could not open your browser. Link: {url}")),
-                Err(error) => Some(format!("Could not open the link: {error}")),
+                Ok(Err(url)) => Some(tr("link_open_browser_failed").replace("{url}", &url)),
+                Err(error) => Some(tr("link_open_failed").replace("{error}", &error.to_string())),
             };
             report(ui, message);
         },

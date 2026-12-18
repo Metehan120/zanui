@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -113,9 +114,9 @@ impl Feed {
             label(
                 ui,
                 if page == 1 {
-                    "Loading titles…"
+                    tr("loading_titles")
                 } else {
-                    "Loading more…"
+                    tr("loading_more")
                 },
             )
         });
@@ -216,8 +217,8 @@ impl Feed {
             return;
         }
         show_slot(ui, self.summary, |ui| {
-            let tail = if has_next { " · more available" } else { "" };
-            super::super::quiet(ui, &format!("{count} titles loaded{tail}"));
+            let tail = if has_next { tr("more_titles_available") } else { "" };
+            super::super::quiet(ui, &format!("{}{tail}", tr("titles_loaded").replace("{}", &count.to_string())));
         });
     }
 
@@ -236,9 +237,9 @@ impl Feed {
                 label(
                     ui,
                     if matches!(self.surface, Surface::Rail(_)) {
-                        "No recommendations available for this title yet."
+                        tr("no_recommendations_available_for_this_title_yet")
                     } else {
-                        "No titles found."
+                        tr("no_titles_found")
                     },
                 );
             });
@@ -248,13 +249,13 @@ impl Feed {
     fn failed(&self, ui: &mut Ui, page: i32, refresh: bool, error: &str) {
         show_slot(ui, self.status, |ui| {
             let message = if page == 1 {
-                "Could not load titles"
+                tr("could_not_load_titles")
             } else {
-                "Could not load more titles"
+                tr("could_not_load_more_titles")
             };
             wrapped(ui, &format!("{message}: {error}"));
             let feed = self.clone();
-            action(ui, "Retry", 84.0, move |ui| feed.load(ui, page, refresh));
+            action(ui, tr("retry"), 84.0, move |ui| feed.load(ui, page, refresh));
         });
     }
 }

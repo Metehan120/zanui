@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::time::{Duration, Instant};
 
 use zanui::backend::{
@@ -151,7 +152,7 @@ impl Edit {
                     .current(library)
                     .is_some_and(|entry| release.valid_for(entry, timestamp))
                 {
-                    return Err("This episode is no longer the next confirmed episode.");
+                    return Err(tr("progress_not_next"));
                 }
                 let entry = library.entry_mut(previous.id).unwrap();
                 entry.progress = release.episode;
@@ -162,11 +163,11 @@ impl Edit {
             }
             Self::Undo(undo, clicked_at) => {
                 if !undo.unexpired(clicked_at) {
-                    return Err("The Undo window expired.");
+                    return Err(tr("progress_undo_expired"));
                 }
                 let Receipt { logged, previous } = undo.receipt;
                 if logged.current(library).is_none() {
-                    return Err("Could not undo: the saved entry changed.");
+                    return Err(tr("progress_undo_changed"));
                 }
                 let entry = library.entry_mut(logged.id).unwrap();
                 entry.progress = previous.episode;

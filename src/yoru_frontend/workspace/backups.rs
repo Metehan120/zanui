@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{cell::Cell, io::Read, path::Path, rc::Rc};
 
 use yoru::{NodeId, Ui};
@@ -21,22 +22,16 @@ enum Operation {
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
-    heading(ui, "Library backups");
-    label(
-        ui,
-        "A portable JSON copy of your catalog library. Backups include private notes and the account ID, not credentials or reader positions.",
-    );
-    label(
-        ui,
-        "Import adds missing titles and removal markers without replacing existing entries. It does not restore custom lists.",
-    );
+    heading(ui, tr("library_backups"));
+    label(ui, tr("backup_intro"));
+    label(ui, tr("backup_import_intro"));
     let busy = Rc::new(Cell::new(false));
     super::with_notice(ui, |ui, notice| {
     row(ui, |ui| {
         for (title, operation) in [
-            ("Export backup file", Operation::Export),
-            ("Import backup file", Operation::Import),
-            ("Copy backup JSON", Operation::Copy),
+            (tr("export_backup_file"), Operation::Export),
+            (tr("import_backup_file"), Operation::Import),
+            (tr("copy_backup_json"), Operation::Copy),
         ] {
             let cx = cx.clone();
             let busy = busy.clone();
@@ -44,7 +39,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                 if busy.replace(true) {
                     return;
                 }
-                super::set_notice(ui, notice, "Preparing backup…");
+                super::set_notice(ui, notice, tr("backup_preparing"));
                 let busy = busy.clone();
                 if matches!(operation, Operation::Copy) {
                     storage_task(
@@ -57,9 +52,9 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                             busy.set(false);
                             let message = match result {
                                 Ok(json) if yoru::clipboard::set(&json) => {
-                                    "Backup copied. It includes your notes.".into()
+                                    tr("backup_copied").into()
                                 }
-                                Ok(_) => "Could not copy the backup to the clipboard.".into(),
+                                Ok(_) => tr("backup_copy_failed").into(),
                                 Err(error) => error,
                             };
                             super::set_notice(ui, notice, &message);
@@ -79,7 +74,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                 }, move |ui, path| {
                     let Some(path) = path else {
                         busy.set(false);
-                        super::set_notice(ui, notice, "No file selected.");
+                        super::set_notice(ui, notice, tr("no_file_selected"));
                         return;
                     };
                     storage_task(&LIBRARY_IO, ui, &context, scope, move || match operation {
@@ -87,12 +82,12 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                             let data = backup_json(&LibraryStore::open()?.load()?)?;
                             write_json_export(&path, &data, MAX_BYTES).map_err(|error| {
                                 if error.kind() == std::io::ErrorKind::AlreadyExists {
-                                    "Could not create backup: existing files are not overwritten.".to_string()
+                                    tr("backup_exists").to_string()
                                 } else {
-                                    format!("Could not write backup: {error}")
+                                    tr("backup_write_failed").replace("{error}", &error.to_string())
                                 }
                             })?;
-                            Ok(format!("Backup written to {}.", path.display()))
+                            Ok(tr("backup_written").replace("{path}", &path.display().to_string()))
                         }
                         Operation::Import => {
                             let backup = read_backup(&path)?;
@@ -105,7 +100,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
                             let added = merge(&mut library, backup, viewer)?;
                             store.save(&library)?;
                             super::sync::catalog_changed();
-                            Ok(format!("Import complete. Added {added} titles."))
+                            Ok(tr("backup_imported").replace("{count}", &added.to_string()))
                         }
                         Operation::Copy => unreachable!(),
                     }, move |ui, result| {
@@ -126,25 +121,25 @@ fn backup_json(library: &Library) -> Result<String, String> {
 fn read_backup(path: &Path) -> Result<Library, String> {
     let mut bytes = Vec::new();
     open_regular_import(path)
-        .map_err(|error| format!("Could not open backup: {error}"))?
+        .map_err(|error| tr("backup_open_failed").replace("{error}", &error.to_string()))?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err("Backup exceeds 32 MiB.".into());
+        return Err(tr("backup_too_large").into());
     }
     let json = std::str::from_utf8(json_payload(&bytes)?)
-        .map_err(|error| format!("Backup is not UTF-8: {error}"))?;
+        .map_err(|error| tr("backup_not_utf8").replace("{error}", &error.to_string()))?;
     Library::from_json(json)
 }
 
 fn merge(library: &mut Library, backup: Library, viewer: Option<u32>) -> Result<usize, String> {
     if let Some(owner) = backup.owner_id {
         if library.owner_id.is_some_and(|existing| existing != owner) {
-            return Err("Backup belongs to a different AniList account.".into());
+            return Err(tr("backup_other_account").into());
         }
         if viewer.is_some_and(|viewer| viewer != owner) {
-            return Err("Sign out before importing another account's backup.".into());
+            return Err(tr("backup_sign_out_first").into());
         }
         library.owner_id.get_or_insert(owner);
     }

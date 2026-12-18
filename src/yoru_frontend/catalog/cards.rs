@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use yoru::{
     NodeId, Ui,
     layout::{Justify, StackLayout},
@@ -228,10 +229,10 @@ fn metadata(page: &AnimePage) -> String {
         }
     };
     if manga {
-        count(page.chapters, "ch");
-        count(page.volumes, "vol");
+        count(page.chapters, tr("card_chapters_short"));
+        count(page.volumes, tr("card_volumes_short"));
     } else {
-        count(page.episodes, "ep");
+        count(page.episodes, tr("card_episodes_short"));
     }
     fields.join(" · ")
 }

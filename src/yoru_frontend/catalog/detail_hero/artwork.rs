@@ -1,3 +1,4 @@
+use crate::yoru_frontend::i18n::tr;
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use yoru::{
@@ -22,8 +23,8 @@ pub(super) enum Kind {
 impl Kind {
     fn title(self) -> &'static str {
         match self {
-            Self::Poster => "Poster",
-            Self::Banner => "Banner",
+            Self::Poster => tr("artwork_kind_poster"),
+            Self::Banner => tr("artwork_kind_banner"),
         }
     }
 
@@ -73,13 +74,13 @@ impl Kind {
                     node,
                     anchor.pos,
                     164.0,
-                    ["View larger", "Save as…"],
+                    ["View larger", tr("save_as")],
                     move |ui, index| match index {
                         0 => self.preview(ui, &context, &source, &file),
                         1 if !saving.replace(true) => {
                             let saving = saving.clone();
                             let notifications = context.notifications.clone();
-                            notifications.push(ui, self.title(), "Preparing original artwork…");
+                            notifications.push(ui, self.title(), tr("artwork_preparing"));
                             save(
                                 ui,
                                 &context,
@@ -154,11 +155,11 @@ fn save_button(
     let cx = cx.clone();
     let url = url.to_owned();
     let filename = filename.to_owned();
-    action(ui, "Save as…", 148.0, move |ui| {
+    action(ui, tr("save_as"), 148.0, move |ui| {
         if busy.replace(true) {
             return;
         }
-        replace(ui, notice, |ui| wrapped(ui, "Preparing original artwork…"));
+        replace(ui, notice, |ui| wrapped(ui, tr("artwork_preparing")));
         let (url, filename, busy) = (url.clone(), filename.clone(), busy.clone());
         save(ui, &cx, notice, url, filename, move |ui, result| {
             busy.set(false);
@@ -173,9 +174,9 @@ fn save_button(
 
 fn save_message(result: Result<bool, String>) -> Option<String> {
     match result {
-        Ok(true) => Some("Artwork saved.".into()),
+        Ok(true) => Some(tr("artwork_saved").into()),
         Ok(false) => None,
-        Err(error) => Some(format!("Could not save artwork: {error}")),
+        Err(error) => Some(tr("artwork_save_error").replace("{error}", &error)),
     }
 }
 
@@ -193,9 +194,9 @@ fn save(
         async move {
             let (bytes, format) = original(&IMAGE_CACHE, &url).await?;
             let extensions = format.extensions_str();
-            let ext = extensions.first().ok_or("Unknown artwork extension.")?;
+            let ext = extensions.first().ok_or(tr("artwork_unknown_extension"))?;
             let file = rfd::AsyncFileDialog::new()
-                .set_title("Save artwork")
+                .set_title(tr("artwork_save_title"))
                 .set_file_name(format!("{filename}.{ext}"))
                 .add_filter(ext.to_ascii_uppercase(), extensions)
                 .save_file()
@@ -222,10 +223,10 @@ async fn original(cache: &ImageCache, url: &str) -> Result<(Vec<u8>, image::Imag
         Some((bytes, _)) => bytes,
         None => tokio::time::timeout(Duration::from_secs(40), cache.load(url))
             .await
-            .map_err(|_| "Artwork download timed out.")?
+            .map_err(|_| tr("artwork_download_timed_out"))?
             .map_err(|error| error.to_string())?,
     };
-    let format = image::guess_format(&bytes).map_err(|_| "Unknown artwork format.")?;
+    let format = image::guess_format(&bytes).map_err(|_| tr("artwork_unknown_format"))?;
     Ok((bytes, format))
 }
 

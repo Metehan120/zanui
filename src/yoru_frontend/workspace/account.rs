@@ -45,7 +45,7 @@ pub(in crate::yoru_frontend) fn run_sync(
         cx.notifications.push(
             ui,
             "AniList",
-            "Another AniList operation was already running. Please try again.",
+            tr("acct_busy"),
         );
         return false;
     };
@@ -123,9 +123,7 @@ async fn connect(token: Token) -> Result<Profile, String> {
 async fn forget() -> Result<(), String> {
     operation::sign_out();
     sync::connected(None, false);
-    operation::forget().await.map_err(|error| format!(
-        "Signed out for this session, but could not remove the saved sign-in: {error}"
-    ))
+    operation::forget().await.map_err(|error| tr("acct_forget_failed").replace("{error}", &error.to_string()))
 }
 
 #[derive(Clone)]
@@ -153,7 +151,7 @@ impl Screen {
     }
 
     fn load(&self, ui: &mut Ui, notice: String) {
-        self.status(ui, "Checking saved sign-in…");
+        self.status(ui, tr("acct_checking"));
         let screen = self.clone();
         self.cx.task(
             ui,
@@ -176,7 +174,7 @@ impl Screen {
         let Ok(active) = ACTIVE.try_lock() else {
             self.load(
                 ui,
-                "Another AniList operation was already running. Please try again.".into(),
+                tr("acct_busy").into(),
             );
             return;
         };
@@ -196,7 +194,7 @@ impl Screen {
 
     fn status(&self, ui: &mut Ui, message: &str) {
         self.show(ui, |ui| {
-            preference_panel(ui, "AniList", "Account status", |ui| summary(ui, message));
+            preference_panel(ui, "AniList", tr("acct_status"), |ui| summary(ui, message));
         });
     }
 
@@ -204,7 +202,7 @@ impl Screen {
         self.refreshing.set(false);
         self.show(ui, |ui| {
             if !notice.is_empty() {
-                preference_panel(ui, "AniList", "Account status", |ui| summary(ui, notice));
+                preference_panel(ui, "AniList", tr("acct_status"), |ui| summary(ui, notice));
             }
             match &result {
                 Ok(Some(profile)) => crate::yoru_frontend::chrome::set_profile(
@@ -242,11 +240,11 @@ impl Screen {
                 }
                 Ok(None) => (),
                 Err(error) => {
-                    preference_panel(ui, "Account status", "Could not load sign-in", |ui| {
+                    preference_panel(ui, tr("acct_status"), tr("acct_load_failed"), |ui| {
                         summary(ui, &error);
                         row(ui, |ui| {
                             let screen = self.clone();
-                            action(ui, "Retry", 92.0, move |ui| screen.load(ui, String::new()));
+                            action(ui, tr("retry"), 92.0, move |ui| screen.load(ui, String::new()));
                             self.forget_button(ui);
                         });
                     });
@@ -258,7 +256,7 @@ impl Screen {
 
     fn forget_button(&self, ui: &mut Ui) {
         let screen = self.clone();
-        action(ui, "Forget sign-in…", 150.0, move |ui| {
+        action(ui, tr("acct_forget_button"), 150.0, move |ui| {
             screen.confirm_forget(ui)
         });
     }
@@ -291,13 +289,13 @@ impl Screen {
             match operation::access_token(&input) {
                 Ok(token) => screen.run(
                     ui,
-                    "Verifying your AniList sign-in…",
+                    tr("acct_verifying"),
                     || connect(token),
                     |screen, ui, result| {
                         screen.load(
                             ui,
                             match result {
-                                Ok(_) => "AniList connected. Your first sync is scheduled.".into(),
+                                Ok(_) => tr("acct_connected").into(),
                                 Err(error) => error,
                             },
                         );
@@ -332,13 +330,13 @@ impl Screen {
                 Ok(Some(owner)) => set_notice(
                     ui,
                     notice,
-                    &format!("The catalog library is bound to AniList account #{owner}."),
+                    &tr("acct_library_bound").replace("{owner}", &owner.to_string()),
                 ),
                 Ok(None) => (),
                 Err(error) => set_notice(
                     ui,
                     notice,
-                    &format!("Could not read the catalog library: {error}"),
+                    &tr("acct_library_read_failed").replace("{error}", &error.to_string()),
                 ),
             },
         );
@@ -348,13 +346,13 @@ impl Screen {
         self.refreshing.set(true);
         self.run(
             ui,
-            "Refreshing from AniList…",
+            tr("acct_refreshing"),
             || operation::refresh(profile),
             |screen, ui, result| match result {
                 Ok(viewer) => screen.profile(
                     ui,
                     Ok(Some(viewer)),
-                    "Live AniList profile. No titles were synced.",
+                    tr("acct_live_profile"),
                 ),
                 Err(error) => screen.load(ui, error),
             },
@@ -362,7 +360,7 @@ impl Screen {
     }
 
     fn sync(&self, ui: &mut Ui, owner: u32, push: bool, with_removed: bool) {
-        self.run(ui, "Waiting to start the AniList operation…", || {
+        self.run(ui, tr("acct_waiting"), || {
             let snapshot = with_removed.then(|| operation::snapshot_removed(self.cx.runtime.handle(), owner));
             async move {
                 let restore = match snapshot {
@@ -373,8 +371,8 @@ impl Screen {
             }
         }, move |screen, ui, result| {
             let message = match result {
-                Ok(count) if push => format!("Sync complete · {count} AniList entries received. Newer local edits may still be pending."),
-                Ok(count) => format!("Pull complete · {count} AniList entries received. Pending local edits were kept."),
+                Ok(count) if push => tr("acct_sync_done").replace("{count}", &count.to_string()),
+                Ok(count) => tr("acct_pull_done").replace("{count}", &count.to_string()),
                 Err(error) => error,
             };
             screen.load(ui, message);
@@ -385,20 +383,20 @@ impl Screen {
         let dialog = self
             .cx
             .modals
-            .show_wide(ui, "Forget this device’s AniList sign-in?", 440.0, 260.0);
+            .show_wide(ui, tr("acct_forget_title"), 440.0, 260.0);
         dialog.body.add(ui, |ui| {
-            summary(ui, "This signs you out and removes any saved sign-in from your credential manager. Local libraries, pending edits and library ownership remain unchanged.");
+            summary(ui, tr("acct_forget_body"));
         });
         ui.child_of(dialog.footer, |ui| {
             row(ui, |ui| {
                 let screen = self.clone();
                 let host = self.cx.modals.clone();
-                crate::yoru_frontend::modal::danger("Forget sign-in", 140.0)
+                crate::yoru_frontend::modal::danger(tr("acct_forget_confirm"), 140.0)
                     .on_click(move |ui| {
                         host.close(ui);
-                        screen.run(ui, "Removing saved sign-in…", forget, |screen, ui, result| {
+                        screen.run(ui, tr("acct_removing"), forget, |screen, ui, result| {
                             let message = match result {
-                                Ok(()) => "Signed out of AniList.".into(),
+                                Ok(()) => tr("acct_signed_out").into(),
                                 Err(error) => error,
                             };
                             screen.load(ui, message);
@@ -406,7 +404,7 @@ impl Screen {
                     })
                     .build(ui);
                 let host = self.cx.modals.clone();
-                action(ui, "Cancel", 88.0, move |ui| host.close(ui));
+                action(ui, tr("cancel"), 88.0, move |ui| host.close(ui));
             });
         });
     }
@@ -465,7 +463,7 @@ fn open_browser(cx: &Context, ui: &mut Ui, notice: yoru::NodeId, url: String) {
                 set_notice(
                     ui,
                     notice,
-                    &format!("Could not open your browser. Visit {url}"),
+                    &tr("acct_browser_failed").replace("{url}", &url),
                 );
             }
         },
@@ -525,10 +523,10 @@ pub(in crate::yoru_frontend) fn embedded_sign_in(
             return set_notice(
                 ui,
                 notice,
-                "Another AniList operation was already running. Please try again.",
+                tr("acct_busy"),
             );
         };
-        set_notice(ui, notice, "Verifying your AniList sign-in…");
+        set_notice(ui, notice, tr("acct_verifying"));
         let connected = connected.clone();
         let notifications = cx.notifications.clone();
         cx.task(
