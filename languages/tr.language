@@ -1603,5 +1603,9 @@
   "reload": "Yeniden yükle",
   "card_chapters_short": "böl",
   "card_volumes_short": "cilt",
-  "card_episodes_short": "böl"
+  "card_episodes_short": "böl",
+  "copy_image": "Görseli kopyala",
+  "artwork_copied": "Görsel panoya kopyalandı.",
+  "artwork_copy_error": "Görsel kopyalanamadı: {error}",
+  "artwork_clipboard_unavailable": "Pano kullanılamıyor"
 }

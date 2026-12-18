@@ -74,10 +74,10 @@ impl Kind {
                     node,
                     anchor.pos,
                     164.0,
-                    ["View larger", tr("save_as")],
+                    ["View larger", tr("copy_image"), tr("save_as")],
                     move |ui, index| match index {
                         0 => self.preview(ui, &context, &source, &file),
-                        1 if !saving.replace(true) => {
+                        2 if !saving.replace(true) => {
                             let saving = saving.clone();
                             let notifications = context.notifications.clone();
                             notifications.push(ui, self.title(), tr("artwork_preparing"));
@@ -94,6 +94,15 @@ impl Kind {
                                     }
                                 },
                             );
+                        }
+                        1 if !saving.replace(true) => {
+                            let saving = saving.clone();
+                            let notifications = context.notifications.clone();
+                            notifications.push(ui, self.title(), tr("artwork_preparing"));
+                            copy(ui, &context, node, source.clone(), move |ui, result| {
+                                saving.set(false);
+                                notifications.push(ui, self.title(), copy_message(result));
+                            });
                         }
                         _ => (),
                     },
@@ -155,6 +164,18 @@ fn save_button(
     let cx = cx.clone();
     let url = url.to_owned();
     let filename = filename.to_owned();
+    let (copy_cx, copy_url, copy_busy) = (cx.clone(), url.clone(), busy.clone());
+    action(ui, tr("copy_image"), 148.0, move |ui| {
+        if copy_busy.replace(true) {
+            return;
+        }
+        replace(ui, notice, |ui| wrapped(ui, tr("artwork_preparing")));
+        let busy = copy_busy.clone();
+        copy(ui, &copy_cx, notice, copy_url.clone(), move |ui, result| {
+            busy.set(false);
+            replace(ui, notice, |ui| wrapped(ui, &copy_message(result)));
+        });
+    });
     action(ui, tr("save_as"), 148.0, move |ui| {
         if busy.replace(true) {
             return;
@@ -178,6 +199,49 @@ fn save_message(result: Result<bool, String>) -> Option<String> {
         Ok(false) => None,
         Err(error) => Some(tr("artwork_save_error").replace("{error}", &error)),
     }
+}
+
+fn copy_message(result: Result<(), String>) -> String {
+    match result {
+        Ok(()) => tr("artwork_copied").into(),
+        Err(error) => tr("artwork_copy_error").replace("{error}", &error),
+    }
+}
+
+fn copy(
+    ui: &mut Ui,
+    cx: &Context,
+    scope: NodeId,
+    url: String,
+    report: impl FnOnce(&mut Ui, Result<(), String>) + 'static,
+) {
+    cx.task(
+        ui,
+        scope,
+        async move {
+            let (bytes, _) = original(&IMAGE_CACHE, &url).await?;
+            tokio::task::spawn_blocking(move || {
+                let rgba = image::load_from_memory(&bytes)
+                    .map_err(|error| error.to_string())?
+                    .into_rgba8();
+                Ok::<_, String>((rgba.width(), rgba.height(), rgba.into_raw()))
+            })
+            .await
+            .map_err(|error| error.to_string())?
+        },
+        move |ui, result| {
+            report(
+                ui,
+                result.and_then(|(width, height, rgba)| {
+                    if yoru::clipboard::set_image(width, height, &rgba) {
+                        Ok(())
+                    } else {
+                        Err(tr("artwork_clipboard_unavailable").into())
+                    }
+                }),
+            )
+        },
+    );
 }
 
 fn save(

@@ -1603,5 +1603,9 @@
   "reload": "Reload",
   "card_chapters_short": "ch",
   "card_volumes_short": "vol",
-  "card_episodes_short": "ep"
+  "card_episodes_short": "ep",
+  "copy_image": "Copy image",
+  "artwork_copied": "Artwork copied to the clipboard.",
+  "artwork_copy_error": "Could not copy artwork: {error}",
+  "artwork_clipboard_unavailable": "Clipboard is unavailable"
 }

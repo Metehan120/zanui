@@ -1603,5 +1603,9 @@
   "reload": "再読み込み",
   "card_chapters_short": "章",
   "card_volumes_short": "巻",
-  "card_episodes_short": "話"
+  "card_episodes_short": "話",
+  "copy_image": "画像をコピー",
+  "artwork_copied": "画像をクリップボードにコピーしました。",
+  "artwork_copy_error": "画像をコピーできませんでした: {error}",
+  "artwork_clipboard_unavailable": "クリップボードを利用できません"
 }
