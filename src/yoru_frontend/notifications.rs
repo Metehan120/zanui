@@ -1,7 +1,8 @@
 //! Session notification history and optional, independently dismissible toasts.
-use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Duration};
+use std::{collections::VecDeque, time::Duration};
 
 use yoru::{
+    states::SharedState,
     NodeId, Ui,
     layout::{Align, StackLayout},
     raw_elements::frame::Frame,
@@ -81,16 +82,16 @@ impl Event {
 #[derive(Clone)]
 pub(super) struct Notifications {
     root: NodeId,
-    settings: Rc<RefCell<Settings>>,
-    state: Rc<RefCell<State>>,
+    settings: SharedState<Settings>,
+    state: SharedState<State>,
 }
 
 impl Notifications {
-    pub(super) fn new(root: NodeId, settings: Rc<RefCell<Settings>>) -> Self {
+    pub(super) fn new(ui: &mut Ui, root: NodeId, settings: SharedState<Settings>) -> Self {
         Self {
             root,
             settings,
-            state: Rc::default(),
+            state: ui.add_state(State::default()),
         }
     }
 

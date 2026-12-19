@@ -87,11 +87,8 @@ impl HomeState {
         }
         // Yoru sends Hover to the topmost hoverable child, not its ancestors.
         // Track the pointer against the panel itself, including its nested controls.
-        let home = Rc::downgrade(&cx.home);
+        let home = cx.home.clone();
         ui.on_mouse_event(move |ui, event| {
-            let Some(home) = home.upgrade() else {
-                return;
-            };
             let mut home = home.borrow_mut();
             let previous = home.pointer.replace(event.cursor);
             if let Some(node) = home.spotlight
@@ -103,11 +100,8 @@ impl HomeState {
                 ui.repaint(node);
             }
         });
-        let home = Rc::downgrade(&cx.home);
+        let home = cx.home.clone();
         ui.on_window_focus(move |ui, focused| {
-            let Some(home) = home.upgrade() else {
-                return;
-            };
             let mut home = home.borrow_mut();
             home.window_focused = focused;
             if !focused {

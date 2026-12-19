@@ -107,6 +107,7 @@ default = ["yoru", "mimalloc"]
 egui = ["dep:eframe", "dep:egui_commonmark"]
 yoru = ["dep:yoru"]
 yoru-debug = ["yoru"]
+yoru-profile = ["yoru", "yoru/profile"]
 
 system-allocator = []
 

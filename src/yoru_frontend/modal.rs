@@ -8,6 +8,7 @@ use yoru::{
     HookId, NodeId, Ui,
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
+    states::SharedState,
     utils::{Area, Color, Size, Vec2},
     widgets::{
         ButtonStyle, DropdownHandle, Menu, MenuHandle, MenuStyle, Modal, ModalHandle, ModalStyle,
@@ -52,8 +53,8 @@ impl Presentation {
 #[derive(Clone)]
 pub(super) struct Host {
     root: NodeId,
-    active: Rc<RefCell<Option<Dialog>>>,
-    choices: Rc<RefCell<Option<MenuHandle>>>,
+    active: SharedState<Option<Dialog>>,
+    choices: SharedState<Option<MenuHandle>>,
 }
 
 #[derive(Clone)]
@@ -99,11 +100,11 @@ impl Dialog {
 }
 
 impl Host {
-    pub(super) fn new(root: NodeId) -> Self {
+    pub(super) fn new(ui: &mut Ui, root: NodeId) -> Self {
         Self {
             root,
-            active: Rc::default(),
-            choices: Rc::default(),
+            active: ui.add_state(None::<Dialog>),
+            choices: ui.add_state(None::<MenuHandle>),
         }
     }
 
@@ -257,7 +258,7 @@ impl Host {
         }
         *self.choices.borrow_mut() = Some(menu.clone());
         // The native menu owns a separate root and closes itself on outside clicks.
-        let active = Rc::downgrade(&self.choices);
+        let choices = self.choices.id;
         let hook = Rc::new(Cell::new(None));
         let remove = hook.clone();
         hook.set(Some(ui.add_on_draw(move |ui| {
@@ -265,7 +266,7 @@ impl Host {
                 return;
             }
             menu.close(ui);
-            if let Some(active) = active.upgrade() {
+            if let Some(active) = ui.shared_state::<Option<MenuHandle>>(choices) {
                 let mut active = active.borrow_mut();
                 if active.as_ref().is_some_and(|menu| !menu.is_open()) {
                     active.take();

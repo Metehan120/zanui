@@ -26,6 +26,7 @@ use yoru::{
     input::{ElementState, Key, MouseButton, MouseKind, NamedKey},
     layout::{Axis, StackLayout},
     raw_elements::frame::Frame,
+    states::{SharedState, StateId},
     utils::{Color, Size, Vec2},
     widgets::{
         DropdownHandle, Panel, ScrollAreaHandle, Slider, SliderHandle, SliderStyle, Text,
@@ -53,15 +54,16 @@ const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 /// How long the cursor rests before the fullscreen controls hide.
 const IDLE_HIDE: Duration = Duration::from_secs(3);
 
-pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
+pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) -> Option<StateId> {
     let (id, manual, online) = match route {
         Route::Reader(id) => (*id, false, false),
         Route::OnlineReader(id) => (*id, false, true),
         Route::ManualReader(id) => (*id, true, false),
-        _ => return,
+        _ => return None,
     };
+    let mut state = None;
     ui.child_of(parent, |ui| match Media::new(id, manual) {
-        Ok(media) => Reader::mount(ui, cx, media, id, online),
+        Ok(media) => state = Some(Reader::mount(ui, cx, media, id, online)),
         Err(error) => {
             heading(ui, tr("read_manga"));
             label(ui, &error);
@@ -69,6 +71,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
             action(ui, tr("back"), 72.0, move |ui| cx.back(ui));
         }
     });
+    state
 }
 
 /// A row that is as wide as its content, for panels that size themselves.
@@ -96,7 +99,7 @@ fn toolbar(ui: &mut Ui, content: impl FnOnce(&mut Ui)) -> NodeId {
 }
 
 #[derive(Clone)]
-struct Reader(Rc<RefCell<State>>);
+struct Reader(SharedState<State>);
 
 struct State {
     cx: Context,
@@ -271,8 +274,8 @@ struct LinkEdit {
 }
 
 impl Reader {
-    fn mount(ui: &mut Ui, cx: &Context, media: Media, id: u32, online: bool) {
-        let reader = Self(Rc::new(RefCell::new(State {
+    fn mount(ui: &mut Ui, cx: &Context, media: Media, id: u32, online: bool) -> StateId {
+        let reader = Self(ui.add_state(State {
             cx: cx.clone(),
             media,
             id,
@@ -321,7 +324,7 @@ impl Reader {
             slider_hold: None,
             autoscroll: None,
             transients: Rc::new(RefCell::new(Transients::default())),
-        })));
+        }));
         let root = ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR));
         let (mut title, mut stack) = (root, root);
         let (mut header, mut reading, mut panel) = (root, root, root);
@@ -599,11 +602,11 @@ impl Reader {
         ui.on_update(root, move |ui, _| r.tick(ui));
         // Esc works wherever focus is: it leaves fullscreen first, then closes the reader,
         // as in egui. An open dialog or menu gets the key first.
-        let weak = Rc::downgrade(&reader.0);
+        let state_id = reader.0.id;
         let handle = Rc::new(Cell::new(None));
         let remove = handle.clone();
         handle.set(Some(ui.on_keyboard_event(move |ui, event| {
-            let Some(state) = weak.upgrade() else {
+            let Some(state) = ui.shared_state::<State>(state_id) else {
                 if let Some(id) = remove.take() {
                     ui.remove_event(id);
                 }
@@ -665,11 +668,13 @@ impl Reader {
             }
         })));
         // Moving or clicking the mouse brings the fullscreen controls back.
-        let weak = Rc::downgrade(&reader.0);
         let handle = Rc::new(Cell::new(None));
         let remove = handle.clone();
         handle.set(Some(ui.on_mouse_event(move |ui, event| {
-            let Some(state) = weak.upgrade().filter(|_| ui.root_of(root).is_some()) else {
+            let Some(state) = ui
+                .shared_state::<State>(state_id)
+                .filter(|_| ui.root_of(root).is_some())
+            else {
                 if let Some(id) = remove.take() {
                     ui.remove_event(id);
                 }
@@ -715,6 +720,7 @@ impl Reader {
         });
         handle.set(Some(hook));
         reader.open(ui);
+        state_id
     }
 
     fn button(&self, ui: &mut Ui, title: &str, width: f32, f: impl Fn(&Self, &mut Ui) + 'static) {
@@ -975,9 +981,9 @@ impl Reader {
             s.idle_timer = true;
             s.nodes.as_ref().unwrap().root
         };
-        let weak = Rc::downgrade(&self.0);
+        let state_id = self.0.id;
         ui.after(root, delay, move |ui, _| {
-            if let Some(state) = weak.upgrade() {
+            if let Some(state) = ui.shared_state::<State>(state_id) {
                 Self(state).idle_check(ui);
             }
         });
@@ -1572,9 +1578,9 @@ impl Reader {
             let s = self.0.borrow();
             (s.cx.clone(), s.nodes.as_ref().unwrap().root)
         };
-        let reader = Rc::downgrade(&self.0);
+        let state_id = self.0.id;
         cx.task(ui, scope, future, move |ui, result| {
-            if let Some(r) = reader.upgrade()
+            if let Some(r) = ui.shared_state::<State>(state_id)
                 && ui.root_of(scope).is_some()
             {
                 apply(&Self(r), ui, result);
@@ -2578,7 +2584,7 @@ impl Reader {
         if chapters.is_empty() {
             label(ui, tr("reader_supported_chapter_sources"));
         } else {
-            let reader = Rc::downgrade(&self.0);
+            let state_id = self.0.id;
             let dropdown = theme::dropdown(
                 chapters
                     .iter()
@@ -2587,7 +2593,7 @@ impl Reader {
             )
             .placeholder(tr("select_chapter"))
             .on_change(move |ui, index| {
-                if let Some(r) = reader.upgrade() {
+                if let Some(r) = ui.shared_state::<State>(state_id) {
                     let reader = Self(r);
                     reader.reset_source_choice(ui);
                     let busy = reader.0.borrow().work;
@@ -3005,11 +3011,12 @@ impl Reader {
         choices: Arc<[Choice]>,
         apply: impl Fn(&Self, &mut Ui, Choice) + 'static,
     ) {
-        let reader = Rc::downgrade(&self.0);
+        let state_id = self.0.id;
         let dropdown = theme::dropdown(choices.iter().map(|choice| &choice.label).cloned(), 290.0)
             .placeholder(placeholder)
             .on_change(move |ui, i| {
-                if let (Some(r), Some(choice)) = (reader.upgrade(), choices.get(i)) {
+                if let (Some(r), Some(choice)) = (ui.shared_state::<State>(state_id), choices.get(i))
+                {
                     let reader = Self(r);
                     reader.reset_source_choice(ui);
                     apply(&reader, ui, choice.clone());

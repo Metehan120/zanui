@@ -23,7 +23,9 @@ mod workspace;
 
 use crate::yoru_frontend::i18n::tr;
 use std::{
+    any::Any,
     cell::RefCell,
+    collections::HashMap,
     error::Error,
     future::Future,
     rc::{Rc, Weak},
@@ -35,11 +37,12 @@ use std::{
 };
 
 use controls::Button;
-use tokio::{runtime::Runtime, sync::oneshot};
+use tokio::runtime::Runtime;
 use yoru::{
-    NodeId, Ui, Waker,
+    Mailbox, NodeId, Ui, Waker,
     layout::StackLayout,
     raw_elements::frame::Frame,
+    states::{SharedState, StateId},
     utils::{Color, Size},
     widgets::ScrollArea,
 };
@@ -89,17 +92,20 @@ const PAGES: [(Route, &str); 11] = [
 #[derive(Clone)]
 struct Context {
     runtime: Arc<Runtime>,
-    settings: Rc<RefCell<Settings>>,
+    settings: SharedState<Settings>,
     waker: Waker,
-    pending: Weak<RefCell<Vec<Pending>>>,
-    navigation: Rc<RefCell<Navigation>>,
-    home: Rc<RefCell<catalog::HomeState>>,
-    artwork: Rc<RefCell<artwork::Artwork>>,
+    pending: Weak<RefCell<PendingJobs>>,
+    completions: Mailbox<Completion>,
+    navigation: SharedState<Navigation>,
+    home: SharedState<catalog::HomeState>,
+    artwork: SharedState<artwork::Artwork>,
     modals: modal::Host,
     notifications: notifications::Notifications,
     shortcut_capture: shortcuts::CaptureSlot,
-    jumps: Rc<RefCell<jumps::Mounted>>,
-    recent: Rc<RefCell<Vec<zanui::backend::cache::AnimePage>>>,
+    jumps: SharedState<jumps::Mounted>,
+    recent: SharedState<Vec<zanui::backend::cache::AnimePage>>,
+    browser: catalog::browser::Session,
+    calendar_selection: SharedState<Option<calendar::Selection>>,
     clips: Vec<NodeId>,
 }
 
@@ -124,6 +130,7 @@ struct Navigation {
     refresh: Option<Weak<Refresh>>,
     history: Vec<Route>,
     cursor: usize,
+    reader_state: Option<StateId>,
 }
 
 impl Navigation {
@@ -156,11 +163,27 @@ impl Navigation {
     }
 }
 
-struct Pending {
-    scope: NodeId,
-    /// Housekeeping that never finishes or is not a request; the loading bar ignores it.
-    quiet: bool,
-    poll: Box<dyn FnMut(&mut Ui) -> bool>,
+type TaskOutput = Box<dyn Any + Send>;
+type ApplyTask = Box<dyn FnOnce(&mut Ui, TaskOutput)>;
+type Completion = (u64, Option<TaskOutput>);
+
+#[derive(Default)]
+struct PendingJobs {
+    next: u64,
+    callbacks: HashMap<u64, (NodeId, ApplyTask)>,
+}
+
+struct ReportTask {
+    mailbox: Mailbox<Completion>,
+    id: u64,
+    output: Option<TaskOutput>,
+}
+
+impl Drop for ReportTask {
+    fn drop(&mut self) {
+        // Even a panicked or cancelled future must release its UI callback.
+        let _ = self.mailbox.send((self.id, self.output.take()));
+    }
 }
 
 impl Context {
@@ -234,7 +257,7 @@ impl Context {
     fn mount(&self, ui: &mut Ui) {
         // A fling from the previous page must not carry over into this one.
         drag_scroll::stop_coasting(ui);
-        self.shortcut_capture.borrow_mut().take();
+        shortcuts::capture_slot(ui, self.shortcut_capture).take();
         self.navigation.borrow_mut().refresh = None;
         {
             let nav = self.navigation.borrow();
@@ -258,11 +281,17 @@ impl Context {
         self.style_tabs(ui);
 
         ui.clear_children(parent);
+        // The reader cache must not stay in the arena after its subtree goes away.
+        let reader_state = self.navigation.borrow_mut().reader_state.take();
+        if let Some(id) = reader_state {
+            ui.remove_state(id);
+        }
         drag_scroll::prune(ui);
         if let Some(pending) = self.pending.upgrade() {
             pending
                 .borrow_mut()
-                .retain(|job| ui.root_of(job.scope).is_some());
+                .callbacks
+                .retain(|_, (scope, _)| ui.root_of(*scope).is_some());
         }
         let mut cx = self.clone();
         cx.clips.clear();
@@ -280,7 +309,8 @@ impl Context {
                 people::mount(ui, &cx, page, &route)
             }
             Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => {
-                reader::mount(ui, &cx, page, &route);
+                let state = reader::mount(ui, &cx, page, &route);
+                self.navigation.borrow_mut().reader_state = state;
                 return;
             }
             _ => workspace::mount(ui, &cx, page, &route),
@@ -329,33 +359,26 @@ impl Context {
         let Some(pending) = self.pending.upgrade() else {
             return;
         };
-        let (send, mut receive) = oneshot::channel();
-        let waker = self.waker.clone();
-        // A panic drops the sender and still wakes the event loop.
+        let mut pending = pending.borrow_mut();
+        let id = pending.next;
+        pending.next += 1;
+        pending.callbacks.insert(
+            id,
+            (
+                scope,
+                Box::new(move |ui, output| {
+                    apply(ui, *output.downcast::<T>().expect("task result type"));
+                }),
+            ),
+        );
+        let mut report = ReportTask {
+            mailbox: self.completions.clone(),
+            id,
+            output: None,
+        };
         self.runtime.spawn(async move {
-            struct WakeOnDrop(Waker);
-            impl Drop for WakeOnDrop {
-                fn drop(&mut self) {
-                    self.0.request_redraw();
-                }
-            }
-            let _wake = WakeOnDrop(waker);
-            let _ = send.send(future.await);
-        });
-        let mut apply = Some(apply);
-        pending.borrow_mut().push(Pending {
-            scope,
-            quiet: false,
-            poll: Box::new(move |ui| match receive.try_recv() {
-                Ok(result) => {
-                    if let Some(apply) = apply.take() {
-                        apply(ui, result);
-                    }
-                    true
-                }
-                Err(oneshot::error::TryRecvError::Closed) => true,
-                Err(oneshot::error::TryRecvError::Empty) => false,
-            }),
+            report.output = Some(Box::new(future.await));
+            drop(report);
         });
     }
 }
@@ -457,28 +480,25 @@ fn setup(
     ));
     apply_interface_scale(ui, settings.interface_scale);
     ui.load_font(include_bytes!("../../font/ZanUIFallback-Regular.otf").to_vec());
-    let pending = Rc::new(RefCell::new(Vec::<Pending>::new()));
-    let artwork = Rc::new(RefCell::new(artwork::Artwork::new(
-        runtime.clone(),
-        waker.clone(),
-    )));
     i18n::apply(settings.ui_language);
     controls::set_motion(settings.motion);
     theme::set_glass_controls(settings.onboarding_complete && settings.glass_home_page);
-    let settings = Rc::new(RefCell::new(settings));
+    let settings = ui.add_state(settings);
+    let artwork = artwork::Artwork::install(ui, runtime.clone(), settings.clone());
     let motion_settings = settings.clone();
-    let redraw = artwork.clone();
+    ui.add_on_draw(move |_| controls::set_motion(motion_settings.borrow().motion));
+
+    let pending = Rc::new(RefCell::new(PendingJobs::default()));
     let jobs = pending.clone();
-    ui.add_on_draw(move |ui| {
-        // Apply without holding the queue borrow: a completion can enqueue another task.
-        let batch = std::mem::take(&mut *jobs.borrow_mut());
-        for mut job in batch {
-            if ui.root_of(job.scope).is_some() && !(job.poll)(ui) {
-                jobs.borrow_mut().push(job);
-            }
+    let task_settings = settings.clone();
+    let completions = ui.on_message(move |ui, (id, output): Completion| {
+        let callback = jobs.borrow_mut().callbacks.remove(&id);
+        if let (Some((scope, apply)), Some(output)) = (callback, output)
+            && ui.root_of(scope).is_some()
+        {
+            controls::set_motion(task_settings.borrow().motion);
+            apply(ui, output);
         }
-        controls::set_motion(motion_settings.borrow().motion);
-        redraw.borrow_mut().apply_completions(ui, &motion_settings);
     });
     let laid_out = artwork.clone();
     ui.add_on_layout(move |ui| laid_out.borrow_mut().update_visibility(ui));
@@ -507,16 +527,19 @@ fn setup(
                 settings: settings.clone(),
                 waker,
                 artwork,
-                home: Default::default(),
-                modals: modal::Host::new(root),
-                notifications: notifications::Notifications::new(root, settings),
-                shortcut_capture: Default::default(),
-                jumps: Default::default(),
-                recent: Default::default(),
+                home: ui.add_state(catalog::HomeState::default()),
+                browser: catalog::browser::Session::new(ui),
+                calendar_selection: ui.add_state(None::<calendar::Selection>),
+                modals: modal::Host::new(ui, root),
+                notifications: notifications::Notifications::new(ui, root, settings),
+                shortcut_capture: ui.add_state(None::<shortcuts::Capture>).id,
+                jumps: ui.add_state(jumps::Mounted::default()),
+                recent: ui.add_state(Vec::new()),
                 pending: Rc::downgrade(&pending),
+                completions,
                 clips: Vec::new(),
 
-                navigation: Rc::new(RefCell::new(Navigation {
+                navigation: ui.add_state(Navigation {
                     parent,
                     rail: rail_root,
                     tabs: Vec::new(),
@@ -524,11 +547,12 @@ fn setup(
                     refresh: None,
                     history: vec![Route::Home],
                     cursor: 0,
-                })),
+                    reader_state: None,
+                }),
             };
             let modals = cx.modals.clone();
             drag_scroll::install(ui, move || modals.is_open());
-            workspace::sync::start(&cx);
+            workspace::sync::start(ui, &cx);
             if let Some(notice) = &notice {
                 cx.notifications.push(ui, tr("settings"), notice.as_str());
             }

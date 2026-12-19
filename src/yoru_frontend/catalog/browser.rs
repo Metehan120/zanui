@@ -2,7 +2,7 @@ use crate::yoru_frontend::i18n::{genre_name, tr};
 use crate::yoru_frontend::theme;
 use std::{
     cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+    rc::Rc,
 };
 
 use anilist_moe::{
@@ -12,6 +12,7 @@ use anilist_moe::{
 use yoru::{
     NodeId, Ui,
     layout::{GridLayout, StackLayout},
+    states::SharedState,
     utils::{Size, Vec2},
     widgets::{DropdownHandle, ScrollArea},
 };
@@ -207,56 +208,40 @@ impl BrowserState {
     }
 }
 
-struct Session {
-    owner: Weak<RefCell<Settings>>,
-    discover: Rc<RefCell<BrowserState>>,
-    search: Rc<RefCell<BrowserState>>,
+#[derive(Clone)]
+pub(in crate::yoru_frontend) struct Session {
+    discover: SharedState<BrowserState>,
+    search: SharedState<BrowserState>,
 }
 
-thread_local! {
-    // Keep filter data across shell remounts, not Ui nodes or Context.
-    static SESSIONS: RefCell<Vec<Session>> = const { RefCell::new(Vec::new()) };
-}
-
-fn state_for(cx: &Context, mode: Mode) -> Rc<RefCell<BrowserState>> {
-    let owner = Rc::downgrade(&cx.settings);
-    SESSIONS.with_borrow_mut(|sessions| {
-        sessions.retain(|session| session.owner.strong_count() > 0);
-        let index = sessions
-            .iter()
-            .position(|session| session.owner.ptr_eq(&owner))
-            .unwrap_or_else(|| {
-                let index = sessions.len();
-                sessions.push(Session {
-                    owner,
-                    discover: Rc::new(RefCell::new(BrowserState::new(Criteria::for_mode(
-                        Mode::Discover,
-                    )))),
-                    search: Rc::new(RefCell::new(BrowserState::new(Criteria::for_mode(
-                        Mode::Search,
-                    )))),
-                });
-                index
-            });
-        match mode {
-            Mode::Discover => sessions[index].discover.clone(),
-            Mode::Search => sessions[index].search.clone(),
+impl Session {
+    pub(in crate::yoru_frontend) fn new(ui: &mut Ui) -> Self {
+        Self {
+            discover: ui.add_state(BrowserState::new(Criteria::for_mode(Mode::Discover))),
+            search: ui.add_state(BrowserState::new(Criteria::for_mode(Mode::Search))),
         }
-    })
+    }
+
+    fn state(&self, mode: Mode) -> &SharedState<BrowserState> {
+        match mode {
+            Mode::Discover => &self.discover,
+            Mode::Search => &self.search,
+        }
+    }
 }
 
 pub(in crate::yoru_frontend) fn search_media(cx: &Context, route: Route) -> MediaKind {
     match route {
         Route::Home => cx.home.borrow().media(),
-        Route::Discover => state_for(cx, Mode::Discover).borrow().draft.kind,
-        _ => state_for(cx, Mode::Search).borrow().draft.kind,
+        Route::Discover => cx.browser.state(Mode::Discover).borrow().draft.kind,
+        _ => cx.browser.state(Mode::Search).borrow().draft.kind,
     }
 }
 
 pub(in crate::yoru_frontend) fn title_scope(cx: &Context) -> (MediaKind, bool) {
     let route = cx.navigation.borrow().current();
     let kind = search_media(cx, route);
-    let state = state_for(cx, Mode::Search);
+    let state = cx.browser.state(Mode::Search);
     let state = state.borrow();
     let allowed = kind == state.draft.kind
         && cx.settings.borrow().enable_hentai
@@ -266,7 +251,7 @@ pub(in crate::yoru_frontend) fn title_scope(cx: &Context) -> (MediaKind, bool) {
 
 pub(super) fn search(ui: &mut Ui, cx: &Context, query: &str, media: Option<MediaKind>) {
     {
-        let state = state_for(cx, Mode::Search);
+        let state = cx.browser.state(Mode::Search);
         let mut state = state.borrow_mut();
         let kind = media.unwrap_or(state.draft.kind);
         if kind != state.draft.kind {
@@ -293,7 +278,7 @@ fn show_search(ui: &mut Ui, cx: &Context) {
 
 pub(super) fn open_discover(ui: &mut Ui, cx: &Context, kind: MediaKind, order: Order) {
     let criteria = Criteria::feed(kind, order, cx.settings.borrow().enable_hentai);
-    *state_for(cx, Mode::Discover).borrow_mut() = BrowserState::new(criteria);
+    *cx.browser.state(Mode::Discover).borrow_mut() = BrowserState::new(criteria);
     cx.navigate(ui, Route::Discover);
 }
 
@@ -301,7 +286,7 @@ pub(super) fn open_discover(ui: &mut Ui, cx: &Context, kind: MediaKind, order: O
 struct Browser {
     context: Context,
     mode: Mode,
-    state: Rc<RefCell<BrowserState>>,
+    state: SharedState<BrowserState>,
     scroll: NodeId,
     form: NodeId,
     validation: NodeId,
@@ -311,7 +296,7 @@ struct Browser {
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
-    let state = state_for(cx, mode);
+    let state = cx.browser.state(mode).clone();
     let allowed = cx.settings.borrow().enable_hentai;
     {
         let mut state = state.borrow_mut();

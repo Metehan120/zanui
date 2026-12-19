@@ -4,7 +4,7 @@ use crate::yoru_frontend::i18n::{self, tr};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet},
-    rc::{Rc, Weak},
+    rc::Rc,
     time::Duration,
 };
 
@@ -13,13 +13,14 @@ use yoru::{
     NodeId, Ui,
     layout::{Align, GridLayout, StackLayout},
     raw_elements::frame::Frame,
+    states::SharedState,
     utils::{Color, Cursor, Size, Vec2},
     widgets::{ScrollArea, ScrollAreaHandle},
 };
 use zanui::backend::{
     cache::{ImageType, storage::now},
     library::{Library, LibraryStore},
-    settings::{Settings, TitleLanguage},
+    settings::TitleLanguage,
     week,
 };
 
@@ -50,38 +51,9 @@ impl Scope {
 }
 
 #[derive(Clone, Copy)]
-struct Selection {
+pub(super) struct Selection {
     day: NaiveDate,
     scope: Scope,
-}
-
-struct Session {
-    owner: Weak<RefCell<Settings>>,
-    selection: Rc<Cell<Selection>>,
-}
-
-thread_local! {
-    // Remember the date and scope on Back from Detail without retaining UI nodes.
-    static SESSIONS: RefCell<Vec<Session>> = const { RefCell::new(Vec::new()) };
-}
-
-fn selection_for(cx: &Context) -> Rc<Cell<Selection>> {
-    let owner = Rc::downgrade(&cx.settings);
-    SESSIONS.with_borrow_mut(|sessions| {
-        sessions.retain(|session| session.owner.strong_count() > 0);
-        if let Some(session) = sessions.iter().find(|session| session.owner.ptr_eq(&owner)) {
-            return session.selection.clone();
-        }
-        let selection = Rc::new(Cell::new(Selection {
-            day: Local::now().date_naive(),
-            scope: Scope::Library,
-        }));
-        sessions.push(Session {
-            owner,
-            selection: selection.clone(),
-        });
-        selection
-    })
 }
 
 struct Episode {
@@ -104,7 +76,7 @@ struct Data {
 struct Calendar {
     cx: Context,
     root: NodeId,
-    selection: Rc<Cell<Selection>>,
+    selection: SharedState<Option<Selection>>,
 }
 
 #[derive(Clone)]
@@ -116,18 +88,26 @@ struct MonthView {
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId) {
+    cx.calendar_selection.borrow_mut().get_or_insert_with(|| Selection {
+        day: Local::now().date_naive(),
+        scope: Scope::Library,
+    });
     ui.child_of(parent, |ui| {
         let root = ui.stack(StackLayout::vertical(Size::Fill, Size::Fill), |_| {});
         Calendar {
             cx: cx.clone(),
             root,
-            selection: selection_for(cx),
+            selection: cx.calendar_selection.clone(),
         }
         .open(ui, false);
     });
 }
 
 impl Calendar {
+    fn selection(&self) -> Selection {
+        self.selection.borrow().expect("mounted calendar selection")
+    }
+
     fn open(&self, ui: &mut Ui, force: bool) {
         // Each month/scope gets a new task scope. Old results can populate the
         // backend cache but cannot replace the newly selected month's view.
@@ -139,7 +119,7 @@ impl Calendar {
                 .scroll_bar(true)
                 .build(ui, |_| {});
             crate::yoru_frontend::drag_scroll::vertical(area.root);
-            let scope = self.selection.get().scope;
+            let scope = self.selection().scope;
             let view = MonthView {
                 calendar: self.clone(),
                 area,
@@ -162,7 +142,7 @@ impl Calendar {
 
 impl MonthView {
     fn load(&self, ui: &mut Ui, force: bool) {
-        let selection = self.calendar.selection.get();
+        let selection = self.calendar.selection();
         let month = month_start(selection.day);
         let (start, end) = query_bounds(month);
         let cx = &self.calendar.cx;
@@ -255,11 +235,11 @@ impl MonthView {
     }
 
     fn select(&self, ui: &mut Ui, day: NaiveDate) {
-        let current = self.calendar.selection.get();
+        let current = self.calendar.selection();
         if current.day == day {
             return;
         }
-        self.calendar.selection.set(Selection { day, ..current });
+        *self.calendar.selection.borrow_mut() = Some(Selection { day, ..current });
         if month_start(current.day) == month_start(day) {
             self.draw(ui);
         } else {
@@ -268,7 +248,7 @@ impl MonthView {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        let selection = self.calendar.selection.get();
+        let selection = self.calendar.selection();
         let today = Local::now().date_naive();
         let month = month_start(selection.day);
         let data = self.data.borrow();
@@ -288,7 +268,7 @@ impl MonthView {
                         .style(theme::segment(selection.scope == scope))
                         .on_click(move |ui| {
                             if selection.scope != scope {
-                                calendar.selection.set(Selection { scope, ..selection });
+                                *calendar.selection.borrow_mut() = Some(Selection { scope, ..selection });
                                 calendar.open(ui, false);
                             }
                         })

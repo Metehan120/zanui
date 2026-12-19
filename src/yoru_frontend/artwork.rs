@@ -1,23 +1,22 @@
 use std::{
-    cell::RefCell,
     io::Cursor,
-    rc::Rc,
-    sync::{Arc, mpsc},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use image::{ImageReader, Limits};
 use tokio::runtime::Runtime;
 use yoru::{
-    NodeId, Ui, Waker,
+    Mailbox, NodeId, Ui,
     raw_elements::frame::Frame,
+    states::SharedState,
     utils::{Area, Bounds, Fit, Size, Vec2},
 };
 use zanui::backend::{cache::image::IMAGE_CACHE, settings::Settings};
 
 use super::{motion, theme};
 
-// Resident RGBA payload, not process memory or the total size of Yoru's GPU atlas.
+// Artwork residency budget, separate from Yoru's shared, growing GPU atlas.
 const BUDGET: usize = 96 * 1024 * 1024;
 const JOB_LIMIT: usize = 4;
 const MAX_EDGE: u32 = 1024;
@@ -61,26 +60,34 @@ type Completion = (NodeId, Option<Pixels>);
 
 pub(super) struct Artwork {
     runtime: Arc<Runtime>,
-    waker: Waker,
-    send: mpsc::Sender<Completion>,
-    receive: mpsc::Receiver<Completion>,
+    mailbox: Option<Mailbox<Completion>>,
     entries: Vec<Entry>,
     clock: u64,
     in_flight: usize,
 }
 
 impl Artwork {
-    pub(super) fn new(runtime: Arc<Runtime>, waker: Waker) -> Self {
-        let (send, receive) = mpsc::channel();
-        Self {
+    pub(super) fn install(
+        ui: &mut Ui,
+        runtime: Arc<Runtime>,
+        settings: SharedState<Settings>,
+    ) -> SharedState<Self> {
+        let artwork = ui.add_state(Self {
             runtime,
-            waker,
-            send,
-            receive,
+            mailbox: None,
             entries: Vec::new(),
             clock: 0,
             in_flight: 0,
-        }
+        });
+        let received = artwork.clone();
+        let mailbox = ui.on_message(move |ui, completion| {
+            super::controls::set_motion(settings.borrow().motion);
+            received
+                .borrow_mut()
+                .apply_completion(ui, &settings, completion);
+        });
+        artwork.borrow_mut().mailbox = Some(mailbox);
+        artwork
     }
 
     pub(super) fn add(
@@ -140,65 +147,73 @@ impl Artwork {
         self.start_loads(ui);
     }
 
-    pub(super) fn apply_completions(&mut self, ui: &mut Ui, settings: &Rc<RefCell<Settings>>) {
-        // A decode can wake a draw without a layout. Apply its texture before layout so
-        // it can be picked up by this frame, using visibility from the last layout.
-        let Ok(first) = self.receive.try_recv() else {
-            return;
-        };
+    fn apply_completion(
+        &mut self,
+        ui: &mut Ui,
+        settings: &SharedState<Settings>,
+        completion: Completion,
+    ) {
+        self.in_flight -= 1;
         self.entries
             .retain(|entry| ui.root_of(entry.node).is_some());
+        self.apply_pixels(ui, settings, completion);
+        self.start_loads(ui);
+    }
+
+    fn apply_pixels(
+        &mut self,
+        ui: &mut Ui,
+        settings: &SharedState<Settings>,
+        (node, result): Completion,
+    ) {
         let mut resident: usize = self.entries.iter().map(|entry| entry.resident).sum();
-        for (node, result) in std::iter::once(first).chain(self.receive.try_iter()) {
-            self.in_flight -= 1;
-            let Some(index) = self.entries.iter().position(|entry| entry.node == node) else {
-                continue;
+        let Some(index) = self.entries.iter().position(|entry| entry.node == node) else {
+            return;
+        };
+        self.entries[index].loading = false;
+        let Some((rgba, width, height)) = result else {
+            self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
+            return;
+        };
+        if !self.entries[index].visible {
+            return;
+        }
+        // The atlas allocator reserves a one-pixel border on each side.
+        let bytes = (width as usize + 2) * (height as usize + 2) * 4;
+        while resident + bytes > BUDGET {
+            let Some(old) = self
+                .entries
+                .iter_mut()
+                .filter(|entry| entry.resident > 0 && !entry.visible)
+                .min_by_key(|entry| entry.last_seen)
+            else {
+                break;
             };
-            self.entries[index].loading = false;
-            let Some((rgba, width, height)) = result else {
-                self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
-                continue;
-            };
-            if !self.entries[index].visible {
-                continue;
+            ui.unload_texture(old.node);
+            resident -= std::mem::take(&mut old.resident);
+        }
+        // Protect visible textures from eviction ping-pong on an oversized viewport.
+        if resident + bytes > BUDGET {
+            self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
+            return;
+        }
+        if ui.load_texture(node, rgba, width, height) {
+            if let Some(mut frame) = ui.frame_mut(node)
+                && let Some(texture) = &mut frame.texture
+            {
+                texture.fit = Fit::Cover;
             }
-            let bytes = rgba.len();
-            while resident + bytes > BUDGET {
-                let Some(old) = self
-                    .entries
-                    .iter_mut()
-                    .filter(|entry| entry.resident > 0 && !entry.visible)
-                    .min_by_key(|entry| entry.last_seen)
-                else {
-                    break;
-                };
-                ui.unload_texture(old.node);
-                resident -= std::mem::take(&mut old.resident);
-            }
-            // Protect visible textures from eviction ping-pong on an oversized viewport.
-            if resident + bytes > BUDGET {
-                self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
-                continue;
-            }
-            if ui.load_texture(node, rgba, width, height) {
-                if let Some(mut frame) = ui.frame_mut(node)
-                    && let Some(texture) = &mut frame.texture
-                {
-                    texture.fit = Fit::Cover;
-                }
-                let entry = &mut self.entries[index];
-                entry.resident = bytes;
-                if !std::mem::replace(&mut entry.revealed, true) {
-                    motion::cover(ui, node, settings);
-                }
-                resident += bytes;
+            let entry = &mut self.entries[index];
+            entry.resident = bytes;
+            if !std::mem::replace(&mut entry.revealed, true) {
+                motion::cover(ui, node, settings);
             }
         }
-        self.start_loads(ui);
     }
 
     fn start_loads(&mut self, ui: &Ui) {
         let now = Instant::now();
+        let mailbox = self.mailbox.as_ref().expect("installed artwork mailbox");
         for entry in self
             .entries
             .iter_mut()
@@ -219,12 +234,10 @@ impl Artwork {
                     .ceil()
                     .clamp(1.0, MAX_EDGE as f32) as u32,
             );
-            let (send, waker) = (self.send.clone(), self.waker.clone());
+            let mailbox = mailbox.clone();
             self.runtime.spawn(async move {
                 let result = load(url, target).await;
-                if send.send((node, result)).is_ok() {
-                    waker.request_redraw();
-                }
+                let _ = mailbox.send((node, result));
             });
         }
     }

@@ -36,7 +36,7 @@ pub(super) fn install(ui: &mut Ui, cx: &Context, card: NodeId, art: NodeId, has_
     let zoom = has_art.then(|| {
         let zoom = Rc::new(Transition::default());
         let state = Rc::clone(&zoom);
-        let settings = Rc::clone(&cx.settings);
+        let settings = cx.settings.clone();
         // A texture may arrive after the transition. Sync its crop on draws the
         // artwork loader already wakes; an unchanged crop never requests a frame.
         ui.on_update(art, move |ui, id| {
@@ -88,7 +88,7 @@ fn animate<F: Fn(&mut Ui, f32) + 'static>(
     state: Rc<Transition>,
     paint: F,
 ) -> impl Fn(&mut Ui, f32) + Clone + use<F> {
-    let settings = Rc::clone(&cx.settings);
+    let settings = cx.settings.clone();
     let paint = Rc::new(paint);
     move |ui, to| {
         if state.target.replace(to) == to {
@@ -104,7 +104,7 @@ fn animate<F: Fn(&mut Ui, f32) + 'static>(
             return;
         }
         let (running, settings, paint) =
-            (Rc::clone(&state), Rc::clone(&settings), Rc::clone(&paint));
+            (Rc::clone(&state), settings.clone(), Rc::clone(&paint));
         state.task.set(Some(ui.animate(
             node,
             DURATION,

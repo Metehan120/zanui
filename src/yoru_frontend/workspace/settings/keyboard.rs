@@ -1,6 +1,5 @@
-use std::{cell::RefCell, rc::Rc};
-
 use yoru::{
+    states::SharedState,
     Ui,
     utils::{Size, Wrap},
     widgets::Text,
@@ -13,7 +12,7 @@ use zanui::backend::{
 use super::{Context, action, field_heading, preference_panel, row, summary, theme, tr};
 use crate::yoru_frontend::{
     action_button,
-    shortcuts::{Capture, assign},
+    shortcuts::{Capture, assign, capture_slot},
 };
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context) {
@@ -46,7 +45,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                     });
                     let host = context.modals.clone();
                     let settings = context.settings.clone();
-                    *context.shortcut_capture.borrow_mut() =
+                    *capture_slot(ui, context.shortcut_capture) =
                         Some(Capture::new(status, move |ui, binding| {
                             match update(&settings, |bindings| {
                                 assign(bindings, shortcut, Some(binding))
@@ -103,7 +102,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
 }
 
 fn update(
-    settings: &Rc<RefCell<Settings>>,
+    settings: &SharedState<Settings>,
     edit: impl FnOnce(&mut Shortcuts) -> Result<(), String>,
 ) -> Result<(), String> {
     let shortcuts = save(&SettingsStore::open()?, edit)?;

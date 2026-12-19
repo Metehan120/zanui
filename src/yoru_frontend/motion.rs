@@ -1,10 +1,11 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use yoru::{
+    states::SharedState,
     NodeId, TaskId, Ui,
     raw_elements::frame::Frame,
     utils::{Color, Ease, Size, Vec2},
@@ -18,7 +19,7 @@ const HOVER: Duration = Duration::from_millis(160);
 
 use super::theme;
 
-pub(super) fn page(ui: &mut Ui, parent: NodeId, settings: &Rc<RefCell<Settings>>) {
+pub(super) fn page(ui: &mut Ui, parent: NodeId, settings: &SharedState<Settings>) {
     veil(
         ui,
         parent,
@@ -30,14 +31,14 @@ pub(super) fn page(ui: &mut Ui, parent: NodeId, settings: &Rc<RefCell<Settings>>
     );
 }
 
-pub(super) fn cover(ui: &mut Ui, parent: NodeId, settings: &Rc<RefCell<Settings>>) {
+pub(super) fn cover(ui: &mut Ui, parent: NodeId, settings: &SharedState<Settings>) {
     veil(ui, parent, settings, theme::surface(), 7, 0, COVER_FADE);
 }
 
 fn veil(
     ui: &mut Ui,
     parent: NodeId,
-    settings: &Rc<RefCell<Settings>>,
+    settings: &SharedState<Settings>,
     color: Color,
     radius: u32,
     layer: u16,
@@ -53,7 +54,7 @@ fn veil(
         node = Some(ui.frame(overlay));
     });
     let Some(node) = node else { return };
-    let settings = Rc::clone(settings);
+    let settings = settings.clone();
     let clear = transparent(color);
     // A passive overlay leaves text, textures, layout, and hit targets alone.
     // Its animation disappears with its owner if the user navigates again.
@@ -101,12 +102,12 @@ pub(super) fn rail_tint(
 }
 
 /// Adds a hover-only outline above another hit target without swallowing its clicks.
-pub(super) fn poster_hover_overlay(ui: &mut Ui, outline: Frame, settings: &Rc<RefCell<Settings>>) {
+pub(super) fn poster_hover_overlay(ui: &mut Ui, outline: Frame, settings: &SharedState<Settings>) {
     let node = ui.frame(outline.block_under(false));
     poster_hover(ui, node, settings);
 }
 
-pub(super) fn poster_hover(ui: &mut Ui, node: NodeId, settings: &Rc<RefCell<Settings>>) {
+pub(super) fn poster_hover(ui: &mut Ui, node: NodeId, settings: &SharedState<Settings>) {
     let Some(mut frame) = ui.frame_mut(node) else {
         return;
     };
@@ -119,7 +120,7 @@ pub(super) fn poster_hover(ui: &mut Ui, node: NodeId, settings: &Rc<RefCell<Sett
     frame.style.border = frame.style.border.max(1.0);
     frame.style.border_color = resting;
     let task = Rc::new(Cell::new(None));
-    let settings = Rc::clone(settings);
+    let settings = settings.clone();
     let transition = move |ui: &mut Ui, from: Color, to: Color| {
         if let Some(old) = task.take() {
             ui.cancel(old);
@@ -127,7 +128,7 @@ pub(super) fn poster_hover(ui: &mut Ui, node: NodeId, settings: &Rc<RefCell<Sett
         if settings.borrow().motion == MotionPreference::Reduced {
             return false;
         }
-        let settings = Rc::clone(&settings);
+        let settings = settings.clone();
         task.set(Some(ui.animate(
             node,
             HOVER,
@@ -214,7 +215,7 @@ pub(super) fn loading_bar(ui: &mut Ui, cx: &super::Context) {
     ui.on_update(track, move |ui, id| {
         let busy = pending
             .upgrade()
-            .is_some_and(|jobs| jobs.borrow().iter().any(|job| !job.quiet));
+            .is_some_and(|jobs| !jobs.borrow().callbacks.is_empty());
         let Some(mut frame) = ui.frame_mut(id) else {
             return;
         };

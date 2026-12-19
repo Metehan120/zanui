@@ -5,6 +5,7 @@ use std::{
 };
 
 use yoru::{
+    states::SharedState,
     NodeId, TaskId, Ui,
     layout::{Align, StackLayout},
     raw_elements::frame::Frame,
@@ -105,7 +106,7 @@ pub(super) struct Tab {
     animation: Rc<Cell<Option<TaskId>>>,
     mark_animation: Rc<Cell<Option<TaskId>>>,
     avatar: Cell<Option<NodeId>>,
-    settings: Rc<RefCell<Settings>>,
+    settings: SharedState<Settings>,
 }
 
 impl Tab {

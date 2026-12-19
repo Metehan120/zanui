@@ -1,16 +1,20 @@
 //! Adapt Yoru's window key events to the portable backend bindings.
 use crate::yoru_frontend::i18n::tr;
-use std::{cell::RefCell, rc::Rc};
 
 use yoru::{
     NodeId, Ui,
     input::{ElementState, Key, KeyCode, NamedKey, PhysicalKey},
+    states::{State, StateId},
 };
 use zanui::backend::shortcuts::{Action, Binding, Shortcuts};
 
 use super::{Context, Route, switcher};
 
-pub(super) type CaptureSlot = Rc<RefCell<Option<Capture>>>;
+pub(super) type CaptureSlot = StateId;
+
+pub(super) fn capture_slot<'a>(ui: &'a mut Ui<'_>, id: CaptureSlot) -> State<'a, Option<Capture>> {
+    ui.state_mut(id).expect("window shortcut capture state")
+}
 type Record = Box<dyn FnMut(&mut Ui, Binding) -> bool>;
 
 pub(super) struct Capture {
@@ -52,18 +56,17 @@ impl AltKeys {
 }
 
 pub(super) fn install(ui: &mut Ui, cx: &Context) {
-    let alt = Rc::new(RefCell::new(AltKeys::default()));
-    let reset = alt.clone();
-    ui.on_window_focus(move |_, focused| {
+    let alt = ui.add_state(AltKeys::default()).id;
+    ui.on_window_focus(move |ui, focused| {
         if !focused {
-            *reset.borrow_mut() = AltKeys::default();
+            *ui.state_mut(alt).expect("window Alt key state") = AltKeys::default();
         }
     });
     let cx = cx.clone();
     ui.on_keyboard_event(move |ui, event| {
         let pressed = event.state == ElementState::Pressed;
         let (tracked_alt, alt_graph) = {
-            let mut alt = alt.borrow_mut();
+            let mut alt = ui.state_mut::<AltKeys>(alt).expect("window Alt key state");
             alt.update(event.physical_key, &event.logical_key, pressed);
             (alt.left || alt.right, alt.alt_graph)
         };
@@ -86,7 +89,7 @@ pub(super) fn install(ui: &mut Ui, cx: &Context) {
             alt,
             shift,
         };
-        let capture = cx.shortcut_capture.borrow_mut().take();
+        let capture = capture_slot(ui, cx.shortcut_capture).take();
         if let Some(mut active) = capture
             && ui.root_of(active.scope).is_some()
         {
@@ -96,7 +99,7 @@ pub(super) fn install(ui: &mut Ui, cx: &Context) {
                 || is_modifier(event.physical_key, &event.logical_key)
                 || !(active.record)(ui, binding())
             {
-                *cx.shortcut_capture.borrow_mut() = Some(active);
+                *capture_slot(ui, cx.shortcut_capture) = Some(active);
             }
             return;
         }

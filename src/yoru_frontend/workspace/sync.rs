@@ -1,13 +1,13 @@
 //! App-lifetime scheduling for the same operation used by Account's Sync and Pull.
 
 use super::{Context, LIBRARY_IO, account, completed};
-use crate::yoru_frontend::{Pending, chrome, i18n::tr};
+use crate::yoru_frontend::{chrome, i18n::tr};
 use std::{
-    collections::VecDeque,
     sync::{LazyLock, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use tokio::{runtime::Handle, sync::Notify, time};
+use yoru::{Mailbox, Ui};
 use zanui::backend::{
     library::LibraryStore,
     settings::{PeriodicAction, Settings},
@@ -79,7 +79,8 @@ struct Schedule {
     not_before: Option<Instant>,
     result: Option<String>,
     progress: Option<(u32, Progress)>,
-    events: VecDeque<Event>,
+    events: Option<Mailbox<(u64, Event)>>,
+    event_generation: u64,
     waker: Option<yoru::Waker>,
 }
 
@@ -141,8 +142,9 @@ impl Schedule {
     }
 
     fn event(&mut self, event: Event) {
-        self.events.push_back(event);
-        self.redraw();
+        if let Some(events) = &self.events {
+            let _ = events.send((self.event_generation, event));
+        }
     }
 
     fn redraw(&self) {
@@ -162,7 +164,7 @@ fn schedule() -> MutexGuard<'static, Schedule> {
 }
 
 /// Call once from Yoru setup, after the saved settings have been loaded.
-pub(in crate::yoru_frontend) fn start(cx: &Context) {
+pub(in crate::yoru_frontend) fn start(ui: &mut Ui, cx: &Context) {
     let mut state = schedule();
     if state.started {
         return;
@@ -175,53 +177,36 @@ pub(in crate::yoru_frontend) fn start(cx: &Context) {
     );
     state.started = true;
     state.waker = Some(cx.waker.clone());
+    let context = cx.clone();
+    state.events = Some(ui.on_message(move |ui, (generation, event): (u64, Event)| {
+        if generation != schedule().event_generation || !event.visible(&context.settings.borrow()) {
+            return;
+        }
+        match event {
+            Event::Started { push } => context.notifications.push(
+                ui,
+                tr("sync_started"),
+                if push {
+                    tr("uploading_local_edits_then_pulling_your_anilist")
+                } else {
+                    tr("pulling_anilist_anime_and_manga_pending_local")
+                },
+            ),
+            Event::Finished { success, detail } => context.notifications.push(
+                ui,
+                tr(if success { "sync_complete" } else { "sync_failed" }),
+                detail,
+            ),
+            Event::ProfileChanged { signed_out } => {
+                if signed_out {
+                    context.notifications.clear(ui);
+                }
+                chrome::set_profile(ui, &context, account::current_sidebar_profile());
+            }
+        }
+    }));
     let runtime = cx.runtime.handle().clone();
     cx.runtime.spawn(run(runtime));
-    // Drain on the app's UI thread, not on a route's completion callback.
-    // The rail itself survives page changes and rail-content rebuilds.
-    if let Some(pending) = cx.pending.upgrade() {
-        let cx = cx.clone();
-        let scope = cx.navigation.borrow().rail;
-        pending.borrow_mut().push(Pending {
-            scope,
-            quiet: true,
-            poll: Box::new(move |ui| {
-                let events = std::mem::take(&mut schedule().events);
-                for event in events {
-                    if !event.visible(&cx.settings.borrow()) {
-                        continue;
-                    }
-                    match event {
-                        Event::Started { push } => cx.notifications.push(
-                            ui,
-                            tr("sync_started"),
-                            if push {
-                                tr("uploading_local_edits_then_pulling_your_anilist")
-                            } else {
-                                tr("pulling_anilist_anime_and_manga_pending_local")
-                            },
-                        ),
-                        Event::Finished { success, detail } => cx.notifications.push(
-                            ui,
-                            tr(if success {
-                                "sync_complete"
-                            } else {
-                                "sync_failed"
-                            }),
-                            detail,
-                        ),
-                        Event::ProfileChanged { signed_out } => {
-                            if signed_out {
-                                cx.notifications.clear(ui);
-                            }
-                            chrome::set_profile(ui, &cx, account::current_sidebar_profile());
-                        }
-                    }
-                }
-                false
-            }),
-        });
-    }
 }
 
 /// Call inside the catalog write job after a successful save. Do not call for
@@ -245,7 +230,8 @@ pub(super) fn configure(settings: &Settings) {
 pub(super) fn connected(owner: Option<u32>, initial: bool) {
     let mut state = schedule();
     state.connect(owner, initial, Instant::now());
-    state.events.clear();
+    // Discard notifications queued for the previous account.
+    state.event_generation += 1;
     state.event(Event::ProfileChanged {
         signed_out: owner.is_none(),
     });
