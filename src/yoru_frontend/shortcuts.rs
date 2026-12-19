@@ -180,7 +180,8 @@ fn same_chord(a: &Binding, b: &Binding) -> bool {
     a.command == b.command
         && a.alt == b.alt
         && a.shift == b.shift
-        && a.key().is_some_and(|key| Some(key) == b.key())
+        && a.portable_key()
+            .is_some_and(|key| Some(key) == b.portable_key())
 }
 
 pub(super) fn assign(

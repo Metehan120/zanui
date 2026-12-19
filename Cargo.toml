@@ -103,11 +103,12 @@ ashpd = { version = "=0.11.1", default-features = false, features = ["tokio"] }
 rsmalloc = { version = "=0.3.0-alpha", optional = true }
 
 [patch.crates-io]
+# Source override only; used when the optional egui_commonmark dependency is enabled.
 egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
 
 [features]
 default = ["yoru", "rsmalloc"]
-egui = ["dep:eframe", "dep:egui_commonmark"]
+egui = ["dep:eframe", "dep:egui_commonmark", "zanui/egui"]
 yoru = ["dep:yoru"]
 yoru-debug = ["yoru"]
 yoru-profile = ["yoru", "yoru/profile"]

@@ -3,13 +3,16 @@ name = "zanui-backend"
 version.workspace = true
 edition.workspace = true
 
+[features]
+egui = ["dep:egui"]
+
 [dependencies]
 anilist_moe.workspace = true
 arc-swap = "1.9.5"
 chrono.workspace = true
 crossbeam-skiplist.workspace = true
 directories.workspace = true
-egui = { version = "0.38", default-features = false }
+egui = { version = "0.38", default-features = false, optional = true }
 futures-util.workspace = true
 getrandom.workspace = true
 rayon = "1.12"

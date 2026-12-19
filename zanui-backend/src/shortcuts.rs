@@ -1,4 +1,5 @@
 //! Portable shortcut storage. Command means Ctrl on Linux/Windows and ⌘ on macOS.
+#[cfg(feature = "egui")]
 use egui::{Key, Modifiers};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -139,71 +140,47 @@ impl Default for Binding {
         }
     }
 }
-impl Binding {
-    pub fn key(&self) -> Option<Key> {
-        let key = Key::from_name(&self.key)?;
-        // Restrict persisted keys to a stable, small portable vocabulary.
-        if matches!(
-            key,
-            Key::A
-                | Key::B
-                | Key::C
-                | Key::D
-                | Key::E
-                | Key::F
-                | Key::G
-                | Key::H
-                | Key::I
-                | Key::J
-                | Key::K
-                | Key::L
-                | Key::M
-                | Key::N
-                | Key::O
-                | Key::P
-                | Key::Q
-                | Key::R
-                | Key::S
-                | Key::T
-                | Key::U
-                | Key::V
-                | Key::W
-                | Key::X
-                | Key::Y
-                | Key::Z
-                | Key::Num0
-                | Key::Num1
-                | Key::Num2
-                | Key::Num3
-                | Key::Num4
-                | Key::Num5
-                | Key::Num6
-                | Key::Num7
-                | Key::Num8
-                | Key::Num9
-                | Key::ArrowLeft
-                | Key::ArrowRight
-                | Key::ArrowUp
-                | Key::ArrowDown
-                | Key::Tab
-                | Key::F5
-        ) {
-            Some(key)
-        } else {
-            None
+// Keep accepting aliases already allowed in saved bindings, without egui at runtime.
+fn portable_key(name: &str) -> Option<&str> {
+    match name.as_bytes() {
+        [letter @ (b'A'..=b'Z' | b'a'..=b'z')] | [b'K', b'e', b'y', letter @ b'A'..=b'Z'] => {
+            let index = (letter.to_ascii_uppercase() - b'A') as usize;
+            Some(&"ABCDEFGHIJKLMNOPQRSTUVWXYZ"[index..index + 1])
         }
+        [b'0'..=b'9']
+        | [b'D', b'i', b'g', b'i', b't', b'0'..=b'9']
+        | [b'N', b'u', b'm', b'p', b'a', b'd', b'0'..=b'9'] => Some(&name[name.len() - 1..]),
+        _ => match name {
+            "Tab" | "F5" => Some(name),
+            "ArrowLeft" | "Left" | "⏴" => Some("ArrowLeft"),
+            "ArrowRight" | "Right" | "⏵" => Some("ArrowRight"),
+            "ArrowUp" | "Up" | "⏶" => Some("ArrowUp"),
+            "ArrowDown" | "Down" | "⏷" => Some("ArrowDown"),
+            _ => None,
+        },
     }
+}
+
+impl Binding {
+    pub fn portable_key(&self) -> Option<&str> {
+        portable_key(&self.key)
+    }
+
+    #[cfg(feature = "egui")]
+    pub fn key(&self) -> Option<Key> {
+        Key::from_name(self.portable_key()?)
+    }
+
     pub fn valid(&self) -> bool {
-        let Some(key) = self.key() else {
-            return false;
-        };
-        (key == Key::F5 || self.command || self.alt)
+        self.portable_key().is_some()
+            && (self.key == "F5" || self.command || self.alt)
             && !(self.command
                 && matches!(
                     self.key.as_str(),
                     "Q" | "W" | "H" | "M" | "C" | "V" | "X" | "A" | "Z"
                 ))
     }
+    #[cfg(feature = "egui")]
     pub fn matches(&self, key: Key, modifiers: Modifiers) -> bool {
         self.key() == Some(key)
             && self.command == modifiers.command
@@ -308,6 +285,7 @@ impl Shortcuts {
         }
     }
     /// Consume one non-repeating key event only; never dispatch multiple actions in a frame.
+    #[cfg(feature = "egui")]
     pub fn consume(&self, ctx: &egui::Context, typing: bool) -> Option<Action> {
         ctx.input_mut(|input| {
             let found = input.events.iter().enumerate().find_map(|(i, event)| {
@@ -340,5 +318,54 @@ impl Shortcuts {
                 action
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_validation_keeps_saved_key_aliases() {
+        for key in [
+            "B",
+            "b",
+            "KeyB",
+            "7",
+            "Digit7",
+            "Numpad7",
+            "Left",
+            "ArrowLeft",
+            "⏴",
+            "Tab",
+        ] {
+            assert!(
+                Binding {
+                    key: key.into(),
+                    alt: true,
+                    ..Binding::default()
+                }
+                .valid(),
+                "{key}"
+            );
+        }
+        for key in ["Escape", "F6", "keyb", "NumpadEnter"] {
+            assert!(
+                !Binding {
+                    key: key.into(),
+                    alt: true,
+                    ..Binding::default()
+                }
+                .valid(),
+                "{key}"
+            );
+        }
+        assert!(
+            Binding {
+                key: "F5".into(),
+                ..Binding::default()
+            }
+            .valid()
+        );
     }
 }
