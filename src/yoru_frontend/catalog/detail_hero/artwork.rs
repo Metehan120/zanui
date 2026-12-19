@@ -11,7 +11,7 @@ use zanui::backend::cache::{
 };
 
 use super::super::{
-    Context, action, detail::links::context_anchor, image_url, replace, slot, wrapped,
+    Context, action, detail::links::context_anchor, image_url, replace, row, slot, wrapped,
 };
 
 #[derive(Clone, Copy)]
@@ -165,29 +165,31 @@ fn save_button(
     let url = url.to_owned();
     let filename = filename.to_owned();
     let (copy_cx, copy_url, copy_busy) = (cx.clone(), url.clone(), busy.clone());
-    action(ui, tr("copy_image"), 148.0, move |ui| {
-        if copy_busy.replace(true) {
-            return;
-        }
-        replace(ui, notice, |ui| wrapped(ui, tr("artwork_preparing")));
-        let busy = copy_busy.clone();
-        copy(ui, &copy_cx, notice, copy_url.clone(), move |ui, result| {
-            busy.set(false);
-            replace(ui, notice, |ui| wrapped(ui, &copy_message(result)));
+    row(ui, |ui| {
+        action(ui, tr("copy_image"), 148.0, move |ui| {
+            if copy_busy.replace(true) {
+                return;
+            }
+            replace(ui, notice, |ui| wrapped(ui, tr("artwork_preparing")));
+            let busy = copy_busy.clone();
+            copy(ui, &copy_cx, notice, copy_url.clone(), move |ui, result| {
+                busy.set(false);
+                replace(ui, notice, |ui| wrapped(ui, &copy_message(result)));
+            });
         });
-    });
-    action(ui, tr("save_as"), 148.0, move |ui| {
-        if busy.replace(true) {
-            return;
-        }
-        replace(ui, notice, |ui| wrapped(ui, tr("artwork_preparing")));
-        let (url, filename, busy) = (url.clone(), filename.clone(), busy.clone());
-        save(ui, &cx, notice, url, filename, move |ui, result| {
-            busy.set(false);
-            replace(ui, notice, |ui| {
-                if let Some(message) = save_message(result) {
-                    wrapped(ui, &message);
-                }
+        action(ui, tr("save_as"), 148.0, move |ui| {
+            if busy.replace(true) {
+                return;
+            }
+            replace(ui, notice, |ui| wrapped(ui, tr("artwork_preparing")));
+            let (url, filename, busy) = (url.clone(), filename.clone(), busy.clone());
+            save(ui, &cx, notice, url, filename, move |ui, result| {
+                busy.set(false);
+                replace(ui, notice, |ui| {
+                    if let Some(message) = save_message(result) {
+                        wrapped(ui, &message);
+                    }
+                });
             });
         });
     });
