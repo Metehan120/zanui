@@ -24,10 +24,11 @@ Use `cargo build --release --locked --features egui --bins` to build both fronte
 
 ## Allocator selection
 
-The default build uses `mimalloc`. To select a different allocator, disable the default features and explicitly enable Yoru with just one allocator:
+The default build uses `rsmalloc` on x86-64 Linux GNU targets and the system allocator elsewhere. RSMalloc is an alpha release and requires Rust 1.96+ and working libc RSEQ registration (glibc 2.35+). If your environment does not provide RSEQ, or you prefer another allocator, disable the default features and explicitly enable Yoru with just one allocator:
 
 ```sh
 cargo build --release --locked --no-default-features --features yoru,system-allocator
+cargo build --release --locked --no-default-features --features yoru,mimalloc
 cargo build --release --locked --no-default-features --features yoru,hardened-malloc
 ```
 

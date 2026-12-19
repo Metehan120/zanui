@@ -14,7 +14,7 @@ ZanUI's own code is licensed under the [MIT License](LICENSE). Third-party code,
 - **`webpki-roots` 1.0.12** — [Community Data License Agreement – Permissive 2.0](docs/licenses/webpki-roots-CDLA-Permissive-2.0.txt).
 - **Vendored `egui_commonmark_backend`** — [Apache-2.0](vendor/egui_commonmark_backend/LICENSE-APACHE) or [MIT](vendor/egui_commonmark_backend/LICENSE-MIT). ZanUI uses a locally modified copy in `vendor/egui_commonmark_backend/`.
 - **Default Yoru frontend:** [`yoru`](https://github.com/metehan120/yoru) — [MIT License](https://github.com/metehan120/yoru/blob/d66faeb7ad6dd046230fdd8eac1735e25d95bcb5/LICENSE).
-- **Optional allocators:** Builds with `mimalloc` include the [bindings](docs/licenses/mimalloc-bindings-MIT.txt) and [upstream allocator](docs/licenses/mimalloc-upstream-MIT.txt), both under MIT. Builds with `hardened-malloc` include [GrapheneOS hardened_malloc](docs/licenses/hardened-malloc-GrapheneOS-MIT.txt), also under MIT.
+- **Allocators:** Default x86-64 Linux GNU builds include [RSMalloc](docs/licenses/rsmalloc-MIT.txt) under MIT. Builds with `mimalloc` include the [bindings](docs/licenses/mimalloc-bindings-MIT.txt) and [upstream allocator](docs/licenses/mimalloc-upstream-MIT.txt), both under MIT. Builds with `hardened-malloc` include [GrapheneOS hardened_malloc](docs/licenses/hardened-malloc-GrapheneOS-MIT.txt), also under MIT.
 
 ## Packaging a binary release
 

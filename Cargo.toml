@@ -99,11 +99,14 @@ zip.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "=0.11.1", default-features = false, features = ["tokio"] }
 
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
+rsmalloc = { version = "=0.3.0-alpha", optional = true }
+
 [patch.crates-io]
 egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
 
 [features]
-default = ["yoru", "mimalloc"]
+default = ["yoru", "rsmalloc"]
 egui = ["dep:eframe", "dep:egui_commonmark"]
 yoru = ["dep:yoru"]
 yoru-debug = ["yoru"]
@@ -111,6 +114,7 @@ yoru-profile = ["yoru", "yoru/profile"]
 
 system-allocator = []
 
+rsmalloc = ["dep:rsmalloc"]
 mimalloc = ["dep:mimalloc"]
 hardened-malloc = ["dep:hardened-malloc"]
 
