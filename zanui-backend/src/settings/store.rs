@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     fs::{self, File, Metadata, OpenOptions},
     io::{ErrorKind, Read, Write},
@@ -20,8 +21,28 @@ use super::{DiscoverPreset, SearchPreset, Settings, SettingsStore};
 const SETTINGS_HEADER: &[u8; 16] = b"ZANUI-SETTINGS02";
 const DISCOVER_PRESETS_HEADER: &[u8; 16] = b"ZANUI-DISCOVER02";
 const SEARCH_PRESETS_HEADER: &[u8; 16] = b"ZANUI-SEARCH--02";
+const FAVORITES_HEADER: &[u8; 16] = b"ZANUI-FAVORIT-01";
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Default, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+struct Favorites {
+    studios: BTreeSet<u32>,
+    characters: BTreeSet<u32>,
+}
+
+impl Favorites {
+    fn take(settings: &mut Settings) -> Self {
+        Self {
+            studios: std::mem::take(&mut settings.favorite_studios),
+            characters: std::mem::take(&mut settings.favorite_characters),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.studios.is_empty() && self.characters.is_empty()
+    }
+}
 
 impl SettingsStore {
     pub fn open() -> Result<Self, String> {
@@ -50,17 +71,28 @@ impl SettingsStore {
         )
     }
 
+    fn favorites_store(&self) -> Self {
+        Self::at(self.path.with_file_name("favorites.rkyv"))
+    }
+
     pub fn load_existing(&self) -> Result<Option<Settings>, String> {
         let (discover, search) = self.preset_stores();
         let (settings, _) = self.read_settings()?;
         let discover = discover.read_archive::<Vec<DiscoverPreset>>(DISCOVER_PRESETS_HEADER)?;
         let search = search.read_archive::<Vec<SearchPreset>>(SEARCH_PRESETS_HEADER)?;
-        if settings.is_none() && discover.is_none() && search.is_none() {
+        let favorites = self
+            .favorites_store()
+            .read_archive::<Favorites>(FAVORITES_HEADER)?;
+        if settings.is_none() && discover.is_none() && search.is_none() && favorites.is_none() {
             return Ok(None);
         }
         let mut settings = settings.unwrap_or_default();
         settings.discover_presets = discover.unwrap_or_default();
         settings.search_presets = search.unwrap_or_default();
+        if let Some(favorites) = favorites {
+            settings.favorite_studios = favorites.studios;
+            settings.favorite_characters = favorites.characters;
+        }
         Ok(Some(settings.normalized()))
     }
 
@@ -68,12 +100,21 @@ impl SettingsStore {
     pub fn save(&self, settings: &Settings) -> Result<(), String> {
         let _activity = crate::backend::timing::span(crate::backend::timing::Category::Persistence);
         let (discover_store, search_store) = self.preset_stores();
-        let (previous, legacy) = self.read_settings()?;
+        let (mut previous, legacy) = self.read_settings()?;
+        let embedded = previous.as_mut().map(Favorites::take).unwrap_or_default();
+        let favorites_store = self.favorites_store();
+        let old_favorites = favorites_store.read_archive::<Favorites>(FAVORITES_HEADER)?;
         let old_discover: Option<Vec<DiscoverPreset>> =
             discover_store.read_archive(DISCOVER_PRESETS_HEADER)?;
         let old_search: Option<Vec<SearchPreset>> =
             search_store.read_archive(SEARCH_PRESETS_HEADER)?;
         let mut settings = settings.clone().normalized();
+        let favorites = Favorites::take(&mut settings);
+        let favorites_changed = old_favorites
+            .as_ref()
+            .map_or(!embedded.is_empty() || !favorites.is_empty(), |old| {
+                old != &favorites
+            });
         let discover = std::mem::take(&mut settings.discover_presets);
         let search = std::mem::take(&mut settings.search_presets);
         let discover_changed = old_discover
@@ -82,9 +123,11 @@ impl SettingsStore {
         let search_changed = old_search
             .as_ref()
             .map_or(!search.is_empty(), |old| old != &search);
-        let preset_only =
-            !legacy && (discover_changed || search_changed) && previous.as_ref() == Some(&settings);
-        let clean_settings = (!preset_only)
+        let sidecar_only = !legacy
+            && embedded.is_empty()
+            && (discover_changed || search_changed || favorites_changed)
+            && previous.as_ref() == Some(&settings);
+        let clean_settings = (!sidecar_only)
             .then(|| self.encode_settings(&settings))
             .transpose()?;
         if discover_changed {
@@ -93,6 +136,9 @@ impl SettingsStore {
         }
         if search_changed {
             search_store.write_bytes(&search_store.encode(SEARCH_PRESETS_HEADER, &search)?)?;
+        }
+        if favorites_changed {
+            favorites_store.write_bytes(&favorites_store.encode(FAVORITES_HEADER, &favorites)?)?;
         }
         if let Some(bytes) = clean_settings {
             self.write_bytes(bytes.as_bytes())?;
@@ -374,6 +420,7 @@ mod integrity_tests {
         let store = SettingsStore::at(directory.path().join("settings.toml"));
         let mut settings = Settings {
             interface_scale: 1.25,
+            favorite_characters: BTreeSet::from([42]),
             ..Settings::default()
         };
         settings.shortcuts.set(Action::Refresh, None).unwrap();
@@ -396,6 +443,35 @@ mod integrity_tests {
         assert!(store.load().is_err());
         assert!(store.save(&settings).is_err());
         assert_eq!(fs::read(store.path()).unwrap(), b"invalid settings");
+    }
+
+    #[test]
+    fn favorites_migrate_and_can_be_cleared_without_rewriting_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = SettingsStore::at(directory.path().join("settings.toml"));
+        let embedded =
+            "interface_scale = 1.25\nfavorite_studios = [12]\nfavorite_characters = [34]\n";
+        fs::write(store.path(), embedded).unwrap();
+        let mut settings = store.load().unwrap();
+        assert_eq!(settings.favorite_studios, BTreeSet::from([12]));
+        assert_eq!(settings.favorite_characters, BTreeSet::from([34]));
+        store.save(&settings).unwrap();
+        let toml = fs::read_to_string(store.path()).unwrap();
+        assert!(!toml.contains("favorite_"));
+        assert_eq!(store.load().unwrap(), settings);
+
+        settings.favorite_studios.clear();
+        settings.favorite_characters.clear();
+        store.save(&settings).unwrap();
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), toml);
+        fs::write(store.path(), embedded).unwrap();
+        assert_eq!(store.load().unwrap(), settings);
+
+        let favorites = store.favorites_store();
+        fs::write(favorites.path(), b"broken archive").unwrap();
+        assert!(store.load().unwrap_err().contains("favorites.rkyv"));
+        assert!(store.save(&settings).is_err());
+        assert_eq!(fs::read(favorites.path()).unwrap(), b"broken archive");
     }
 
     #[test]

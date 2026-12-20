@@ -559,7 +559,9 @@ pub struct Settings {
     pub custom_theme: bool,
     pub theme_mode: ThemeMode,
     pub theme_palette: ThemePalette,
+    #[serde(skip_serializing)] // Read old TOML until favorites.rkyv has been written.
     pub favorite_studios: std::collections::BTreeSet<u32>,
+    #[serde(skip_serializing)]
     pub favorite_characters: std::collections::BTreeSet<u32>,
     #[serde(skip)]
     #[rkyv(with = Skip)]
