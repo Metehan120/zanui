@@ -27,7 +27,7 @@ tempfile = "3.27"
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 # Keep dispatch iterative even in unoptimized builds, where guest loops must hit the fuel limit.
 wasmi = { version = "=2.0.5", default-features = false, features = ["std", "validate", "portable-dispatch"] }
-toml = "1.1"
+toml = "1"
 wasmparser = { version = "=0.263.0", default-features = false }
 whirlwind = "0.1.1"
 xxhash-rust.workspace = true
