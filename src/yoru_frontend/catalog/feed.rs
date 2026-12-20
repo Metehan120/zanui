@@ -9,8 +9,8 @@ use yoru::{NodeId, Ui, layout::GridLayout, raw_elements::frame::Frame, utils::Si
 use zanui::backend::cache::SearchPage;
 
 use super::{
-    Context, PageTarget, Update, action, cache_first, cards, hide_slot, label, optional_slot,
-    replace, show_slot, wrapped,
+    Context, PageTarget, Update, action, cards, hide_slot, label, optional_slot, replace,
+    show_slot, wrapped,
 };
 use crate::yoru_frontend::CLEAR;
 
@@ -36,7 +36,13 @@ struct Feed {
     status: NodeId,
     seen: Rc<RefCell<HashSet<usize>>>,
     next: Rc<Cell<Option<i32>>>,
+    preview: Rc<RefCell<Option<PagePreview>>>,
     first_load: Rc<Cell<bool>>,
+}
+
+struct PagePreview {
+    fetched_at: u64,
+    cards: Vec<(usize, NodeId)>,
 }
 
 pub(super) fn mount(
@@ -71,6 +77,7 @@ pub(super) fn mount(
             status: optional_slot(ui),
             seen: Rc::default(),
             next: Rc::default(),
+            preview: Rc::default(),
             first_load: first_load.clone(),
         };
         let view = feed.clone();
@@ -121,39 +128,42 @@ impl Feed {
             )
         });
         let feed = self.clone();
-        let mut preview = None;
-        cache_first(
+        self.target.load(
             ui,
             &self.cx,
             self.status,
-            self.target.clone().cached(page),
-            self.target.clone().fetch(page, refresh),
+            page,
+            refresh,
             move |ui, update| match update {
                 Update::Preview(data) => {
-                    preview = Some((data.fetched_at, data.has_next_page, feed.append(ui, &data)));
+                    feed.remove_preview(ui);
+                    let cards = feed.append(ui, &data);
+                    *feed.preview.borrow_mut() = Some(PagePreview {
+                        fetched_at: data.fetched_at,
+                        cards,
+                    });
                     feed.summary(ui, data.has_next_page);
+                    hide_slot(ui, feed.status);
                 }
                 Update::Finished(Ok(data)) => {
                     feed.first_load.set(false);
-                    match preview.take() {
-                        Some((at, _, _)) if at == data.fetched_at && !refresh => (),
-                        old => {
-                            if let Some((_, _, cards)) = old {
-                                let mut seen = feed.seen.borrow_mut();
-                                for (id, node) in cards {
-                                    seen.remove(&id);
-                                    ui.remove_element(node);
-                                }
-                            }
-                            feed.append(ui, &data);
-                        }
+                    let same = !refresh
+                        && feed
+                            .preview
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|p| p.fetched_at == data.fetched_at);
+                    if same {
+                        feed.preview.borrow_mut().take();
+                    } else {
+                        feed.remove_preview(ui);
+                        feed.append(ui, &data);
                     }
                     feed.finish(ui, page, data.has_next_page);
                 }
                 Update::Finished(Err(error)) => {
                     feed.first_load.set(false);
-                    if preview.is_some() {
-                        // Cached content is on screen; the refresh failed in the background.
+                    if feed.preview.borrow().is_some() {
                         feed.cx.notifications.push_event(
                             ui,
                             crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
@@ -161,17 +171,21 @@ impl Feed {
                             error.to_string(),
                         );
                     }
-                    if let Some((_, has_next, _)) = preview.take() {
-                        feed.finish(ui, page, has_next);
-                        if !has_next && feed.seen.borrow().is_empty() {
-                            feed.failed(ui, page, refresh, &error);
-                        }
-                    } else {
-                        feed.failed(ui, page, refresh, &error);
-                    }
+                    feed.failed(ui, page, refresh, &error);
                 }
             },
         );
+    }
+
+    fn remove_preview(&self, ui: &mut Ui) {
+        let preview = self.preview.borrow_mut().take();
+        if let Some(preview) = preview {
+            let mut seen = self.seen.borrow_mut();
+            for (id, node) in preview.cards {
+                seen.remove(&id);
+                ui.remove_element(node);
+            }
+        }
     }
 
     fn append(&self, ui: &mut Ui, data: &SearchPage) -> Vec<(usize, NodeId)> {

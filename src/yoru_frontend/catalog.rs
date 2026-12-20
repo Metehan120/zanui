@@ -7,7 +7,10 @@ use yoru::{
 };
 use zanui::backend::{
     anilist::{ANILIST_CLIENT, RelationKind},
-    cache::{AnimePage, Format, ImageType, MediaKind, SearchPage},
+    cache::{
+        AnimePage, Format, ImageType, MediaKind, SearchPage,
+        storage::{CACHE_TTL, SEARCH_CACHE_TTL, now},
+    },
     settings::TitleLanguage,
 };
 
@@ -180,11 +183,27 @@ fn cache_first<T: Send + 'static>(
     scope: NodeId,
     cached: impl Future<Output = Option<T>> + Send + 'static,
     fetch: impl Future<Output = Result<T, String>> + Send + 'static,
+    apply: impl FnMut(&mut Ui, Update<T>) + 'static,
+) {
+    load_with_preview(ui, cx, scope, cached, fetch, |_| false, apply);
+}
+
+fn load_with_preview<T: Send + 'static>(
+    ui: &mut Ui,
+    cx: &Context,
+    scope: NodeId,
+    cached: impl Future<Output = Option<T>> + Send + 'static,
+    fetch: impl Future<Output = Result<T, String>> + Send + 'static,
+    is_final: impl FnOnce(&T) -> bool + 'static,
     mut apply: impl FnMut(&mut Ui, Update<T>) + 'static,
 ) {
     let context = cx.clone();
     cx.task(ui, scope, cached, move |ui, preview| {
         if let Some(preview) = preview {
+            if is_final(&preview) {
+                apply(ui, Update::Finished(Ok(preview)));
+                return;
+            }
             apply(ui, Update::Preview(preview));
         }
         context.task(
@@ -198,6 +217,12 @@ fn cache_first<T: Send + 'static>(
             move |ui, result| apply(ui, Update::Finished(result)),
         );
     });
+}
+
+fn metadata_is_fresh(fetched_at: u64, current: u64, ttl: Duration) -> bool {
+    current
+        .checked_sub(fetched_at)
+        .is_some_and(|age| age < ttl.as_secs())
 }
 
 #[derive(Clone)]
@@ -215,6 +240,30 @@ enum PageTarget {
 }
 
 impl PageTarget {
+    fn load(
+        &self,
+        ui: &mut Ui,
+        cx: &Context,
+        scope: NodeId,
+        page: i32,
+        force: bool,
+        apply: impl FnMut(&mut Ui, Update<SearchPage>) + 'static,
+    ) {
+        let ttl = match self {
+            Self::Media(criteria) if criteria.options(page).search.is_some() => SEARCH_CACHE_TTL,
+            _ => CACHE_TTL,
+        };
+        load_with_preview(
+            ui,
+            cx,
+            scope,
+            self.clone().cached(page),
+            self.clone().fetch(page, force),
+            move |data| !force && metadata_is_fresh(data.fetched_at, now(), ttl),
+            apply,
+        );
+    }
+
     async fn cached(self, page: i32) -> Option<SearchPage> {
         match self {
             Self::Media(criteria) => ANILIST_CLIENT.cached_media(&criteria.options(page)).await,
@@ -276,4 +325,17 @@ pub(super) fn remember(page: &AnimePage) {
 
 pub(super) fn recall(id: u32) -> Option<AnimePage> {
     SEEN.with_borrow(|seen| seen.get(&id).cloned())
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+
+    #[test]
+    fn listing_cache_respects_expiry_and_rejects_future_timestamps() {
+        assert!(metadata_is_fresh(1000, 1449, CACHE_TTL));
+        assert!(!metadata_is_fresh(1000, 1450, CACHE_TTL));
+        assert!(metadata_is_fresh(1000, 1450, SEARCH_CACHE_TTL));
+        assert!(!metadata_is_fresh(1001, 1000, CACHE_TTL));
+    }
 }

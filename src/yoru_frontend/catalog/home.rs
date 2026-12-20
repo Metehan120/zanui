@@ -21,8 +21,8 @@ use zanui::backend::{
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
 use super::{
-    Context, PageTarget, Route, Update, browser, cache_first, detail, format_name, home_library,
-    home_picks, image_url, kind_name, label, media_id, poster, replace, slot, title, wrapped,
+    Context, PageTarget, Route, Update, browser, detail, format_name, home_library, home_picks,
+    image_url, kind_name, label, media_id, poster, replace, slot, title, wrapped,
 };
 use crate::yoru_frontend::{
     CLEAR, calendar,
@@ -322,8 +322,14 @@ struct Shelf {
     busy: Rc<Cell<bool>>,
     next_page: Rc<Cell<Option<i32>>>,
     seen: Rc<RefCell<HashSet<usize>>>,
+    preview: Rc<RefCell<Option<ShelfPreview>>>,
     offset_key: (usize, usize),
     spotlight: Option<Spotlight>,
+}
+
+struct ShelfPreview {
+    fetched_at: u64,
+    cards: Vec<(usize, NodeId)>,
 }
 
 impl Shelf {
@@ -377,6 +383,7 @@ impl Shelf {
             busy: Rc::default(),
             next_page: Rc::default(),
             seen: Rc::default(),
+            preview: Rc::default(),
             offset_key,
             spotlight,
         };
@@ -485,12 +492,12 @@ impl Shelf {
         }
         ui.clear_children(self.status);
         let shelf = self.clone();
-        cache_first(
+        self.target.load(
             ui,
             &self.cx,
             self.status,
-            self.target.clone().cached(1),
-            self.target.clone().fetch(1, refresh),
+            1,
+            refresh,
             move |ui, update| match update {
                 Update::Preview(data) if shelf.loaded_at.get().is_none() => shelf.install(ui, data),
                 Update::Preview(_) => (),
@@ -530,41 +537,49 @@ impl Shelf {
             return;
         }
         replace(ui, self.status, |ui| label(ui, tr("loading_more")));
-        let target = self.target.clone();
         let shelf = self.clone();
-        self.cx.task(
+        self.target.load(
             ui,
+            &self.cx,
             self.status,
-            async move {
-                match tokio::time::timeout(
-                    Duration::from_secs(40),
-                    target.clone().fetch(page, false),
-                )
-                .await
-                {
-                    Ok(Ok(data)) => Ok(data),
-                    result => target.cached(page).await.ok_or_else(|| match result {
-                        Ok(Err(error)) => error,
-                        _ => tr("anilist_took_too_long").into(),
-                    }),
+            page,
+            false,
+            move |ui, update| match update {
+                Update::Preview(data) => {
+                    shelf.remove_preview(ui);
+                    let cards = shelf.append(ui, &data.items);
+                    *shelf.preview.borrow_mut() = Some(ShelfPreview {
+                        fetched_at: data.fetched_at,
+                        cards,
+                    });
+                    ui.clear_children(shelf.status);
                 }
-            },
-            move |ui, result| {
-                shelf.busy.set(false);
-                match result {
-                    Ok(data) => {
+                Update::Finished(Ok(data)) => {
+                    shelf.busy.set(false);
+                    let same = shelf
+                        .preview
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|p| p.fetched_at == data.fetched_at);
+                    if same {
+                        shelf.preview.borrow_mut().take();
+                    } else {
+                        shelf.remove_preview(ui);
                         shelf.append(ui, &data.items);
-                        replace(ui, shelf.status, |ui| {
-                            if !data.has_next_page && shelf.seen.borrow().is_empty() {
-                                shelf.rail.set_height(ui, 0.0);
-                                label(ui, tr("no_titles_found"));
-                            }
-                        });
-                        shelf
-                            .next_page
-                            .set(page.checked_add(1).filter(|_| data.has_next_page));
                     }
-                    Err(error) => replace(ui, shelf.status, |ui| {
+                    replace(ui, shelf.status, |ui| {
+                        if !data.has_next_page && shelf.seen.borrow().is_empty() {
+                            shelf.rail.set_height(ui, 0.0);
+                            label(ui, tr("no_titles_found"));
+                        }
+                    });
+                    shelf
+                        .next_page
+                        .set(page.checked_add(1).filter(|_| data.has_next_page));
+                }
+                Update::Finished(Err(error)) => {
+                    shelf.busy.set(false);
+                    replace(ui, shelf.status, |ui| {
                         wrapped(
                             ui,
                             &format!("{}: {error}", tr("could_not_load_more_titles")),
@@ -573,27 +588,43 @@ impl Shelf {
                         super::action(ui, tr("try_again"), 92.0, move |ui| {
                             shelf.load_more(ui, page)
                         });
-                    }),
+                    });
                 }
             },
         );
     }
 
-    fn append(&self, ui: &mut Ui, items: &[AnimePage]) {
+    fn remove_preview(&self, ui: &mut Ui) {
+        let preview = self.preview.borrow_mut().take();
+        if let Some(preview) = preview {
+            let mut seen = self.seen.borrow_mut();
+            for (id, node) in preview.cards {
+                seen.remove(&id);
+                ui.remove_element(node);
+            }
+        }
+    }
+
+    fn append(&self, ui: &mut Ui, items: &[AnimePage]) -> Vec<(usize, NodeId)> {
         let adult = self.cx.settings.borrow().enable_hentai;
         let mut seen = self.seen.borrow_mut();
+        let mut added = Vec::new();
         self.rail.viewport.add(ui, |ui| {
             for page in items {
                 if shelf_title_visible(page, adult) && seen.insert(page.id) {
-                    super::cards::mount(ui, &self.cx, page, Size::Px(CARD_WIDTH), CARD_WIDTH);
+                    let node =
+                        super::cards::mount(ui, &self.cx, page, Size::Px(CARD_WIDTH), CARD_WIDTH);
+                    added.push((page.id, node));
                 }
             }
         });
         self.rail.settle(ui);
+        added
     }
 
     fn install(&self, ui: &mut Ui, data: SearchPage) {
         self.loaded_at.set(Some(data.fetched_at));
+        self.preview.borrow_mut().take();
         let adult = self.cx.settings.borrow().enable_hentai;
         let items: Vec<_> = data
             .items
