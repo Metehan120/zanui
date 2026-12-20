@@ -60,7 +60,7 @@ impl Workspace {
                 }
             };
             let account_store = account_store(store.path().with_file_name("account.rkyv"));
-            let settings_store = SettingsStore::at(store.path().with_file_name("settings.rkyv"));
+            let settings_store = SettingsStore::at(store.path().with_file_name("settings.toml"));
             let _ = sender.send(Message::Loaded(store.load()));
             ctx.request_repaint();
             let _ = sender.send(Message::AccountLoaded {

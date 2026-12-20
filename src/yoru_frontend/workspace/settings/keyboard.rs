@@ -159,7 +159,7 @@ mod tests {
             "zanui-yoru-shortcuts-{:x}",
             u64::from_le_bytes(nonce)
         ));
-        let store = SettingsStore::at(dir.join("settings.rkyv"));
+        let store = SettingsStore::at(dir.join("settings.toml"));
         let mut initial = Settings {
             theme_mode: ThemeMode::Dark,
             ..Settings::default()

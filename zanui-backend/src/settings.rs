@@ -538,8 +538,12 @@ fn normalize_filter_presets<T>(
     });
 }
 
-#[derive(Clone, Debug, PartialEq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+// The rkyv layout is retained only to read legacy settings.rkyv files.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
+#[serde(default)]
 pub struct Settings {
+    #[serde(with = "store::shortcut_table")]
     pub shortcuts: super::shortcuts::Shortcuts,
     pub onboarding_complete: bool,
     pub interface_scale: f32,
@@ -557,8 +561,10 @@ pub struct Settings {
     pub theme_palette: ThemePalette,
     pub favorite_studios: std::collections::BTreeSet<u32>,
     pub favorite_characters: std::collections::BTreeSet<u32>,
+    #[serde(skip)]
     #[rkyv(with = Skip)]
     pub discover_presets: Vec<DiscoverPreset>,
+    #[serde(skip)]
     #[rkyv(with = Skip)]
     pub search_presets: Vec<SearchPreset>,
     pub continue_watching_sort: ContinueWatchingSort,

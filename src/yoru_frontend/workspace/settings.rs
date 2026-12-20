@@ -907,7 +907,7 @@ mod tests {
             "zanui-yoru-settings-{:x}",
             u64::from_le_bytes(nonce)
         ));
-        let store = SettingsStore::at(dir.join("settings.rkyv"));
+        let store = SettingsStore::at(dir.join("settings.toml"));
         let untouched = Settings {
             ui_language: UiLanguage::Japanese,
             interface_scale: 1.25,

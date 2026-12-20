@@ -428,7 +428,7 @@ mod tests {
             u64::from_le_bytes(nonce)
         ));
         std::fs::create_dir(&dir).unwrap();
-        let path = dir.join("settings.rkyv");
+        let path = dir.join("settings.toml");
         let store = SettingsStore::at(path.clone());
         let initial = Settings {
             enable_hentai: true,

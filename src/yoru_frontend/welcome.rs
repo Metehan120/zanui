@@ -897,7 +897,7 @@ mod tests {
     #[test]
     fn completing_welcome_persists_choices_without_overwriting_other_settings() {
         let path = std::env::temp_dir().join(format!("zanui-yoru-welcome-{}", std::process::id()));
-        let store = SettingsStore::at(path.join("settings.rkyv"));
+        let store = SettingsStore::at(path.join("settings.toml"));
         let startup = Settings {
             custom_theme: true,
             ..Settings::default()

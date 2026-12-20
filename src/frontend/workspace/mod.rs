@@ -537,7 +537,7 @@ impl Workspace {
                 }
                 Err(error) => {
                     let error = format!(
-                        "Could not load settings: {error}. Existing settings.rkyv was not overwritten."
+                        "Could not load settings: {error}. Existing settings.toml was not overwritten."
                     );
                     self.notifications.push("Settings error", error.clone());
                     self.settings_error = Some(error);

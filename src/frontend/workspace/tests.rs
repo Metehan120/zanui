@@ -157,7 +157,7 @@ fn page_background_preferences_load_and_preserve_early_edits() {
 #[test]
 fn background_metadata_preference_disk_roundtrip() {
     let directory = TestDirectory::new();
-    let store = SettingsStore::at(directory.0.join("settings.rkyv"));
+    let store = SettingsStore::at(directory.0.join("settings.toml"));
     let mut app = workspace();
     app.notifications.notify_background_metadata_errors = false;
     store.save(&app.current_settings()).unwrap();
@@ -1743,7 +1743,7 @@ fn welcome_choice_is_saved_and_not_shown_after_restart() {
     assert!(app.account_task.is_none());
     assert!(app.sync_due.is_none());
     drop(app);
-    let saved = SettingsStore::at(directory.0.join("settings.rkyv"))
+    let saved = SettingsStore::at(directory.0.join("settings.toml"))
         .load()
         .unwrap();
     assert!(saved.onboarding_complete);
@@ -1802,7 +1802,7 @@ fn motion_preference_updates_context_and_survives_theme_changes() {
 #[test]
 fn settings_without_onboarding_flag_keep_welcome_and_saved_preferences() {
     let directory = TestDirectory::new();
-    SettingsStore::at(directory.0.join("settings.rkyv"))
+    SettingsStore::at(directory.0.join("settings.toml"))
         .save(&Settings {
             interface_scale: 1.25,
             ..Default::default()
@@ -1850,7 +1850,7 @@ fn settings_survive_restart_and_sign_out_without_starting_sync() {
     app.disconnect();
     assert!(app.auto_sync);
     drop(app);
-    let store = SettingsStore::at(directory.0.join("settings.rkyv"));
+    let store = SettingsStore::at(directory.0.join("settings.toml"));
     let saved = store.load().unwrap();
     assert_eq!(saved.cache_size_gib, 8050.0 / 1024.0);
     assert_eq!(
@@ -1925,7 +1925,7 @@ fn filter_presets_use_separate_archives_and_survive_restart() {
     use zanui::backend::settings::{DiscoverPreset, SearchPreset};
 
     let directory = TestDirectory::new();
-    let path = directory.0.join("settings.rkyv");
+    let path = directory.0.join("settings.toml");
     let discover_path = directory.0.join("discover-presets.rkyv");
     let search_path = directory.0.join("search-presets.rkyv");
     let discover = DiscoverPreset {
@@ -1968,7 +1968,7 @@ fn filter_presets_use_separate_archives_and_survive_restart() {
 #[test]
 fn save_keeps_existing_files_when_a_preset_archive_is_invalid() {
     let directory = TestDirectory::new();
-    let path = directory.0.join("settings.rkyv");
+    let path = directory.0.join("settings.toml");
     let search_path = directory.0.join("search-presets.rkyv");
     let store = SettingsStore::at(path.clone());
     store.save(&Settings::default()).unwrap();
@@ -1995,7 +1995,7 @@ fn save_keeps_existing_files_when_a_preset_archive_is_invalid() {
 #[test]
 fn corrupt_settings_do_not_block_login_or_get_overwritten() {
     let directory = TestDirectory::new();
-    let path = directory.0.join("settings.rkyv");
+    let path = directory.0.join("settings.toml");
     std::fs::write(&path, "broken settings").unwrap();
     let mut app = boot_with_account(&directory.0);
     assert!(app.ready);
@@ -2776,7 +2776,7 @@ fn saved_custom_theme_applies_on_startup_and_can_be_disabled_without_losing_colo
     settings.theme_mode = ThemeMode::Light;
     settings.theme_palette.accent = [180, 140, 255, 255];
     settings.theme_palette.logo = [90, 200, 170, 180];
-    SettingsStore::at(directory.0.join("settings.rkyv"))
+    SettingsStore::at(directory.0.join("settings.toml"))
         .save(&settings)
         .unwrap();
     let mut app = boot_with_account(&directory.0);

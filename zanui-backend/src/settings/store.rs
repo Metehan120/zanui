@@ -27,7 +27,7 @@ impl SettingsStore {
     pub fn open() -> Result<Self, String> {
         let directories = directories::ProjectDirs::from("dev", "zanui", "ZanUI")
             .ok_or_else(|| "Local application data directory is unavailable".to_string())?;
-        Ok(Self::at(directories.data_local_dir().join("settings.rkyv")))
+        Ok(Self::at(directories.data_local_dir().join("settings.toml")))
     }
 
     /// Choose a path without touching the filesystem until load/save.
@@ -52,7 +52,7 @@ impl SettingsStore {
 
     pub fn load_existing(&self) -> Result<Option<Settings>, String> {
         let (discover, search) = self.preset_stores();
-        let settings = self.read_archive::<Settings>(SETTINGS_HEADER)?;
+        let (settings, _) = self.read_settings()?;
         let discover = discover.read_archive::<Vec<DiscoverPreset>>(DISCOVER_PRESETS_HEADER)?;
         let search = search.read_archive::<Vec<SearchPreset>>(SEARCH_PRESETS_HEADER)?;
         if settings.is_none() && discover.is_none() && search.is_none() {
@@ -68,7 +68,7 @@ impl SettingsStore {
     pub fn save(&self, settings: &Settings) -> Result<(), String> {
         let _activity = crate::backend::timing::span(crate::backend::timing::Category::Persistence);
         let (discover_store, search_store) = self.preset_stores();
-        let previous: Option<Settings> = self.read_archive(SETTINGS_HEADER)?;
+        let (previous, legacy) = self.read_settings()?;
         let old_discover: Option<Vec<DiscoverPreset>> =
             discover_store.read_archive(DISCOVER_PRESETS_HEADER)?;
         let old_search: Option<Vec<SearchPreset>> =
@@ -83,9 +83,9 @@ impl SettingsStore {
             .as_ref()
             .map_or(!search.is_empty(), |old| old != &search);
         let preset_only =
-            (discover_changed || search_changed) && previous.as_ref() == Some(&settings);
+            !legacy && (discover_changed || search_changed) && previous.as_ref() == Some(&settings);
         let clean_settings = (!preset_only)
-            .then(|| self.encode(SETTINGS_HEADER, &settings))
+            .then(|| self.encode_settings(&settings))
             .transpose()?;
         if discover_changed {
             discover_store
@@ -95,9 +95,35 @@ impl SettingsStore {
             search_store.write_bytes(&search_store.encode(SEARCH_PRESETS_HEADER, &search)?)?;
         }
         if let Some(bytes) = clean_settings {
-            self.write_bytes(&bytes)?;
+            self.write_bytes(bytes.as_bytes())?;
         }
         Ok(())
+    }
+
+    // Prefer TOML, even when it is damaged. The legacy archive is only a fallback
+    // for an absent TOML file and is left untouched on migration.
+    fn read_settings(&self) -> Result<(Option<Settings>, bool), String> {
+        if let Some(bytes) = self.read_bytes().map_err(|error| self.describe(error))? {
+            let text = std::str::from_utf8(&bytes).map_err(|error| self.describe(error))?;
+            let settings = toml::from_str(text)
+                .map_err(|error: toml::de::Error| self.describe(error.message()))?;
+            return Ok((Some(settings), false));
+        }
+        if self.path.extension().is_some_and(|ext| ext == "toml") {
+            let old = Self::at(self.path.with_extension("rkyv"));
+            let settings = old.read_archive(SETTINGS_HEADER)?;
+            let legacy = settings.is_some();
+            return Ok((settings, legacy));
+        }
+        Ok((None, false))
+    }
+
+    fn encode_settings(&self, settings: &Settings) -> Result<String, String> {
+        let text = toml::to_string_pretty(settings).map_err(|error| self.describe(error))?;
+        if text.len() as u64 > MAX_SETTINGS_BYTES {
+            return Err(self.describe("File exceeds the 64 KiB size limit"));
+        }
+        Ok(text)
     }
 
     fn describe(&self, error: impl std::fmt::Display) -> String {
@@ -118,6 +144,21 @@ impl SettingsStore {
         T::Archived: for<'a> CheckBytes<HighValidator<'a, ArchiveError>>
             + rkyv::Deserialize<T, HighDeserializer<ArchiveError>>,
     {
+        let Some(bytes) = self.read_bytes()? else {
+            return Ok(None);
+        };
+        let payload = bytes
+            .strip_prefix(header)
+            .ok_or("Unsupported settings archive")?;
+        let payload = crate::persistence::verified_payload(payload)?;
+        let archived = rkyv::access::<T::Archived, ArchiveError>(payload)
+            .map_err(|_| "Invalid settings archive")?;
+        rkyv::deserialize::<T, ArchiveError>(archived)
+            .map(Some)
+            .map_err(|_| "Invalid archived settings data".into())
+    }
+
+    fn read_bytes(&self) -> Result<Option<AlignedVec>, String> {
         let _activity = crate::backend::timing::span(crate::backend::timing::Category::Persistence);
         let Some(metadata) = regular_metadata(&self.path)? else {
             return Ok(None);
@@ -150,15 +191,7 @@ impl SettingsStore {
         if bytes.len() as u64 > MAX_SETTINGS_BYTES {
             return Err("Settings file exceeds the 64 KiB size limit".into());
         }
-        let payload = bytes
-            .strip_prefix(header)
-            .ok_or("Unsupported settings archive")?;
-        let payload = crate::persistence::verified_payload(payload)?;
-        let archived = rkyv::access::<T::Archived, ArchiveError>(payload)
-            .map_err(|_| "Invalid settings archive")?;
-        rkyv::deserialize::<T, ArchiveError>(archived)
-            .map(Some)
-            .map_err(|_| "Invalid archived settings data".into())
+        Ok(Some(bytes))
     }
 
     fn encode(
@@ -277,14 +310,112 @@ fn same_file(first: &Metadata, second: &Metadata) -> bool {
     }
 }
 
+pub(super) mod shortcut_table {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    use crate::backend::shortcuts::{Binding, Shortcuts};
+
+    // TOML has no null. Use false for explicitly unbound actions, which must
+    // stay distinct from missing entries that get their default binding.
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Entry<T> {
+        Binding(T),
+        Unbound(bool),
+    }
+
+    pub fn serialize<S: Serializer>(value: &Shortcuts, serializer: S) -> Result<S::Ok, S::Error> {
+        value
+            .0
+            .iter()
+            .map(|(action, binding)| {
+                (
+                    action,
+                    binding
+                        .as_ref()
+                        .map_or(Entry::Unbound(false), Entry::Binding),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Shortcuts, D::Error> {
+        let entries = BTreeMap::<String, Entry<Binding>>::deserialize(deserializer)?;
+        let bindings = entries
+            .into_iter()
+            .map(|(action, entry)| {
+                let binding = match entry {
+                    Entry::Binding(binding) => Some(binding),
+                    Entry::Unbound(false) => None,
+                    Entry::Unbound(true) => {
+                        return Err(D::Error::custom("an unbound shortcut must be false"));
+                    }
+                };
+                Ok((action, binding))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Shortcuts(bindings))
+    }
+}
+
 #[cfg(test)]
 mod integrity_tests {
     use super::*;
 
     #[test]
-    fn settings_and_both_preset_files_reject_checksum_damage() {
+    fn legacy_settings_migrate_on_save_without_losing_unbound_shortcuts() {
+        use crate::backend::shortcuts::Action;
+
         let directory = tempfile::tempdir().unwrap();
-        let store = SettingsStore::at(directory.path().join("settings.rkyv"));
+        let legacy = SettingsStore::at(directory.path().join("settings.rkyv"));
+        let store = SettingsStore::at(directory.path().join("settings.toml"));
+        let mut settings = Settings {
+            interface_scale: 1.25,
+            ..Settings::default()
+        };
+        settings.shortcuts.set(Action::Refresh, None).unwrap();
+        let archive = legacy.encode(SETTINGS_HEADER, &settings).unwrap();
+        legacy.write_bytes(&archive).unwrap();
+        assert_eq!(store.load().unwrap(), settings);
+        assert!(!store.path().exists());
+
+        settings.interface_scale = 1.5;
+        store.save(&settings).unwrap();
+        assert_eq!(store.load().unwrap(), settings);
+        assert!(
+            fs::read_to_string(store.path())
+                .unwrap()
+                .contains("refresh = false")
+        );
+        assert_eq!(fs::read(legacy.path()).unwrap(), archive.as_slice());
+
+        fs::write(store.path(), b"invalid settings").unwrap();
+        assert!(store.load().is_err());
+        assert!(store.save(&settings).is_err());
+        assert_eq!(fs::read(store.path()).unwrap(), b"invalid settings");
+    }
+
+    #[test]
+    fn partial_toml_uses_defaults() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = SettingsStore::at(directory.path().join("settings.toml"));
+        fs::write(store.path(), "interface_scale = 1.25\n").unwrap();
+        assert_eq!(
+            store.load().unwrap(),
+            Settings {
+                interface_scale: 1.25,
+                ..Settings::default()
+            }
+        );
+    }
+
+    #[test]
+    fn both_preset_files_reject_checksum_damage() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = SettingsStore::at(directory.path().join("settings.toml"));
         let settings = Settings {
             discover_presets: vec![DiscoverPreset {
                 name: "Discover".into(),
@@ -298,7 +429,7 @@ mod integrity_tests {
         };
         store.save(&settings).unwrap();
         let (discover, search) = store.preset_stores();
-        for file in [&store, &discover, &search] {
+        for file in [&discover, &search] {
             let valid = fs::read(file.path()).unwrap();
             let mut corrupted = valid.clone();
             corrupted[SETTINGS_HEADER.len()] ^= 1;
