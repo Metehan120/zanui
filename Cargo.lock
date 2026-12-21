@@ -4646,9 +4646,9 @@ dependencies = [
 
 [[package]]
 name = "rsmalloc"
-version = "0.3.0-alpha"
+version = "0.3.1-alpha"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "485d27222b18582e91cddb5199c1047b88852b4dede793af1794714eae90bd90"
+checksum = "e20aa10cc26c261c5b8309a2dcab1717c926526f28fddd7f6ca248a03b396abb"
 dependencies = [
  "portable-atomic",
  "rustix 1.1.4",

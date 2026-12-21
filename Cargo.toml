@@ -100,7 +100,7 @@ zip.workspace = true
 ashpd = { version = "=0.11.1", default-features = false, features = ["tokio"] }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
-rsmalloc = { version = "=0.3.0-alpha", optional = true }
+rsmalloc = { version = "=0.3.1-alpha", optional = true }
 
 [patch.crates-io]
 # Source override only; used when the optional egui_commonmark dependency is enabled.
