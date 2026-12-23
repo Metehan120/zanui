@@ -7234,7 +7234,7 @@ dependencies = [
 [[package]]
 name = "yoru"
 version = "0.1.0"
-source = "git+https://github.com/metehan120/yoru#9c158b39cc58fc643dbed91e6310fccbc7c601a6"
+source = "git+https://github.com/metehan120/yoru#9432aa0e2a13181f9906b2eb930ab2e7b1b0b604"
 dependencies = [
  "pulldown-cmark",
  "yoru-core",
@@ -7243,7 +7243,7 @@ dependencies = [
 [[package]]
 name = "yoru-core"
 version = "0.1.0"
-source = "git+https://github.com/metehan120/yoru#9c158b39cc58fc643dbed91e6310fccbc7c601a6"
+source = "git+https://github.com/metehan120/yoru#9432aa0e2a13181f9906b2eb930ab2e7b1b0b604"
 dependencies = [
  "arboard",
  "bytemuck",

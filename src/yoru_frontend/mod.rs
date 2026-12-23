@@ -478,6 +478,7 @@ fn setup(
         &settings,
         system_light.load(Ordering::Relaxed),
     ));
+    ui.set_scroll_bar_color(theme::scroll_bar());
     apply_interface_scale(ui, settings.interface_scale);
     ui.load_font(include_bytes!("../../font/ZanUIFallback-Regular.otf").to_vec());
     i18n::apply(settings.ui_language);
@@ -619,6 +620,9 @@ fn setup(
                 drop(settings);
                 if !palette_changed && !language_changed && !control_surface_changed {
                     return;
+                }
+                if palette_changed {
+                    ui.set_scroll_bar_color(theme::scroll_bar());
                 }
                 for (node, color) in [
                     (root, background()),

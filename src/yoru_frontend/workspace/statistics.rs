@@ -2,7 +2,7 @@ use super::{
     Context, LIBRARY_IO, action, heading, label,
     library::{
         CARD_GAP, Shelf, caption, columns_for, entry_title, indicator, page_header, page_width,
-        page_width_for, panel, recorded, status_color, status_label, surface,
+        panel, recorded, status_color, status_label, surface,
     },
     row, storage_task,
 };
@@ -490,15 +490,13 @@ fn histogram(ui: &mut Ui, scores: [usize; 10], max: usize) {
 }
 
 fn highest(ui: &mut Ui, data: Rc<(Library, Statistics)>, language: TitleLanguage) {
-    let size = |window: Vec2| {
-        let width = page_width_for(window.x());
-        let columns = DashboardLayout::new(width).charts;
-        let panel_width = (width - CARD_GAP * (columns - 1) as f32) / columns as f32;
-        Vec2::new((panel_width - 32.0).max(1.0), 200.0)
-    };
-    let viewport = size(ui.window_size());
-    VirtualList::new(viewport.x(), viewport.y())
-        .fit(size)
+    const HEIGHT: f32 = 200.0;
+    // Only the first frame uses this width; the list then follows its panel.
+    let width = page_width(ui);
+    let columns = DashboardLayout::new(width).charts;
+    let panel_width = (width - CARD_GAP * (columns - 1) as f32) / columns as f32;
+    let list = VirtualList::new((panel_width - 32.0).max(1.0), HEIGHT)
+        .fill()
         .style(VirtualListStyle {
             gap: 2.0,
             ..VirtualListStyle::default()
@@ -533,8 +531,15 @@ fn highest(ui: &mut Ui, data: Rc<(Library, Statistics)>, language: TitleLanguage
                         .build(ui);
                 },
             );
-        })
-        .build(ui);
+        });
+    let slot = ui.frame(Frame::new(
+        Size::Fill,
+        Size::Px(HEIGHT),
+        crate::yoru_frontend::CLEAR,
+    ));
+    ui.child_of(slot, |ui| {
+        list.build(ui);
+    });
 }
 
 #[cfg(test)]

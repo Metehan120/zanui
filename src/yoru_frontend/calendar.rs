@@ -14,7 +14,7 @@ use yoru::{
     layout::{Align, GridLayout, StackLayout},
     raw_elements::frame::Frame,
     states::SharedState,
-    utils::{Color, Cursor, Size, Vec2},
+    utils::{Color, Cursor, Size},
     widgets::{ScrollArea, ScrollAreaHandle},
 };
 use zanui::backend::{
@@ -340,10 +340,6 @@ impl MonthView {
             .clipped_to(self.area.root)
             .clipped_to(viewport.root);
         let mut width = grid_width(ui);
-        if let Some(mut frame) = ui.frame_mut(viewport.root) {
-            // Seed the extent so the first layout doesn't clamp the restored scroll to zero.
-            frame.geometry.content = Vec2::new(width, height);
-        }
         let mut grid = viewport.content;
         ui.child_of(viewport.content, |ui| {
             grid = ui.grid(

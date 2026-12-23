@@ -355,10 +355,7 @@ pub(super) fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
 }
 
 pub(super) fn page_width(ui: &Ui) -> f32 {
-    page_width_for(ui.window_size().x())
-}
-
-pub(super) fn page_width_for(width: f32) -> f32 {
+    let width = ui.window_size().x();
     (width
         - crate::yoru_frontend::rail_width(width)
         - 2.0 * crate::yoru_frontend::chrome::page_inset(width))

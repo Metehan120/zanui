@@ -70,6 +70,12 @@ pub(super) fn border() -> Color {
     }
 }
 
+/// One color serves every scrollbar in the window, so it has to show on the
+/// reader's black page as well as on the theme's own surfaces.
+pub(super) fn scroll_bar() -> Color {
+    alpha(muted(), 200)
+}
+
 pub(super) fn alpha(color: Color, opacity: u8) -> Color {
     let [r, g, b, a] = color.get_color();
     let byte = |value: f32| (value * 255.0).round() as u8;
@@ -308,6 +314,26 @@ mod tests {
         assert_eq!(builtin(ThemeMode::System, true), ThemePalette::light());
         assert_eq!(builtin(ThemeMode::Light, false), ThemePalette::light());
         assert_eq!(builtin(ThemeMode::Dark, true), ThemePalette::default());
+    }
+
+    #[test]
+    fn scroll_bar_shows_on_theme_surfaces_and_the_black_reader() {
+        let luminance = |color: Color| {
+            let [r, g, b, _] = color.get_color();
+            let linear = |v: f32| ((v + 0.055) / 1.055).powf(2.4);
+            0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        };
+        for palette in [ThemePalette::default(), ThemePalette::light()] {
+            apply(palette);
+            let bar = scroll_bar();
+            let opacity = bar.get_color()[3];
+            for behind in [background(), surface(), Color::rgb(0, 0, 0)] {
+                let (a, b) = (luminance(behind.lerp(muted(), opacity)), luminance(behind));
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contrast > 2.0, "contrast {contrast}");
+            }
+        }
+        apply(ThemePalette::default());
     }
 
     #[test]
