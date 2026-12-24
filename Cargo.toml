@@ -126,7 +126,12 @@ codegen-units = 1
 
 [profile.release_small]
 inherits = "release"
+strip = true
+
+[profile.release_smallest]
+inherits = "release"
 opt-level = "s"
+strip = true
 
 [profile.perf]
 inherits = "release"
