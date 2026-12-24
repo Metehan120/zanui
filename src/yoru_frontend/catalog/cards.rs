@@ -8,8 +8,10 @@ use yoru::{
 use zanui::backend::cache::{AnimePage, ImageType, MediaKind};
 
 mod hover;
+mod placeholder;
 mod preview;
 
+pub(super) use placeholder::mount as placeholders;
 pub(super) use preview::install as install_context_menu;
 
 use super::{
@@ -47,17 +49,7 @@ pub(super) fn mount(
 ) -> NodeId {
     super::remember(page);
     let cover_width = pixels - INSET * 2.0;
-    let glass = cx.settings.borrow().glass_home_page;
-    let (fill, edge) = if glass {
-        (theme::alpha(theme::rail(), 170), theme::border())
-    } else {
-        (theme::surface(), theme::border())
-    };
-    let card = ui.frame(
-        panel(width, Size::Px(height(pixels)), fill)
-            .border(1.0, edge)
-            .clip(true),
-    );
+    let card = shell(ui, cx, width, pixels);
     if let Some(id) = media_id(page.id) {
         open_on_click(ui, card, cx, id);
     }
@@ -124,6 +116,20 @@ pub(super) fn mount(
         });
     }
     card
+}
+
+/// The empty panel of a card.
+fn shell(ui: &mut Ui, cx: &Context, width: Size, pixels: f32) -> NodeId {
+    let fill = if cx.settings.borrow().glass_home_page {
+        theme::alpha(theme::rail(), 170)
+    } else {
+        theme::surface()
+    };
+    ui.frame(
+        panel(width, Size::Px(height(pixels)), fill)
+            .border(1.0, theme::border())
+            .clip(true),
+    )
 }
 
 fn cover(

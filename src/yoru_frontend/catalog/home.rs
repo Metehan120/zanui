@@ -40,6 +40,8 @@ const HOME_TOP: f32 = 24.0;
 const HOME_BOTTOM: f32 = 28.0;
 const CALENDAR_HEIGHT: f32 = 860.0;
 const ARROW_GAP: f32 = 16.0;
+/// Enough to fill the row of a 4K window; the rest is clipped.
+const PLACEHOLDERS: usize = 20;
 const CARD_HEIGHT: f32 = super::cards::height(CARD_WIDTH);
 const SECTION_GAP: f32 = 52.0;
 
@@ -452,7 +454,8 @@ impl Shelf {
             {
                 current.cx.home.borrow_mut().offsets[offset_key.0][offset_key.1] = g.offset;
             }
-            let state = metrics.map_or((false, false), |g| {
+            let loaded = current.loaded_at.get().is_some();
+            let state = metrics.filter(|_| loaded).map_or((false, false), |g| {
                 (g.offset > 1.0, g.offset < g.max_offset() - 1.0)
             });
             if state != last {
@@ -478,13 +481,10 @@ impl Shelf {
             }
         });
         scroll.add(ui, |ui| {
-            for _ in 0..6 {
-                ui.frame(panel(
-                    Size::Px(CARD_WIDTH),
-                    Size::Px(CARD_HEIGHT),
-                    theme::alpha(theme::surface(), 120),
-                ));
-            }
+            let rail = shelf.rail.clone();
+            super::cards::placeholders(ui, &shelf.cx, PLACEHOLDERS, CARD_WIDTH, move |ui| {
+                rail.metrics(ui).is_some()
+            });
         });
         shelf
     }
