@@ -7,7 +7,7 @@ use yoru::{
     NodeId, Ui,
     layout::{Align, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Cursor, Font, Size, Vec2},
+    utils::{Cursor, Font, Icon, Size, Vec2},
     widgets::{ButtonStyle, Slider, SliderStyle, Text},
 };
 use zanui::backend::settings::{
@@ -395,13 +395,17 @@ impl Wizard {
         paragraph(ui, tr("make_yourself_at_home_let_s_get"));
         let features = [
             (
-                "⌕",
+                Icon::Search,
                 tr("intro_discover"),
                 tr("find_anime_and_manga_to_explore"),
             ),
-            ("✓", tr("track"), tr("keep_your_library_and_progress_close")),
             (
-                "↻",
+                Icon::Check,
+                tr("track"),
+                tr("keep_your_library_and_progress_close"),
+            ),
+            (
+                Icon::RefreshCw,
                 tr("sync_optional"),
                 tr("connect_anilist_whenever_you_re_ready"),
             ),
@@ -416,12 +420,7 @@ impl Wizard {
                 ui.stack(
                     StackLayout::horizontal(Size::Fill, Size::Auto).gap(10.0),
                     |ui| {
-                        theme::text(icon)
-                            .font_size(18.0)
-                            .color(theme::accent())
-                            .width(Size::Px(24.0))
-                            .selectable(false)
-                            .build(ui);
+                        theme::icon(icon, 20.0, theme::accent()).build(ui);
                         ui.stack(
                             StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
                             |ui| {

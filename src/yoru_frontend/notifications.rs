@@ -2,11 +2,12 @@
 use std::{collections::VecDeque, time::Duration};
 
 use yoru::{
-    states::SharedState,
     NodeId, Ui,
     layout::{Align, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Area, Color, Size, Vec2},
+    states::SharedState,
+    utils::{Area, Size, Vec2},
+    widgets::{Toast, ToastHandle, ToastStyle},
 };
 use zanui::backend::settings::{NOTIFICATION_POPUP_SECONDS, Settings};
 
@@ -15,8 +16,9 @@ use crate::yoru_frontend::controls::Button;
 use super::{i18n::tr, modal, theme};
 
 const HISTORY_LIMIT: usize = 100;
-const TOAST_HEIGHT: f32 = 106.0;
-const TOAST_INSET: f32 = 12.0;
+/// Popups on screen at once, and the characters of detail in each.
+const TOAST_LIMIT: usize = 4;
+const TOAST_DETAIL: usize = 140;
 
 type SetLabel = fn(&mut Ui, NodeId, usize);
 
@@ -32,7 +34,7 @@ struct State {
     history: VecDeque<Entry>,
     label: Option<(NodeId, SetLabel)>,
     history_view: Option<modal::Dialog>,
-    toast: Option<NodeId>,
+    toast: Option<(Duration, ToastHandle)>,
 }
 
 impl State {
@@ -81,15 +83,13 @@ impl Event {
 
 #[derive(Clone)]
 pub(super) struct Notifications {
-    root: NodeId,
     settings: SharedState<Settings>,
     state: SharedState<State>,
 }
 
 impl Notifications {
-    pub(super) fn new(ui: &mut Ui, root: NodeId, settings: SharedState<Settings>) -> Self {
+    pub(super) fn new(ui: &mut Ui, settings: SharedState<Settings>) -> Self {
         Self {
-            root,
             settings,
             state: ui.add_state(State::default()),
         }
@@ -110,12 +110,11 @@ impl Notifications {
     }
 
     pub(super) fn dismiss_popup(&self, ui: &mut Ui) {
-        self.remove_toast(ui);
+        self.remove_toasts(ui);
     }
 
     pub(super) fn push(&self, ui: &mut Ui, title: &str, detail: impl Into<String>) {
         self.state.borrow_mut().push(title, detail.into());
-        self.remove_toast(ui);
         self.update_label(ui);
         if let Some(dialog) = self.history_view(ui) {
             self.render_history(ui, &dialog);
@@ -135,14 +134,14 @@ impl Notifications {
     }
 
     pub(super) fn show_history(&self, ui: &mut Ui, host: &modal::Host, anchor: Area) {
-        self.remove_toast(ui);
+        self.remove_toasts(ui);
         let dialog = host.popover(ui, anchor, tr("notifications"), Vec2::new(340.0, 360.0));
         self.state.borrow_mut().history_view = Some(dialog.clone());
         self.render_history(ui, &dialog);
     }
 
     fn refresh(&self, ui: &mut Ui) {
-        self.remove_toast(ui);
+        self.remove_toasts(ui);
         self.update_label(ui);
         if let Some(dialog) = self.history_view(ui) {
             self.render_history(ui, &dialog);
@@ -246,86 +245,70 @@ impl Notifications {
         }
     }
 
-    fn remove_toast(&self, ui: &mut Ui) {
-        let node = self.state.borrow_mut().toast.take();
-        if let Some(node) = node {
-            ui.remove_element(node);
+    fn remove_toasts(&self, ui: &mut Ui) {
+        let toast = self.state.borrow().toast;
+        if let Some((_, toast)) = toast {
+            toast.clear(ui);
         }
     }
 
     fn show_toast(&self, ui: &mut Ui, duration: Duration) {
-        let Some(entry) = self.state.borrow().history.front().cloned() else {
+        let Some(text) = self.state.borrow().history.front().map(toast_text) else {
             return;
         };
-        ui.child_of(self.root, |ui| {
-            let mut last_window = ui.window_size();
-            let area = toast_area(last_window);
-            let mut frame = Frame::new(
-                Size::Px(area.size.x()),
-                Size::Px(area.size.y()),
-                modal::opaque_surface(),
-            )
-            .at(area.pos)
-            .radius(12)
-            .border(1.0, theme::border())
-            .shadow(Vec2::new(0.0, 6.0), 20.0, Color::rgba(0, 0, 0, 48))
-            .block_input(true);
-            // Between the page transition and modal backdrops.
-            frame.geometry.layer = 80;
-            let node = ui.frame(frame);
-            ui.child_of(node, |ui| {
-                ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Fill)
-                        .padding(10.0)
-                        .gap(4.0),
-                    |ui| {
-                        ui.stack(
-                            StackLayout::horizontal(Size::Fill, Size::Px(32.0))
-                                .align(Align::Center)
-                                .gap(6.0),
-                            |ui| {
-                                theme::text(&entry.title)
-                                    .color(theme::accent())
-                                    .bold()
-                                    .width(Size::Fill)
-                                    .max_lines(2)
-                                    .ellipsis()
-                                    .selectable(false)
-                                    .build(ui);
-                                let history = self.clone();
-                                Button::new("×", 27.0, 27.0)
-                                    .style(modal::close_style())
-                                    .on_click(move |ui| history.remove_toast(ui))
-                                    .build(ui);
-                            },
-                        );
-                        theme::text(&entry.detail)
-                            .font_size(13.0)
-                            .line_height(16.0)
-                            .width(Size::Fill)
-                            .max_lines(3)
-                            .ellipsis()
-                            .selectable(false)
-                            .build(ui);
-                    },
-                );
-            });
-            self.state.borrow_mut().toast = Some(node);
-            ui.on_update(node, move |ui, node| {
-                let window = ui.window_size();
-                if window != last_window {
-                    last_window = window;
-                    let area = toast_area(window);
-                    if let Some(mut frame) = ui.frame_mut(node) {
-                        frame.geometry.offset = area.pos;
-                        frame.geometry.set_px(area.size.x(), area.size.y());
-                    }
+        let current = self.state.borrow().toast;
+        let toast = match current {
+            Some((built, toast)) if built == duration => toast,
+            // How long messages stay is fixed when the widget is built.
+            old => {
+                if let Some((_, old)) = old {
+                    ui.remove_element(old.root);
                 }
-            });
-            let history = self.clone();
-            ui.after(node, duration, move |ui, _| history.remove_toast(ui));
-        });
+                let toast = Toast::new().top(true).duration(duration).build(ui);
+                self.state.borrow_mut().toast = Some((duration, toast));
+                toast
+            }
+        };
+        // Several requests can fail the same way at once; show that message only once.
+        for card in ui.children(toast.root).to_vec() {
+            let label = ui.children(card).first().copied();
+            if label
+                .and_then(|label| ui.text_mut(label))
+                .is_some_and(|label| label.text.as_str() == text)
+            {
+                ui.remove_element(card);
+            }
+        }
+        let shown = ui.children(toast.root);
+        if shown.len() >= TOAST_LIMIT {
+            let oldest = shown[0];
+            ui.remove_element(oldest);
+        }
+        let style = ToastStyle {
+            background: modal::opaque_surface(),
+            text: theme::foreground(),
+            border_color: theme::border(),
+            radius: 12,
+            font_size: 13.0,
+            max_width: (ui.window_size().x() - 64.0).clamp(1.0, 290.0),
+            ..ToastStyle::default()
+        };
+        toast.show_styled(ui, text, style);
     }
+}
+
+/// The title over a detail short enough for a popup. The history keeps all of it.
+fn toast_text(entry: &Entry) -> String {
+    let detail = entry.detail.trim();
+    if detail.is_empty() {
+        return entry.title.clone();
+    }
+    let mut text = format!("{}\n", entry.title);
+    text.extend(detail.chars().take(TOAST_DETAIL));
+    if detail.chars().nth(TOAST_DETAIL).is_some() {
+        text.push('…');
+    }
+    text
 }
 
 fn toast_duration(settings: &Settings) -> Option<Duration> {
@@ -336,15 +319,6 @@ fn toast_duration(settings: &Settings) -> Option<Duration> {
     settings
         .show_notification_popups
         .then(|| Duration::from_secs(seconds))
-}
-
-fn toast_area(window: Vec2) -> Area {
-    let width = (window.x() - 2.0 * TOAST_INSET).clamp(1.0, 320.0);
-    let height = (window.y() - 2.0 * TOAST_INSET).clamp(1.0, TOAST_HEIGHT);
-    Area::new(
-        Vec2::new((window.x() - TOAST_INSET - width).max(0.0), TOAST_INSET),
-        Vec2::new(width, height),
-    )
 }
 
 #[cfg(test)]
@@ -389,6 +363,23 @@ mod tests {
             );
             assert!(toast_duration(&settings).is_some());
         }
+    }
+
+    #[test]
+    fn toasts_shorten_long_details_on_character_boundaries() {
+        let entry = |detail: String| Entry {
+            title: "Sync".into(),
+            detail,
+            read: false,
+        };
+        assert_eq!(toast_text(&entry(String::new())), "Sync");
+        assert_eq!(toast_text(&entry("done".into())), "Sync\ndone");
+        let exact = "語".repeat(TOAST_DETAIL);
+        assert_eq!(toast_text(&entry(exact.clone())), format!("Sync\n{exact}"));
+        assert_eq!(
+            toast_text(&entry(format!("{exact}語"))),
+            format!("Sync\n{exact}…")
+        );
     }
 
     #[test]

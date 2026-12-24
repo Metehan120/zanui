@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use yoru::{
-    utils::Color,
+    utils::{Color, Icon},
     widgets::{
         ButtonStyle, Checkbox, CheckboxStyle, Dropdown, DropdownStyle, PasswordInput, Text,
         TextInput, TextInputStyle, Tooltip, TooltipStyle,
@@ -108,6 +108,10 @@ pub(super) fn text(value: &str) -> Text {
         .font_size(14.0)
         .color(foreground())
         .selection_color(selection())
+}
+
+pub(super) fn icon(icon: Icon, size: f32, color: Color) -> Text {
+    Text::icon(icon, size).color(color)
 }
 
 pub(super) const CONTROL_RADIUS: u32 = 8;

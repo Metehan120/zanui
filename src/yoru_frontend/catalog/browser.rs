@@ -13,7 +13,7 @@ use yoru::{
     NodeId, Ui,
     layout::{GridLayout, StackLayout},
     states::SharedState,
-    utils::{Size, Vec2},
+    utils::{Icon, Size, Vec2},
     widgets::{DropdownHandle, ScrollArea},
 };
 use zanui::backend::{cache::MediaKind, settings::Settings};
@@ -486,7 +486,8 @@ impl Browser {
                             .on_click(move |ui| view.submit(ui))
                             .build(ui);
                     });
-                    let toggle = Button::new(&filters_caption(FILTERS_OPEN.get()), 100.0, 32.0)
+                    let toggle = Button::new(tr("filters"), 100.0, 32.0)
+                        .icon(filters_icon(FILTERS_OPEN.get()))
                         .style(theme::segment(FILTERS_OPEN.get()))
                         .build(ui);
                     let body = ui.stack(
@@ -498,7 +499,7 @@ impl Browser {
                     toggle.set_on_click(ui, move |ui| {
                         let open = !FILTERS_OPEN.get();
                         FILTERS_OPEN.set(open);
-                        toggle.set_text(ui, &filters_caption(open));
+                        toggle.set_icon(ui, filters_icon(open));
                         toggle.set_style(ui, theme::segment(open));
                         if let Some(mut stack) = ui.stack_mut(body) {
                             stack.visible = open;
@@ -919,8 +920,12 @@ fn labelled<T: Copy>(
     table.iter().map(|&(key, value)| (tr(key), value))
 }
 
-fn filters_caption(open: bool) -> String {
-    format!("{} {}", tr("filters"), if open { "▾" } else { "▸" })
+fn filters_icon(open: bool) -> Icon {
+    if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    }
 }
 
 fn formats(kind: MediaKind) -> &'static [(&'static str, Option<MediaFormat>)] {

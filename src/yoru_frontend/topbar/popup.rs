@@ -170,12 +170,26 @@ impl Popup {
                 .update(ui, cx, field.root, draft, move |outcome| {
                     popup.0.borrow_mut().lookup.receive(outcome);
                 });
-            state.lookup.rows().map(|(source, rows)| {
-                Content::Suggestions(
-                    source,
-                    rows.to_vec(),
-                    state.selected.filter(|index| *index < rows.len()),
-                )
+            let found = state
+                .lookup
+                .rows()
+                .map(|(source, rows)| (source, rows.to_vec()));
+            if let Some((_, _, Content::Suggestions(_, shown, _))) = &state.rendered {
+                match &found {
+                    // Closing the list until the results are in would make it blink.
+                    None if state.lookup.pending(shown) => return,
+                    // The highlight stays on its title when a refresh reorders the rows.
+                    Some((_, rows)) if rows != shown => {
+                        let title = state.selected.and_then(|index| shown.get(index));
+                        state.selected =
+                            title.and_then(|title| rows.iter().position(|row| row == title));
+                    }
+                    _ => {}
+                }
+            }
+            found.map(|(source, rows)| {
+                let selected = state.selected.filter(|index| *index < rows.len());
+                Content::Suggestions(source, rows, selected)
             })
         };
         let Some(content) = content else {

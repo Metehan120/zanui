@@ -4,15 +4,16 @@ pub(super) mod suggest;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Instant,
 };
 
 use yoru::{
     NodeId, Ui,
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::{Frame, Gradient},
-    utils::{Color, Cursor, Direction, Font, Size, Vec2, Wrap},
-    widgets::{ButtonStyle, Text, TextInputHandle, TextInputStyle, TooltipHandle},
+    utils::{Color, Cursor, Direction, Font, Icon, Size, Vec2, Wrap},
+    widgets::{
+        ButtonStyle, Spinner, SpinnerStyle, Text, TextInputHandle, TextInputStyle, TooltipHandle,
+    },
 };
 use zanui::backend::{
     cache::MediaKind,
@@ -82,10 +83,12 @@ impl TopBar {
                 |ui| {
                     let nav = cx.clone();
                     let back = control("", CONTROL_HEIGHT)
+                        .icon(Icon::ArrowLeft)
                         .on_click(move |ui| nav.back(ui))
                         .build(ui);
                     let nav = cx.clone();
                     let forward = control("", CONTROL_HEIGHT)
+                        .icon(Icon::ArrowRight)
                         .on_click(move |ui| nav.forward(ui))
                         .build(ui);
 
@@ -131,11 +134,9 @@ impl TopBar {
                         .build(ui);
                     popup.attach(ui, cx, &search);
                     let toggle = popup.clone();
-                    let recent = Button::new("◷", CONTROL_HEIGHT, CONTROL_HEIGHT)
-                        .style(ButtonStyle {
-                            font_size: 17.0,
-                            ..theme::button()
-                        })
+                    let recent = Button::new("", CONTROL_HEIGHT, CONTROL_HEIGHT)
+                        .icon(Icon::History)
+                        .style(theme::button())
                         .on_click(move |ui| toggle.recent(ui))
                         .build(ui);
                     let nav = cx.clone();
@@ -188,16 +189,8 @@ impl TopBar {
         }
         let mut history_width = 0.0;
         for (button, enabled, label) in [
-            (
-                self.back,
-                history_enabled(nav, false),
-                format!("‹  {}", tr("go_back")),
-            ),
-            (
-                self.forward,
-                history_enabled(nav, true),
-                format!("{}  ›", tr("go_forward")),
-            ),
+            (self.back, history_enabled(nav, false), tr("go_back")),
+            (self.forward, history_enabled(nav, true), tr("go_forward")),
         ] {
             if let Some(mut frame) = ui.frame_mut(button.root) {
                 frame.visible = !compact;
@@ -205,9 +198,10 @@ impl TopBar {
             if compact {
                 continue;
             }
-            let width = control_width(ui, &label) + if home { 8.0 } else { 0.0 };
+            // The icon and the gap after it.
+            let width = control_width(ui, label) + 24.0 + if home { 8.0 } else { 0.0 };
             button.set_size(ui, width, CONTROL_HEIGHT, history_style(enabled));
-            button.set_text(ui, &label);
+            button.set_text(ui, label);
             button.change_cursor(
                 ui,
                 if enabled {
@@ -220,13 +214,7 @@ impl TopBar {
         }
 
         self.submit.set_style(ui, theme::button());
-        self.recent.set_style(
-            ui,
-            ButtonStyle {
-                font_size: 17.0,
-                ..theme::button()
-            },
-        );
+        self.recent.set_style(ui, theme::button());
         // Changing a native button's style replaces its hover callbacks. Reattach
         // these after styling so navigation and resize keep the tooltip behavior.
         for (button, key) in [
@@ -327,17 +315,21 @@ impl TopBar {
                 let left = (REFRESH_WIDTH - 21.0 - label_width) * 0.5;
                 let icon = ui.frame(Frame::new(Size::Px(16.0), Size::Px(16.0), CLEAR));
                 ui.child_of(icon, |ui| {
-                    let arrow = theme::text("↻")
-                        .width(Size::Px(16.0))
-                        .height(Size::Px(20.0))
-                        .at(Vec2::new(0.0, -2.0))
-                        .font_size(16.0)
-                        .selectable(false)
+                    let arrow = theme::icon(Icon::RefreshCw, 16.0, theme::foreground()).build(ui);
+                    // Stands in for the spinner under Reduced Motion.
+                    let still = theme::icon(Icon::LoaderCircle, 16.0, theme::muted())
+                        .visible(false)
                         .build(ui);
-                    let spinner =
-                        ui.frame(Frame::new(Size::Px(16.0), Size::Px(16.0), CLEAR).visible(false));
-                    chrome::draw_spinner(ui, spinner, theme::muted());
-                    icons = Some((arrow, spinner));
+                    let spinner = Spinner::new(14.0)
+                        .at(Vec2::splat(1.0))
+                        .visible(false)
+                        .style(SpinnerStyle {
+                            color: theme::muted(),
+                            thickness: 1.5,
+                            ..SpinnerStyle::default()
+                        })
+                        .build(ui);
+                    icons = Some((arrow, still, spinner));
                 });
                 let label_node = theme::text(label)
                     .font_size(13.0)
@@ -355,35 +347,23 @@ impl TopBar {
                     icon_left: left,
                 }));
             });
-            let (arrow, spinner) = icons.expect("refresh button owns its icons");
+            let (arrow, still, spinner) = icons.expect("refresh button owns its icons");
             let settings = cx.settings.clone();
-            let mut started = None;
+            let mut shown = (false, false);
             ui.on_update(button.root, move |ui, _| {
                 let busy = (refresh.busy)();
-                if busy != started.is_some() {
-                    started = busy.then(Instant::now);
-                    button.change_cursor(ui, if busy { Cursor::Normal } else { Cursor::Click });
-                    if let Some(mut arrow) = ui.text_mut(arrow) {
-                        arrow.visible = !busy;
-                    }
-                    if let Some(mut spinner) = ui.frame_mut(spinner) {
-                        spinner.visible = busy;
+                let reduced = settings.borrow().motion == MotionPreference::Reduced;
+                if shown == (busy, reduced) {
+                    return;
+                }
+                shown = (busy, reduced);
+                button.change_cursor(ui, if busy { Cursor::Normal } else { Cursor::Click });
+                for (icon, visible) in [(arrow, !busy), (still, busy && reduced)] {
+                    if let Some(mut icon) = ui.text_mut(icon) {
+                        icon.visible = visible;
                     }
                 }
-                // The loading bar already requests frames while these jobs are pending.
-                if let Some(started) = started {
-                    let reduced = settings.borrow().motion == MotionPreference::Reduced;
-                    let angle = if reduced {
-                        0.0
-                    } else {
-                        (started.elapsed().as_secs_f32() * 360.0) % 360.0
-                    };
-                    if let Some(mut spinner) = ui.frame_mut(spinner)
-                        && spinner.geometry.rotation != angle
-                    {
-                        spinner.geometry.rotation = angle;
-                    }
-                }
+                Spinner::set_visible(ui, spinner, busy && !reduced);
             });
         });
         self.resize(ui, ui.window_size().x(), nav);
@@ -587,12 +567,7 @@ fn breadcrumb_row(width: Size) -> StackLayout {
 }
 
 fn separator(ui: &mut Ui) {
-    theme::text("›")
-        .font_size(15.0)
-        .width(Size::Px(12.0))
-        .color(theme::muted())
-        .selectable(false)
-        .build(ui);
+    theme::icon(Icon::ChevronRight, 12.0, theme::muted()).build(ui);
 }
 
 fn link(ui: &mut Ui, route: Route, click: impl FnMut(&mut Ui) + 'static) {

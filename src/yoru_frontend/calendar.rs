@@ -14,7 +14,7 @@ use yoru::{
     layout::{Align, GridLayout, StackLayout},
     raw_elements::frame::Frame,
     states::SharedState,
-    utils::{Color, Cursor, Size},
+    utils::{Color, Cursor, Icon, Size},
     widgets::{ScrollArea, ScrollAreaHandle},
 };
 use zanui::backend::{
@@ -26,7 +26,7 @@ use zanui::backend::{
 
 use crate::yoru_frontend::controls::Button;
 
-use super::{CLEAR, Context, Route, action, heading, label, motion, row, theme};
+use super::{CLEAR, Context, Route, action, action_button, heading, label, motion, row, theme};
 
 const DAY_WIDTH: f32 = 108.0;
 const CELL_HEIGHT: f32 = 100.0;
@@ -292,7 +292,10 @@ impl MonthView {
                         .filter(|date| date.year() >= 1970)
                     {
                         let view = self.clone();
-                        action(ui, "‹", 36.0, move |ui| view.select(ui, previous));
+                        action_button("", 36.0)
+                            .icon(Icon::ChevronLeft)
+                            .on_click(move |ui| view.select(ui, previous))
+                            .build(ui);
                     }
                     theme::text(&month_title(month))
                         .bold()
@@ -303,7 +306,10 @@ impl MonthView {
                         .filter(|date| date.year() < 2038)
                     {
                         let view = self.clone();
-                        action(ui, "›", 36.0, move |ui| view.select(ui, next));
+                        action_button("", 36.0)
+                            .icon(Icon::ChevronRight)
+                            .on_click(move |ui| view.select(ui, next))
+                            .build(ui);
                     }
                     let view = self.clone();
                     action(ui, tr("week_today"), 80.0, move |ui| {

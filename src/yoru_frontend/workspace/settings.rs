@@ -121,12 +121,12 @@ fn pane<T>(
         |ui| {
             column(ui, |ui| {
                 row(ui, |ui| {
-                    let icon = ui.frame(Frame::new(
-                        Size::Px(20.0),
-                        Size::Px(22.0),
-                        theme::alpha(theme::surface(), 0),
-                    ));
-                    super::super::chrome::draw_icon(ui, icon, route, theme::accent());
+                    theme::icon(
+                        super::super::chrome::route_icon(route),
+                        20.0,
+                        theme::accent(),
+                    )
+                    .build(ui);
                     styled_text_block(ui, tr(label), 19.0, |text| text.bold());
                 });
                 summary(ui, tr(description));

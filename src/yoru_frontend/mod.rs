@@ -53,7 +53,7 @@ use zanui::backend::{
 };
 
 use theme::{accent, background, muted, rail};
-const CLEAR: Color = Color::rgba(0, 0, 0, 0);
+const CLEAR: Color = Color::TRANSPARENT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Route {
@@ -532,7 +532,7 @@ fn setup(
                 browser: catalog::browser::Session::new(ui),
                 calendar_selection: ui.add_state(None::<calendar::Selection>),
                 modals: modal::Host::new(ui, root),
-                notifications: notifications::Notifications::new(ui, root, settings),
+                notifications: notifications::Notifications::new(ui, settings),
                 shortcut_capture: ui.add_state(None::<shortcuts::Capture>).id,
                 jumps: ui.add_state(jumps::Mounted::default()),
                 recent: ui.add_state(Vec::new()),

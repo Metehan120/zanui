@@ -1,15 +1,15 @@
-//! Shared shell dimensions and small, font-independent navigation icons.
+//! Shared shell dimensions and navigation.
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
 use yoru::{
-    states::SharedState,
     NodeId, TaskId, Ui,
     layout::{Align, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Color, Cursor, Size, Vec2, Wrap},
+    states::SharedState,
+    utils::{Color, Cursor, Icon, Size, Vec2, Wrap},
     widgets::{Panel, Text},
 };
 
@@ -126,8 +126,12 @@ impl Tab {
                 .font_size(if account { 12.0 } else { 13.0 })
                 .at(Vec2::new(label_x, 10.5))
                 .build(ui);
-            let icon = rail_icon(ui, if account { 8.0 } else { 14.5 });
-            draw_icon(ui, icon, route, theme::muted());
+            let icon = rail_icon(
+                route_icon(route),
+                theme::muted(),
+                if account { 8.0 } else { 14.5 },
+            )
+            .build(ui);
             let mark = ui.frame(
                 Frame::new(Size::Px(3.0), Size::Px(0.0), CLEAR)
                     .at(Vec2::new(0.0, 19.5))
@@ -144,7 +148,7 @@ impl Tab {
             let (animation, settings) = (animation.clone(), settings.clone());
             let update = move |ui: &mut Ui, hover, from| {
                 hovered.set(hover);
-                tab_content(ui, route, label, icon, active.get(), hover);
+                tab_content(ui, label, icon, active.get(), hover);
                 let to = tab_fill(active.get(), hover);
                 let reduced = settings.borrow().motion == MotionPreference::Reduced;
                 if motion::rail_tint(ui, root, &animation, from, to, reduced) {
@@ -192,7 +196,7 @@ impl Tab {
         if let Some(old) = self.avatar.take() {
             ui.remove_element(old);
         }
-        if let Some(mut icon) = ui.frame_mut(self.icon) {
+        if let Some(mut icon) = ui.text_mut(self.icon) {
             icon.visible = profile.is_none();
         }
         Text::set_text(
@@ -266,7 +270,7 @@ impl Tab {
         {
             mark.style.color = if active { theme::accent() } else { CLEAR };
         }
-        tab_content(ui, self.route, self.label, self.icon, active, hovered);
+        tab_content(ui, self.label, self.icon, active, hovered);
     }
 }
 
@@ -276,8 +280,7 @@ pub(super) fn notification_button(ui: &mut Ui, history: &Notifications, host: &m
         .clip(true)
         .change_cursor(Cursor::Click)
         .build(ui, |ui| {
-            let icon = rail_icon(ui, 10.5);
-            draw_glyph(ui, icon, theme::foreground(), bell_distance);
+            rail_icon(Icon::Bell, theme::foreground(), 10.5).build(ui);
             let badge = ui.frame(
                 Frame::new(Size::Px(6.0), Size::Px(6.0), theme::accent())
                     .at(Vec2::new(29.0, 5.0))
@@ -319,8 +322,8 @@ fn rail_label(title: &str, width: f32) -> Text {
         .selectable(false)
 }
 
-fn rail_icon(ui: &mut Ui, x: f32) -> NodeId {
-    ui.frame(Frame::new(Size::Px(17.0), Size::Px(17.0), CLEAR).at(Vec2::new(x, 11.0)))
+fn rail_icon(icon: Icon, color: Color, x: f32) -> Text {
+    theme::icon(icon, 17.0, color).at(Vec2::new(x, 11.0))
 }
 
 fn tab_fill(active: bool, hovered: bool) -> Color {
@@ -331,7 +334,7 @@ fn tab_fill(active: bool, hovered: bool) -> Color {
     }
 }
 
-fn tab_content(ui: &mut Ui, route: Route, label: NodeId, icon: NodeId, active: bool, hover: bool) {
+fn tab_content(ui: &mut Ui, label: NodeId, icon: NodeId, active: bool, hover: bool) {
     let color = if active || hover {
         theme::foreground()
     } else {
@@ -340,206 +343,26 @@ fn tab_content(ui: &mut Ui, route: Route, label: NodeId, icon: NodeId, active: b
     if let Some(mut label) = ui.text_mut(label) {
         label.style.color = color;
     }
-    draw_icon(
-        ui,
-        icon,
-        route,
-        if active { theme::accent() } else { color },
-    );
-}
-
-// The egui sidebar uses normalized 1.5px strokes. Rasterize these tiny icons
-// once per theme/selection change instead of depending on Unicode glyphs.
-pub(super) fn draw_icon(ui: &mut Ui, node: NodeId, route: Route, color: Color) {
-    draw_glyph(ui, node, color, |p| distance(route, p));
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum DetailIcon {
-    Plus,
-    Library,
-    Characters,
-    Heart,
-    External,
-}
-
-impl DetailIcon {
-    pub(super) fn draw(self, ui: &mut Ui, node: NodeId, color: Color) {
-        match self {
-            Self::Library => draw_icon(ui, node, Route::Library, color),
-            Self::Characters => draw_icon(ui, node, Route::Characters, color),
-            _ => draw_glyph(ui, node, color, |p| {
-                let line = |path: &[(f32, f32)]| stroke(p, path);
-                match self {
-                    Self::Plus => {
-                        line(&[(0.5, 0.15), (0.5, 0.85)]).min(line(&[(0.15, 0.5), (0.85, 0.5)]))
-                    }
-                    Self::External => line(&[(0.55, 0.14), (0.88, 0.14), (0.88, 0.47)])
-                        .min(line(&[(0.88, 0.14), (0.38, 0.64)]))
-                        .min(line(&[
-                            (0.36, 0.17),
-                            (0.14, 0.17),
-                            (0.14, 0.87),
-                            (0.83, 0.87),
-                            (0.83, 0.64),
-                        ])),
-                    Self::Heart => line(&[
-                        (0.5, 0.88),
-                        (0.12, 0.49),
-                        (0.08, 0.29),
-                        (0.22, 0.15),
-                        (0.39, 0.15),
-                        (0.5, 0.3),
-                        (0.61, 0.15),
-                        (0.78, 0.15),
-                        (0.92, 0.29),
-                        (0.88, 0.49),
-                        (0.5, 0.88),
-                    ]),
-                    Self::Library | Self::Characters => unreachable!(),
-                }
-            }),
-        }
+    if let Some(mut icon) = ui.text_mut(icon) {
+        icon.style.color = if active { theme::accent() } else { color };
     }
 }
 
-pub(super) fn draw_spinner(ui: &mut Ui, node: NodeId, color: Color) {
-    draw_glyph(ui, node, color, |p| {
-        let p = p - Vec2::splat(0.5);
-        let end = Vec2::new(0.23, 0.23);
-        let length = |v: Vec2| v.x().hypot(v.y());
-        if p.x() > p.y().abs() {
-            length(p - end).min(length(p - Vec2::new(end.x(), -end.y())))
-        } else {
-            (length(p) - length(end)).abs()
-        }
-    });
-}
-
-fn draw_glyph(ui: &mut Ui, node: NodeId, color: Color, distance: impl Fn(Vec2) -> f32) {
-    const SIDE: usize = 34;
-    let [r, g, b, a] = color.get_color();
-    let rgb = [r, g, b].map(|v| (v * 255.0).round() as u8);
-    let mut rgba = Vec::with_capacity(SIDE * SIDE * 4);
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let p = Vec2::new(
-                (x as f32 + 0.5) / SIDE as f32,
-                (y as f32 + 0.5) / SIDE as f32,
-            );
-            let d = distance(p);
-            let coverage = (0.5 + (0.75 / 17.0 - d) * SIDE as f32).clamp(0.0, 1.0);
-            rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], (a * coverage * 255.0).round() as u8]);
-        }
-    }
-    ui.load_texture(node, rgba, SIDE as u32, SIDE as u32);
-}
-
-fn stroke(p: Vec2, points: &[(f32, f32)]) -> f32 {
-    points
-        .windows(2)
-        .map(|pair| {
-            let from = Vec2::new(pair[0].0, pair[0].1);
-            let v = Vec2::new(pair[1].0, pair[1].1) - from;
-            let d = p - from;
-            let fraction =
-                ((d.x() * v.x() + d.y() * v.y()) / (v.x() * v.x() + v.y() * v.y())).clamp(0.0, 1.0);
-            let delta = d - v * fraction;
-            delta.x().hypot(delta.y())
-        })
-        .fold(f32::INFINITY, f32::min)
-}
-
-fn bell_distance(p: Vec2) -> f32 {
-    stroke(
-        p,
-        &[
-            (0.17, 0.72),
-            (0.27, 0.59),
-            (0.29, 0.34),
-            (0.35, 0.23),
-            (0.50, 0.17),
-            (0.65, 0.23),
-            (0.71, 0.34),
-            (0.73, 0.59),
-            (0.83, 0.72),
-            (0.17, 0.72),
-        ],
-    )
-    .min(stroke(p, &[(0.42, 0.85), (0.50, 0.89), (0.58, 0.85)]))
-}
-
-fn distance(route: Route, p: Vec2) -> f32 {
-    let line = |points: &[(f32, f32)]| stroke(p, points);
-    let circle = |x: f32, y: f32, radius: f32| ((p.x() - x).hypot(p.y() - y) - radius).abs();
+pub(super) fn route_icon(route: Route) -> Icon {
     match route {
-        Route::Home => line(&[(0.1, 0.43), (0.5, 0.1), (0.9, 0.43)]).min(line(&[
-            (0.23, 0.38),
-            (0.23, 0.88),
-            (0.43, 0.88),
-            (0.43, 0.63),
-            (0.63, 0.63),
-            (0.63, 0.88),
-            (0.8, 0.88),
-            (0.8, 0.38),
-        ])),
-        Route::Discover => circle(0.5, 0.5, 0.42).min(line(&[
-            (0.65, 0.28),
-            (0.56, 0.58),
-            (0.3, 0.72),
-            (0.43, 0.42),
-            (0.65, 0.28),
-        ])),
-        Route::Search => circle(0.43, 0.43, 0.29).min(line(&[(0.65, 0.65), (0.9, 0.9)])),
-        Route::Calendar => line(&[
-            (0.14, 0.25),
-            (0.86, 0.25),
-            (0.86, 0.84),
-            (0.14, 0.84),
-            (0.14, 0.25),
-        ])
-        .min(line(&[(0.14, 0.43), (0.86, 0.43)]))
-        .min(line(&[(0.34, 0.13), (0.34, 0.31)]))
-        .min(line(&[(0.66, 0.13), (0.66, 0.31)])),
-        Route::Characters => circle(0.38, 0.29, 0.16)
-            .min(line(&[
-                (0.08, 0.86),
-                (0.11, 0.65),
-                (0.25, 0.55),
-                (0.51, 0.55),
-                (0.65, 0.65),
-                (0.68, 0.86),
-            ]))
-            .min(line(&[(0.7, 0.2), (0.83, 0.29), (0.79, 0.43)]))
-            .min(line(&[(0.77, 0.58), (0.9, 0.68), (0.93, 0.86)])),
-        Route::Statistics => [(0.2, 0.58), (0.5, 0.22), (0.8, 0.4)]
-            .into_iter()
-            .map(|(x, top)| line(&[(x, 0.86), (x, top)]))
-            .fold(f32::INFINITY, f32::min),
-        Route::Settings => (0..8).fold(circle(0.5, 0.5, 0.25), |d, spoke| {
-            let (s, c) = (spoke as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-            d.min(line(&[
-                (0.5 + 0.31 * c, 0.5 + 0.31 * s),
-                (0.5 + 0.46 * c, 0.5 + 0.46 * s),
-            ]))
-        }),
-        Route::Account => circle(0.5, 0.3, 0.2).min(line(&[
-            (0.12, 0.9),
-            (0.15, 0.7),
-            (0.33, 0.59),
-            (0.67, 0.59),
-            (0.85, 0.7),
-            (0.88, 0.9),
-        ])),
-        _ => line(&[
-            (0.15, 0.15),
-            (0.15, 0.86),
-            (0.35, 0.86),
-            (0.35, 0.15),
-            (0.15, 0.15),
-        ])
-        .min(line(&[(0.49, 0.15), (0.49, 0.86)]))
-        .min(line(&[(0.65, 0.2), (0.85, 0.85)])),
+        Route::Home => Icon::House,
+        Route::Discover => Icon::Globe,
+        Route::Search => Icon::Search,
+        Route::Calendar => Icon::Calendar,
+        Route::Library => Icon::Bookmark,
+        Route::ManualLibrary => Icon::FolderOpen,
+        Route::Characters => Icon::Users,
+        Route::Studios | Route::Studio(_) => Icon::Building,
+        Route::Statistics => Icon::ChartColumn,
+        Route::Account => Icon::User,
+        Route::Settings => Icon::Settings,
+        Route::Detail(_) => Icon::Info,
+        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => Icon::FileText,
     }
 }
 

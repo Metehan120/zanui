@@ -7,7 +7,7 @@ use std::{
 use yoru::{
     NodeId, TaskId, Ui,
     raw_elements::frame::Frame,
-    utils::{Color, Cursor, Ease, Font, Size, Vec2, Wrap},
+    utils::{Color, Cursor, Ease, Font, Icon, Size},
     widgets::{Button as NativeButton, ButtonHandle as NativeHandle, ButtonStyle},
 };
 use zanui::backend::settings::MotionPreference;
@@ -44,6 +44,12 @@ impl Button {
 
     pub(super) fn style(mut self, style: ButtonStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    /// An icon before the label, or alone when the label is empty.
+    pub(super) fn icon(mut self, icon: Icon) -> Self {
+        self.native = self.native.icon(icon);
         self
     }
 
@@ -86,11 +92,11 @@ impl Button {
     }
 }
 
-/// The legacy 38 px action, with a 16 px icon, 7 px gap and 14.5 px insets.
+/// A 38 px action with an icon before its label, as wide as the label needs.
 pub(super) fn detail_action(
     ui: &mut Ui,
     label: &str,
-    icon: super::chrome::DetailIcon,
+    icon: Icon,
     emphasis: bool,
     enabled: bool,
 ) -> ButtonHandle {
@@ -103,29 +109,10 @@ pub(super) fn detail_action(
     } else {
         theme::glass_button()
     };
-    let ink = if enabled {
-        style.text
-    } else {
-        theme::disabled_button(style).text
-    };
-    let button = Button::new("", width + 52.0, theme::ACTION_HEIGHT).style(style);
-    let button = if enabled { button } else { button.disabled() }.build(ui);
-    ui.child_of(button.root, |ui| {
-        let symbol = ui.frame(
-            Frame::new(Size::Px(16.0), Size::Px(16.0), super::CLEAR).at(Vec2::new(14.5, 11.0)),
-        );
-        icon.draw(ui, symbol, ink);
-        theme::text(label)
-            .font_size(13.0)
-            .color(ink)
-            .width(Size::Px(width + 2.0))
-            .height(Size::Px(19.0))
-            .at(Vec2::new(37.5, 9.5))
-            .wrap(Wrap::None)
-            .selectable(false)
-            .build(ui);
-    });
-    button
+    let button = Button::new(label, width + 52.0, theme::ACTION_HEIGHT)
+        .icon(icon)
+        .style(style);
+    if enabled { button } else { button.disabled() }.build(ui)
 }
 
 #[derive(Clone, Copy)]
@@ -136,6 +123,10 @@ pub(super) struct ButtonHandle {
 }
 
 impl ButtonHandle {
+    pub(super) fn set_icon(self, ui: &mut Ui, icon: Icon) {
+        self.native.set_icon(ui, icon);
+    }
+
     pub(super) fn set_text(self, ui: &mut Ui, text: &str) {
         self.native.set_text(ui, text);
     }

@@ -6,6 +6,7 @@ ZanUI's own code is licensed under the [MIT License](LICENSE). Third-party code,
 
 - **ZanUI Fallback** — Adobe, SIL Open Font License 1.1. See the [copyright notice and license](font/ZanUIFallback-OFL.txt).
 - **egui default fonts** (`epaint_default_fonts` 0.38.0) — see the notices for [Hack](docs/licenses/epaint-Hack-Regular.txt), [Ubuntu Light](docs/licenses/epaint-Ubuntu-Light-UFL.txt), [egui icons](docs/licenses/epaint-egui-icons.txt), and [Emoji Icon Font](docs/licenses/epaint-emoji-icon-font-MIT.txt). Builds enabling egui’s monochrome emoji fonts also include [Noto Emoji](docs/licenses/epaint-NotoEmoji-OFL.txt).
+- **Yoru icons** (bundled with the default Yoru frontend) — a subset of Lucide 1.96.0, ISC and MIT. See the [notices](docs/licenses/lucide-icons.txt).
 
 ## Selected dependencies
 

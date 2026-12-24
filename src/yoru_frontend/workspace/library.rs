@@ -6,10 +6,7 @@ mod search;
 
 use crate::yoru_frontend::{action_button, i18n::tr};
 
-use crate::yoru_frontend::{
-    chrome::DetailIcon,
-    controls::{Button, detail_action},
-};
+use crate::yoru_frontend::controls::{Button, detail_action};
 
 use super::{Context, LIBRARY_IO, Route, action, label, row, storage_task};
 use std::{
@@ -20,7 +17,7 @@ use yoru::{
     NodeId, Ui,
     layout::StackLayout,
     raw_elements::frame::Frame,
-    utils::{Color, Size, Vec2},
+    utils::{Color, Icon, Size, Vec2},
     widgets::{Panel, ScrollAreaHandle},
 };
 use zanui::backend::{
@@ -158,7 +155,8 @@ fn mount_sync(ui: &mut Ui, screen: &Screen) {
                     .build(ui);
                 let host = screen.cx.modals.clone();
                 let click = start.clone();
-                let menu = Button::new("▾", MENU_WIDTH, theme::ACTION_HEIGHT)
+                let menu = Button::new("", MENU_WIDTH, theme::ACTION_HEIGHT)
+                    .icon(Icon::ChevronDown)
                     .style(theme::button())
                     .build(ui);
                 menu.set_on_click(ui, move |ui| {
@@ -488,7 +486,7 @@ fn detail_edit(
             let button = detail_action(
                 ui,
                 tr("editor_edit_library_entry"),
-                DetailIcon::Library,
+                Icon::Pencil,
                 !manga,
                 true,
             );
@@ -505,7 +503,7 @@ fn detail_edit(
                     tr("favorite")
                 };
                 let change = detail_change(cx, controls, page, id);
-                detail_action(ui, label, DetailIcon::Heart, false, true)
+                detail_action(ui, label, Icon::Heart, false, true)
                     .set_on_click(ui, move |ui| change(ui, DetailEdit::Favorite));
             }
         },
@@ -808,7 +806,7 @@ pub(super) fn mount_detail_add(
         controls = Some(ui.stack(
             StackLayout::vertical(Size::Auto, Size::Auto).gap(6.0),
             |ui| {
-                detail_action(ui, tr("add_to_my_library"), DetailIcon::Plus, false, false);
+                detail_action(ui, tr("add_to_my_library"), Icon::Plus, false, false);
             },
         ));
     });
@@ -857,13 +855,14 @@ fn detail_add(ui: &mut Ui, cx: &Context, controls: DetailControls, page: &Rc<Ani
             primary = Some(detail_action(
                 ui,
                 tr("add_to_my_library"),
-                DetailIcon::Plus,
+                Icon::Plus,
                 page.media_type != Some(MediaKind::Manga),
                 true,
             ));
             if mode.is_some() {
                 alternatives = Some(
-                    Button::new("▾", 28.0, 38.0)
+                    Button::new("", 28.0, 38.0)
+                        .icon(Icon::ChevronDown)
                         .style(theme::glass_button())
                         .build(ui),
                 );

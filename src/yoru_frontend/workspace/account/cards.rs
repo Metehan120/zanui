@@ -81,9 +81,7 @@ pub(super) fn signed_out(ui: &mut Ui, screen: &Screen) {
                     ),
                 ] {
                     row(ui, |ui| {
-                        let icon =
-                            ui.frame(Frame::new(Size::Px(18.0), Size::Px(20.0), transparent()));
-                        chrome::draw_icon(ui, icon, route, theme::accent());
+                        theme::icon(chrome::route_icon(route), 18.0, theme::accent()).build(ui);
                         column(ui, |ui| {
                             styled_text_block(ui, tr(title), 14.0, |text| text.bold());
                             summary(ui, tr(detail));

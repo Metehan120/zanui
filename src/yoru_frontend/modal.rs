@@ -9,7 +9,7 @@ use yoru::{
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
     states::SharedState,
-    utils::{Area, Color, Size, Vec2},
+    utils::{Area, Color, Icon, Size, Vec2},
     widgets::{
         ButtonStyle, DropdownHandle, Menu, MenuHandle, MenuStyle, Modal, ModalHandle, ModalStyle,
         ScrollArea, ScrollAreaHandle,
@@ -25,6 +25,8 @@ const MARGIN: f32 = 12.0;
 const DANGER: Color = Color::rgb(245, 115, 115);
 /// Where a fitted panel waits, laid out but out of sight, until it has been measured.
 const PARKED: Vec2 = Vec2::new(-20000.0, -20000.0);
+/// Keeps content clear of the scrollbar, which Yoru draws over the last 8 px.
+const GUTTER: f32 = 12.0;
 const SCRIM: Color = Color::rgba(0, 0, 0, 96);
 // Above page motion, below the dropdowns that dialogs can open.
 const LAYER: u16 = 96;
@@ -404,16 +406,13 @@ impl Host {
                                     .selectable(false)
                                     .build(ui);
                                 let host = self.clone();
-                                Button::new(
-                                    if palette { "Esc" } else { "×" },
-                                    if palette { 40.0 } else { 28.0 },
-                                    30.0,
-                                )
-                                .style(if palette {
-                                    theme::button()
+                                if palette {
+                                    Button::new("Esc", 40.0, 30.0).style(theme::button())
                                 } else {
-                                    close_style()
-                                })
+                                    Button::new("", 28.0, 30.0)
+                                        .icon(Icon::X)
+                                        .style(close_style())
+                                }
                                 .on_click(move |ui| host.cancel(ui))
                                 .build(ui);
                             },
@@ -429,13 +428,8 @@ impl Host {
                     };
                     let body = ScrollArea::new(Size::Fill, Size::Fill)
                         .padding(Padding {
-                            right: if palette {
-                                4.0
-                            } else if menu || fit {
-                                0.0
-                            } else {
-                                12.0
-                            },
+                            // Fitted panels get theirs once they turn out to scroll.
+                            right: if fit { 0.0 } else { GUTTER },
                             ..Padding::ZERO
                         })
                         .gap(if palette || menu { 4.0 } else { 8.0 })
@@ -471,7 +465,9 @@ impl Host {
         });
         let mut dialog = dialog.expect("modal card exists");
         let body = dialog.body.root;
+        let content = dialog.body.content;
         let mut fitted = size.y();
+        let mut gutter = !fit;
         dialog.layout = Some(ui.add_on_layout(move |ui| {
             let window = ui.window_size();
             let measured = if fit {
@@ -482,13 +478,14 @@ impl Host {
             let Some(mut panel) = ui.frame_mut(panel) else {
                 return;
             };
+            let mut needed = 0.0;
             if let Some(body) = measured
                 && body.size.y() > 0.0
                 && body.content.y() > 0.0
             {
                 let max = if menu { window.y() * 0.9 } else { size.y() };
-                let want = (panel.geometry.size.y() - body.size.y() + body.content.y())
-                    .clamp(1.0, max.max(1.0));
+                needed = panel.geometry.size.y() - body.size.y() + body.content.y();
+                let want = needed.clamp(1.0, max.max(1.0));
                 if (want - fitted).abs() > 0.5 {
                     fitted = want;
                 }
@@ -502,6 +499,14 @@ impl Host {
             }
             if !native && panel.geometry.offset != area.pos {
                 panel.geometry.offset = area.pos;
+            }
+            drop(panel);
+            // Never taken back: the narrower content could fit again and flip between the two.
+            if !gutter && needed > area.size.y() + 0.5 {
+                gutter = true;
+                if let Some(mut content) = ui.stack_mut(content) {
+                    content.padding.right = GUTTER;
+                }
             }
         }));
         *self.active.borrow_mut() = Some(dialog.clone());
@@ -546,13 +551,13 @@ pub(super) fn opaque_surface() -> Color {
     Color::rgb(byte(r), byte(g), byte(b))
 }
 
-pub(super) fn close_style() -> ButtonStyle {
+fn close_style() -> ButtonStyle {
     ButtonStyle {
         background: CLEAR,
         hover: theme::alpha(theme::accent(), 25),
         text: theme::muted(),
         border_width: 0.0,
-        font_size: 21.0,
+        font_size: 14.0,
         ..theme::button()
     }
 }

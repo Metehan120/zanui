@@ -5,7 +5,7 @@ use yoru::{
     NodeId, Ui,
     layout::{Align, Axis, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Color, Corners, Cursor, Font, Size, TextAlign, Vec2},
+    utils::{Color, Corners, Cursor, Font, Icon, Size, TextAlign, Vec2},
 };
 use zanui::backend::cache::{AnimePage, MediaKind, Season, Status};
 
@@ -468,10 +468,9 @@ fn external_links(ui: &mut Ui, cx: &Context, page: &AnimePage) {
     let width = text_width(ui, caption, 12.0);
     let row = ui.frame(Frame::new(Size::Px(width + 17.0), Size::Px(20.0), CLEAR));
     ui.child_of(row, |ui| {
-        let icon = ui.frame(
-            Frame::new(Size::Px(12.0), Size::Px(12.0), CLEAR).at(Vec2::new(width + 3.0, 3.0)),
-        );
-        chrome::DetailIcon::External.draw(ui, icon, accent());
+        theme::icon(Icon::ExternalLink, 12.0, accent())
+            .at(Vec2::new(width + 3.0, 3.0))
+            .build(ui);
         let node = theme::text(caption)
             .width(Size::Px(width + 17.0))
             .font_size(12.0)

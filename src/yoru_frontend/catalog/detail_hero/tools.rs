@@ -2,14 +2,12 @@ use yoru::{
     NodeId, Ui,
     layout::StackLayout,
     raw_elements::frame::Frame,
-    utils::{Size, Vec2},
+    utils::{Icon, Size, Vec2},
 };
 use zanui::backend::cache::{AnimePage, MediaKind};
 
 use super::super::{Context, Route, slot};
-use crate::yoru_frontend::{
-    CLEAR, chrome::DetailIcon, controls::detail_action, i18n::tr, people, workspace,
-};
+use crate::yoru_frontend::{CLEAR, controls::detail_action, i18n::tr, people, workspace};
 
 mod staff;
 
@@ -99,23 +97,11 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Too
                 library = Some(lib);
                 actions.push(lib);
                 let cast = cx.clone();
-                let action = detail_action(
-                    ui,
-                    tr("meet_the_characters"),
-                    DetailIcon::Characters,
-                    false,
-                    true,
-                );
+                let action = detail_action(ui, tr("meet_the_characters"), Icon::Users, false, true);
                 action.set_on_click(ui, move |ui| people::open_cast(ui, &cast, id));
                 actions.push(action.root);
                 let staff = cx.clone();
-                let action = detail_action(
-                    ui,
-                    tr("view_staff_info"),
-                    DetailIcon::Characters,
-                    false,
-                    true,
-                );
+                let action = detail_action(ui, tr("view_staff_info"), Icon::Users, false, true);
                 action.set_on_click(ui, move |ui| staff::open(ui, &staff, id));
                 actions.push(action.root);
             });
@@ -133,7 +119,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Too
 }
 
 fn read_menu(ui: &mut Ui, cx: &Context, id: u32) -> NodeId {
-    let button = detail_action(ui, tr("read_manga"), DetailIcon::Library, true, true);
+    let button = detail_action(ui, tr("read_manga"), Icon::FileText, true, true);
     let cx = cx.clone();
     button.set_on_click(ui, move |ui| {
         let width = ui

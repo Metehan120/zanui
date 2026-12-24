@@ -10,7 +10,7 @@ use yoru::{
     NodeId, TaskId, Ui,
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Color, Cursor, Ease, Size, Vec2},
+    utils::{Color, Cursor, Ease, Icon, Size, Vec2},
     widgets::{ButtonStyle, ScrollArea},
 };
 use zanui::backend::{
@@ -360,7 +360,10 @@ impl Shelf {
                             .build(ui);
                     },
                 );
-                arrows = Some([shelf_button(ui, "‹"), shelf_button(ui, "›")]);
+                arrows = Some([
+                    shelf_button(ui, Icon::ChevronLeft),
+                    shelf_button(ui, Icon::ChevronRight),
+                ]);
                 let cx = cx.clone();
                 let mut view_all = view_all;
                 Button::new(tr("view_all"), 70.0, 36.0)
@@ -677,7 +680,7 @@ fn link_style() -> ButtonStyle {
 
 fn arrow_style(enabled: bool) -> ButtonStyle {
     let style = ButtonStyle {
-        font_size: 22.0,
+        font_size: 15.0,
         ..theme::button()
     };
     if enabled {
@@ -687,8 +690,9 @@ fn arrow_style(enabled: bool) -> ButtonStyle {
     }
 }
 
-fn shelf_button(ui: &mut Ui, text: &str) -> ButtonHandle {
-    let button = Button::new(text, 36.0, 36.0)
+fn shelf_button(ui: &mut Ui, icon: Icon) -> ButtonHandle {
+    let button = Button::new("", 36.0, 36.0)
+        .icon(icon)
         .style(arrow_style(false))
         .build(ui);
     button.change_cursor(ui, Cursor::Normal);
@@ -982,12 +986,13 @@ impl Spotlight {
                     return;
                 }
                 let style = ButtonStyle {
-                    font_size: 22.0,
+                    font_size: 14.0,
                     text: theme::muted(),
                     ..link_style()
                 };
                 let view = self.clone();
-                Button::new("‹", 28.0, 28.0)
+                Button::new("", 28.0, 28.0)
+                    .icon(Icon::ChevronLeft)
                     .style(style)
                     .on_click(move |ui| view.select(ui, (active + count - 1) % count))
                     .build(ui);
@@ -1013,7 +1018,8 @@ impl Spotlight {
                     });
                 }
                 let view = self.clone();
-                Button::new("›", 28.0, 28.0)
+                Button::new("", 28.0, 28.0)
+                    .icon(Icon::ChevronRight)
                     .style(style)
                     .on_click(move |ui| view.select(ui, (active + 1) % count))
                     .build(ui);

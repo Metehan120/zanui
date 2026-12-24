@@ -27,7 +27,7 @@ use yoru::{
     layout::{Axis, StackLayout},
     raw_elements::frame::Frame,
     states::{SharedState, StateId},
-    utils::{Color, Size, Vec2},
+    utils::{Color, Icon, Size, Vec2},
     widgets::{
         DropdownHandle, Panel, ScrollAreaHandle, Slider, SliderHandle, SliderStyle, Text,
         TooltipHandle,
@@ -50,7 +50,7 @@ use store::{Fit, Media, Preference, Preferences, ProgressFailures, Save};
 const SWIPE: f32 = 60.0;
 const STEP_WIDTH: f32 = 86.0;
 const PAGE_WIDTH: f32 = 120.0;
-const CLEAR: Color = Color::rgba(0, 0, 0, 0);
+const CLEAR: Color = Color::TRANSPARENT;
 /// How long the cursor rests before the fullscreen controls hide.
 const IDLE_HIDE: Duration = Duration::from_secs(3);
 
@@ -513,14 +513,15 @@ impl Reader {
                 panel.geometry.layer = 4;
                 panel.visible = false;
             }
-            let glass = |ui: &mut Ui, text: &str, right: bool| {
+            let glass = |ui: &mut Ui, icon: Icon, right: bool| {
                 let mut frame = Frame::new(Size::Px(32.0), Size::Px(44.0), CLEAR);
                 frame.geometry.layer = 3;
                 frame.visible = false;
                 let node = ui.frame(frame);
                 ui.child_of(node, |ui| {
                     let r = reader.clone();
-                    let button = crate::yoru_frontend::controls::Button::new(text, 32.0, 44.0)
+                    let button = crate::yoru_frontend::controls::Button::new("", 32.0, 44.0)
+                        .icon(icon)
                         .style(theme::glass_button())
                         .on_click(move |ui| r.step_toward(ui, right))
                         .build(ui);
@@ -528,7 +529,10 @@ impl Reader {
                 });
                 node
             };
-            side = [glass(ui, "‹", false), glass(ui, "›", true)];
+            side = [
+                glass(ui, Icon::ChevronLeft, false),
+                glass(ui, Icon::ChevronRight, true),
+            ];
             let step = |ui: &mut Ui, right: bool| {
                 let mut frame = Frame::new(Size::Auto, Size::Auto, CLEAR);
                 frame.geometry.layer = 3;

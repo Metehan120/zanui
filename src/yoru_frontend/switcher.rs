@@ -8,7 +8,7 @@ use yoru::{
     input::{ElementState, Key, NamedKey},
     layout::{Align, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Color, Cursor, Size, Vec2, Wrap},
+    utils::{Color, Cursor, Icon, Size, Vec2, Wrap},
     widgets::{ScrollAreaHandle, TextInputHandle, TextInputStyle},
 };
 use zanui::backend::{
@@ -750,8 +750,7 @@ fn build_row(
                 .gap(9.0)
                 .align(Align::Center),
             |ui| {
-                let icon = ui.frame(Frame::new(Size::Px(15.0), Size::Px(15.0), CLEAR));
-                chrome::draw_icon(ui, icon, destination.icon(), theme::muted());
+                theme::icon(chrome::route_icon(destination.icon()), 15.0, theme::muted()).build(ui);
                 theme::text(text)
                     .width(Size::Fill)
                     .font_size(13.0)
@@ -759,12 +758,8 @@ fn build_row(
                     .ellipsis()
                     .selectable(false)
                     .build(ui);
-                marker = theme::text("›")
-                    .width(Size::Px(10.0))
-                    .font_size(18.0)
-                    .color(if active { theme::accent() } else { CLEAR })
-                    .selectable(false)
-                    .build(ui);
+                let color = if active { theme::accent() } else { CLEAR };
+                marker = theme::icon(Icon::ChevronRight, 14.0, color).build(ui);
             },
         );
     });

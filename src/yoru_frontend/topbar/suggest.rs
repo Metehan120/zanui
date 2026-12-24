@@ -156,6 +156,8 @@ struct Current {
     revision: u64,
     since: Instant,
     local: Option<Local>,
+    /// The cache changed after `local` was ranked. It stays up until it is ranked again.
+    stale: bool,
 }
 
 pub(in crate::yoru_frontend) struct OnlineEntry {
@@ -181,9 +183,59 @@ impl Lookup {
     }
 
     pub(in crate::yoru_frontend) fn matches(&self, draft: &Draft) -> bool {
-        self.current.as_ref().is_some_and(|current| {
-            current.draft == *draft && current.revision == title_index::revision()
-        })
+        self.current
+            .as_ref()
+            .is_some_and(|current| current.draft == *draft)
+    }
+
+    /// Whether results for the current draft may still arrive, so an open list of earlier ones
+    /// should not close yet.
+    pub(super) fn pending(&self, shown: &[String]) -> bool {
+        let Some(current) = &self.current else {
+            return false;
+        };
+        if current.local.is_none() {
+            return true;
+        }
+        // AniList takes longer, so only keep titles that still fit what is typed.
+        let query = current.draft.query.to_lowercase();
+        self.wants_online(current, Instant::now())
+            && shown
+                .iter()
+                .any(|title| title.to_lowercase().contains(&query))
+    }
+
+    fn wants_online(&self, current: &Current, now: Instant) -> bool {
+        current
+            .local
+            .as_ref()
+            .is_some_and(|local| !local.exact && local.rows.is_empty())
+            && (3..=80).contains(&current.draft.query.chars().take(81).count())
+            && !self
+                .online
+                .iter()
+                .any(|entry| entry.draft == current.draft && entry.expires > now)
+    }
+
+    fn begin(&mut self, draft: &Draft, revision: u64, now: Instant) {
+        match &mut self.current {
+            Some(current) if current.draft == *draft => {
+                if current.revision != revision {
+                    current.revision = revision;
+                    current.since = now;
+                    current.stale = true;
+                }
+            }
+            current => {
+                *current = Some(Current {
+                    draft: draft.clone(),
+                    revision,
+                    since: now,
+                    local: None,
+                    stale: false,
+                });
+            }
+        }
     }
 
     pub(in crate::yoru_frontend) fn rows(&self) -> Option<(Source, &[String])> {
@@ -233,36 +285,16 @@ impl Lookup {
     ) {
         let revision = title_index::revision();
         let now = Instant::now();
-        if self
-            .current
-            .as_ref()
-            .is_none_or(|current| current.draft != draft || current.revision != revision)
-        {
-            self.current = Some(Current {
-                draft: draft.clone(),
-                revision,
-                since: now,
-                local: None,
-            });
-        }
+        self.begin(&draft, revision, now);
         let current = self.current.as_ref().unwrap();
-        let deadline = if current.local.is_none() {
+        let rank_cache = current.local.is_none() || current.stale;
+        let deadline = if rank_cache {
             if self.local_in_flight {
                 return;
             }
             current.since + CACHE_DELAY
         } else {
-            let local = current.local.as_ref().unwrap();
-            if !allow_online
-                || local.exact
-                || !local.rows.is_empty()
-                || self.online_in_flight
-                || !(3..=80).contains(&draft.query.chars().take(81).count())
-                || self
-                    .online
-                    .iter()
-                    .any(|entry| entry.draft == draft && entry.expires > now)
-            {
+            if !allow_online || self.online_in_flight || !self.wants_online(current, now) {
                 return;
             }
             self.last_online
@@ -282,7 +314,7 @@ impl Lookup {
             return;
         }
         // `receive` gets called by the UI dispatcher, never by either worker.
-        if current.local.is_none() {
+        if rank_cache {
             self.local_in_flight = true;
             let snapshot = self.snapshot.take();
             cx.task(
@@ -347,6 +379,7 @@ impl Lookup {
                     && current.revision == revision
                 {
                     current.local = Some(local);
+                    current.stale = false;
                 }
             }
             Outcome::Online(entry) => {
@@ -439,6 +472,7 @@ mod tests {
                 revision,
                 since: Instant::now(),
                 local: None,
+                stale: false,
             }),
             ..Default::default()
         };
@@ -455,6 +489,39 @@ mod tests {
     }
 
     #[test]
+    fn a_cache_change_keeps_the_rows_until_they_are_ranked_again() {
+        let local = |name: &str| Local {
+            rows: vec![name.into()],
+            ..Default::default()
+        };
+        let search = draft("Frie", MediaKind::Anime);
+        let now = Instant::now();
+        let mut lookup = Lookup::default();
+        lookup.begin(&search, 1, now);
+        lookup.receive(Outcome::Local(search.clone(), 1, None, local("Frieren")));
+
+        // A refresh commits several pages, the second one while the first is being ranked.
+        lookup.begin(&search, 2, now);
+        assert_eq!(lookup.rows().unwrap().1, ["Frieren"]);
+        lookup.begin(&search, 3, now);
+        lookup.receive(Outcome::Local(search.clone(), 2, None, local("Outdated")));
+        assert_eq!(lookup.rows().unwrap().1, ["Frieren"]);
+        assert!(lookup.current.as_ref().unwrap().stale);
+        lookup.receive(Outcome::Local(search.clone(), 3, None, local("Friends")));
+        assert_eq!(lookup.rows().unwrap().1, ["Friends"]);
+        assert!(!lookup.current.as_ref().unwrap().stale);
+
+        // Another query has no rows of its own yet, but the open list can wait for them.
+        let next = draft("Frier", MediaKind::Anime);
+        lookup.begin(&next, 3, now);
+        assert!(lookup.rows().is_none());
+        assert!(lookup.pending(&[]));
+        lookup.receive(Outcome::Local(next, 3, None, Local::default()));
+        assert!(lookup.pending(&["Frieren".into()]));
+        assert!(!lookup.pending(&["Trigun".into()]));
+    }
+
+    #[test]
     fn late_online_results_only_apply_to_the_matching_draft_and_media() {
         let mut lookup = Lookup::default();
         let manga = draft("Trigu", MediaKind::Manga);
@@ -463,6 +530,7 @@ mod tests {
             revision: 0,
             since: Instant::now(),
             local: Some(Local::default()),
+            stale: false,
         });
         lookup.receive(Outcome::Online(OnlineEntry {
             draft: manga.clone(),
