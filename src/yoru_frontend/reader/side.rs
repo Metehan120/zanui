@@ -205,10 +205,9 @@ impl Reader {
             });
         divider(ui);
         if fullscreen {
-            self.button(ui, tr("source"), COLUMN, Self::show_sources);
             self.button(ui, tr("exit_fullscreen"), COLUMN, Self::restore_fullscreen);
+            self.button(ui, tr("source"), COLUMN, Self::show_sources);
         } else {
-            self.button(ui, tr("source"), COLUMN, Self::toggle_sources);
             let _ = self.hinted(
                 ui,
                 tr("fullscreen"),
@@ -216,6 +215,7 @@ impl Reader {
                 tr("expand_reader_to_the_available_viewport"),
                 Self::toggle_fullscreen,
             );
+            self.button(ui, tr("source"), COLUMN, Self::toggle_sources);
         }
         let (selector, page_button, slider, options) = body.expect("reader controls");
         Body {
@@ -264,13 +264,13 @@ impl Reader {
         }
         self.icon(ui, Icon::List, tr("select_chapter"), Self::chapter_dialog);
         ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR));
-        self.icon(ui, Icon::FolderOpen, tr("source"), Self::toggle_sources);
         self.icon(
             ui,
             Icon::Maximize,
             tr("fullscreen"),
             Self::toggle_fullscreen,
         );
+        self.icon(ui, Icon::FolderOpen, tr("source"), Self::toggle_sources);
         count
     }
 
