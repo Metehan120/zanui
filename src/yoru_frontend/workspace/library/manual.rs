@@ -258,7 +258,7 @@ impl Page {
         row(ui, |ui| {
             if entry.is_manga() {
                 let cx = self.screen.cx.clone();
-                let title = tr("read_local_manga");
+                let title = tr("read_manga");
                 modal::primary(title, button_width(ui, title))
                     .on_click(move |ui| cx.navigate(ui, Route::ManualReader(id)))
                     .build(ui);

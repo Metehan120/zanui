@@ -1,38 +1,35 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+//! First-launch setup: three steps beside a small ZanUI that shows each choice right away.
+
+use std::{cell::Cell, rc::Rc};
 
 use yoru::{
     NodeId, Ui,
-    layout::{Align, StackLayout},
+    layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Cursor, Font, Icon, Size, Vec2},
-    widgets::{ButtonStyle, Slider, SliderStyle, Text},
+    utils::{Color, Cursor, Font, Icon, Size, Vec2},
+    widgets::{ButtonStyle, Text},
 };
 use zanui::backend::settings::{
-    INFINITE_CACHE_SIZE_GIB, MIN_CACHE_SIZE_GIB, Settings, SettingsStore, ThemeMode, TitleLanguage,
-    UiLanguage, cache_size_bytes, normalize_cache_size_gib,
+    Accent, Settings, SettingsStore, ThemeMode, ThemePalette, TitleLanguage, UiLanguage,
 };
 
 use super::{
     CLEAR, Context, Route,
     catalog::styled_text_block,
-    controls::{Button, ButtonHandle},
-    i18n, modal, theme,
+    controls::Button,
+    i18n::{self, tr},
+    modal, theme,
 };
 
+/// The choices setup asks for. The rest keeps its default until it is changed in Settings.
 #[derive(Clone, Copy, PartialEq)]
 struct Preferences {
     ui_language: UiLanguage,
     title_language: TitleLanguage,
     theme_mode: ThemeMode,
     custom_theme: bool,
+    accent: Accent,
     enable_hentai: bool,
-    glass_home_page: bool,
-    spotlight_background: bool,
-    glass_tint: bool,
-    cache_size_gib: f64,
 }
 
 impl Preferences {
@@ -42,11 +39,8 @@ impl Preferences {
             title_language: settings.title_language,
             theme_mode: settings.theme_mode,
             custom_theme: settings.custom_theme,
+            accent: settings.look.accent,
             enable_hentai: settings.enable_hentai,
-            glass_home_page: settings.glass_home_page,
-            spotlight_background: settings.use_spotlight_banner_for_home_background,
-            glass_tint: settings.show_glass_background_accent_tint,
-            cache_size_gib: settings.cache_size_gib,
         }
     }
 
@@ -58,19 +52,13 @@ impl Preferences {
                 }
             )+ };
         }
-        update!(ui_language, title_language, enable_hentai, glass_home_page);
-        if self.spotlight_background != initial.spotlight_background {
-            settings.use_spotlight_banner_for_home_background = self.spotlight_background;
-        }
-        if self.glass_tint != initial.glass_tint {
-            settings.show_glass_background_accent_tint = self.glass_tint;
-        }
-        if self.cache_size_gib != initial.cache_size_gib {
-            settings.cache_size_gib = normalize_cache_size_gib(self.cache_size_gib);
-        }
+        update!(ui_language, title_language, enable_hentai);
         if (self.theme_mode, self.custom_theme) != (initial.theme_mode, initial.custom_theme) {
             settings.theme_mode = self.theme_mode;
             settings.custom_theme = self.custom_theme;
+        }
+        if self.accent != initial.accent {
+            settings.look.accent = self.accent;
         }
     }
 }
@@ -97,27 +85,37 @@ struct Wizard {
     initial: Preferences,
     draft: Rc<Cell<Preferences>>,
     reached: Rc<Cell<usize>>,
-    slide: Rc<Cell<usize>>,
+    step: Rc<Cell<Step>>,
+    /// The colors the shell behind this page was drawn in.
+    shell: ThemePalette,
 }
 
+/// The choices beside the preview, which only a window with room for both shows.
+const COLUMN: f32 = 490.0;
+const COLUMN_GAP: f32 = 32.0;
+const PREVIEW: Vec2 = Vec2::new(290.0, 420.0);
+
 /// Call at the end of setup, in place of the initial route mount. The wizard
-/// mounts Home (or opens Account) after the completion write succeeds.
+/// mounts Home after the completion write succeeds.
 pub(super) fn show(ui: &mut Ui, cx: &Context) -> bool {
-    let initial = {
+    let (initial, shell) = {
         let settings = cx.settings.borrow();
         if settings.onboarding_complete {
             return false;
         }
-        Preferences::read(&settings)
+        let shell = theme::resolve(&settings, theme::system_light());
+        (Preferences::read(&settings), shell)
     };
-    Wizard {
+    let wizard = Wizard {
         cx: cx.clone(),
         initial,
         draft: Rc::new(Cell::new(initial)),
         reached: Rc::default(),
-        slide: Rc::default(),
-    }
-    .present(ui, Step::Welcome, None);
+        step: Rc::new(Cell::new(Step::Welcome)),
+        shell,
+    };
+    wizard.present(ui, Step::Welcome, None);
+    wizard.follow_system(ui);
     true
 }
 
@@ -128,25 +126,62 @@ impl Wizard {
         self.draft.set(draft);
     }
 
+    /// Changes a choice and shows what it does right away.
+    fn choose(&self, ui: &mut Ui, step: Step, edit: impl FnOnce(&mut Preferences)) {
+        self.edit(edit);
+        self.preview_choices(ui, self.draft.get());
+        self.present(ui, step, None);
+    }
+
+    /// Takes over the desktop's theme once it is known, and whenever it changes. The shell does so
+    /// on its own, but not while a dialog like this one is open.
+    fn follow_system(&self, ui: &mut Ui) {
+        let wizard = self.clone();
+        let mut drawn = theme::system_light();
+        let hook = Rc::new(Cell::new(None));
+        let own = hook.clone();
+        hook.set(Some(ui.add_on_draw(move |ui| {
+            if wizard.cx.settings.borrow().onboarding_complete {
+                if let Some(hook) = own.take() {
+                    ui.remove_on_draw(hook);
+                }
+                return;
+            }
+            // Drawing the last step again would lose a token that was already pasted.
+            let step = wizard.step.get();
+            if drawn == theme::system_light() || step == Step::Account {
+                return;
+            }
+            drawn = theme::system_light();
+            wizard.choose(ui, step, |_| {});
+        })));
+    }
+
+    /// Puts choices on screen without saving them.
+    fn preview_choices(&self, ui: &mut Ui, choices: Preferences) {
+        let mut settings = self.cx.settings.borrow().clone();
+        choices.write_changes(self.initial, &mut settings);
+        i18n::apply(settings.ui_language);
+        if theme::apply(theme::resolve(&settings, theme::system_light())) {
+            ui.set_scroll_bar_color(theme::scroll_bar());
+        }
+    }
+
     fn present(&self, ui: &mut Ui, step: Step, error: Option<&str>) {
-        // Preview the selected language in the wizard without changing the app's
-        // locale or settings until the completion write succeeds.
-        let draft = self.draft.get();
-        let tr = move |key| i18n::translate(draft.ui_language, key);
+        self.step.set(step);
         let index = step as usize - 1;
         self.reached.set(self.reached.get().max(index));
-        let tall = if step == Step::Welcome { 600.0 } else { 720.0 };
-        let dialog = self.cx.modals.page(ui, 880.0, tall);
+        let dialog = self.cx.modals.page(ui, 880.0, 660.0);
         // Host::cancel checks this for Escape and the backdrop.
         dialog.busy.set(true);
         let saving = Rc::new(Cell::new(false));
-        let inner = dialog.field_width + 12.0;
 
         ui.child_of(dialog.leading.expect("page has a header"), |ui| {
             ui.stack(
-                StackLayout::vertical(Size::Fill, Size::Auto).gap(10.0),
+                StackLayout::vertical(Size::Fill, Size::Auto).gap(14.0),
                 |ui| {
-                    self.header(ui, step, tr);
+                    self.header(ui, step);
+                    ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
                 },
             );
         });
@@ -156,7 +191,11 @@ impl Wizard {
             ui.stack(
                 StackLayout::horizontal(Size::Fill, Size::Auto)
                     .gap(12.0)
-                    .align(Align::Center),
+                    .align(Align::Center)
+                    .padding(Padding {
+                        top: 8.0,
+                        ..Padding::ZERO
+                    }),
                 |ui| {
                     if step != Step::Welcome {
                         let wizard = self.clone();
@@ -171,467 +210,331 @@ impl Wizard {
                             })
                             .build(ui);
                     }
-                    // Left side: the language choice with the step caption under it, as before.
-                    ui.stack(
-                        StackLayout::vertical(Size::Fill, Size::Auto).gap(6.0),
-                        |ui| {
-                            if step == Step::Welcome {
-                                ui.stack(
-                                    StackLayout::horizontal(Size::Fill, Size::Auto)
-                                        .gap(10.0)
-                                        .align(Align::Center),
-                                    |ui| {
-                                        label(ui, tr("interface_language"), 13.0, false);
-                                        let wizard = self.clone();
-                                        chips(
-                                            ui,
-                                            UiLanguage::ALL
-                                                .iter()
-                                                .map(|&l| i18n::language_name(l))
-                                                .collect(),
-                                            UiLanguage::ALL
-                                                .iter()
-                                                .position(|&l| l == draft.ui_language)
-                                                .unwrap_or(0),
-                                            inner,
-                                            move |ui, index| {
-                                                wizard.edit(|draft| {
-                                                    draft.ui_language = UiLanguage::ALL[index]
-                                                });
-                                                wizard.present(ui, Step::Welcome, None);
-                                            },
-                                        );
-                                    },
-                                );
-                            }
-                            ui.stack(
-                                StackLayout::horizontal(Size::Fill, Size::Auto)
-                                    .gap(12.0)
-                                    .align(Align::Center),
-                                |ui| {
-                                    status = label(
-                                        ui,
-                                        &if step == Step::Account {
-                                            String::new()
-                                        } else {
-                                            tr("step_current_of_3")
-                                                .replace("{current}", &(step as u8).to_string())
-                                        },
-                                        12.0,
-                                        false,
-                                    );
-                                    if step == Step::Welcome && inner > 500.0 {
-                                        label(
-                                            ui,
-                                            tr("local_first_no_account_required"),
-                                            12.0,
-                                            false,
-                                        );
-                                    }
-                                },
-                            );
-                        },
-                    );
-                    if step != Step::Account {
-                        let wizard = self.clone();
-                        let next = STEPS[index + 1];
-                        modal::primary(tr("text_continue"), 160.0)
-                            .on_click(move |ui| wizard.present(ui, next, None))
+                    ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |ui| {
+                        let note = match step {
+                            Step::Welcome => tr("local_first_no_account_required"),
+                            Step::Preferences => tr("you_can_change_these_later_in_settings"),
+                            Step::Account => "",
+                        };
+                        status = theme::text(note)
+                            .font_size(12.0)
+                            .color(theme::muted())
+                            .width(Size::Fill)
+                            .selectable(false)
                             .build(ui);
-                    } else {
-                        let wizard = self.clone();
+                    });
+                    let wizard = self.clone();
+                    if step == Step::Account {
                         let saving = saving.clone();
                         let scope = dialog.body.root;
                         modal::primary(tr("continue_locally"), 180.0)
-                            .on_click(move |ui| wizard.finish(ui, scope, status, &saving, false))
+                            .on_click(move |ui| wizard.finish(ui, scope, status, &saving))
+                            .build(ui);
+                    } else {
+                        let next = STEPS[index + 1];
+                        modal::primary(tr("text_continue"), 160.0)
+                            .on_click(move |ui| wizard.present(ui, next, None))
                             .build(ui);
                     }
                 },
             );
         });
 
-        dialog.body.add(ui, |ui| match step {
-            Step::Welcome => self.intro(ui, inner, draft.ui_language),
-            Step::Preferences => self.preferences(ui, draft, inner),
-            Step::Account => {
-                eyebrow(ui, tr("account_view_your_list_your_way"));
-                styled_text_block(ui, tr("connect_anilist_optional"), 19.0, |text| text.bold());
-                paragraph(ui, tr("keep_your_anime_and_manga_lists_in"));
-                if let Some(error) = error {
-                    paragraph(ui, &format!("{}: {error}", tr("settings")));
-                }
-                let wizard = self.clone();
-                let saving = saving.clone();
-                let scope = dialog.body.root;
-                panel(ui, 14.0, |ui| {
-                    section(ui, tr("connect_to_anilist"));
-                    styled_text_block(
-                        ui,
-                        tr("bring_your_anime_and_manga_lists_together"),
-                        12.0,
-                        |text| text.color(theme::muted()),
+        let scope = dialog.body.root;
+        dialog.body.add(ui, |ui| {
+            ui.stack(
+                StackLayout::horizontal(Size::Fill, Size::Auto)
+                    .gap(COLUMN_GAP)
+                    .padding(Padding {
+                        top: 10.0,
+                        ..Padding::ZERO
+                    }),
+                |ui| {
+                    ui.stack(
+                        StackLayout::vertical(Size::Fill, Size::Auto).gap(18.0),
+                        |ui| match step {
+                            Step::Welcome => self.intro(ui),
+                            Step::Preferences => self.preferences(ui),
+                            Step::Account => self.account(ui, scope, status, &saving, error),
+                        },
                     );
-                    ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
-                    section(ui, tr("text_1_authorize_in_your_browser_2_paste"));
-                    let cx = wizard.cx.clone();
-                    super::workspace::embedded_sign_in(ui, &cx.clone(), move |ui| {
-                        let (wizard, saving, cx) = (wizard.clone(), saving.clone(), cx.clone());
-                        cx.clone().task(
-                            ui,
-                            scope,
-                            super::workspace::account_viewer(),
-                            move |ui, viewer| {
-                                if let Some(viewer) = viewer {
-                                    super::chrome::set_profile(
-                                        ui,
-                                        &cx,
-                                        Some(super::workspace::account_profile(&viewer)),
-                                    );
-                                }
-                                wizard.finish(ui, scope, status, &saving, false);
-                            },
-                        );
+                    let preview = preview(ui, self.draft.get().title_language);
+                    let fits = |room: f32| room >= COLUMN + COLUMN_GAP + PREVIEW.x();
+                    if let Some(mut preview) = ui.frame_mut(preview) {
+                        preview.visible = fits(dialog.field_width);
+                    }
+                    ui.on_update(preview, move |ui, preview| {
+                        let room = ui
+                            .frame_mut(scope)
+                            .map_or(0.0, |body| body.geometry.size.x());
+                        // It has no size before the first layout.
+                        if room > 0.0
+                            && let Some(mut preview) = ui.frame_mut(preview)
+                            && preview.visible != fits(room)
+                        {
+                            preview.visible = fits(room);
+                        }
                     });
-                    styled_text_block(
-                        ui,
-                        tr("your_token_is_stored_in_your_system"),
-                        12.0,
-                        |text| text.color(theme::muted()),
-                    );
-                });
-                paragraph(ui, tr("your_preferences_stay_on_this_device_you"));
-            }
+                },
+            );
         });
     }
 
-    /// Brand row, step tabs and the progress bar.
-    fn header(&self, ui: &mut Ui, step: Step, tr: impl Fn(&'static str) -> &'static str + Copy) {
+    /// The name on the left, and the steps, which can be gone back to, on the right.
+    fn header(&self, ui: &mut Ui, step: Step) {
         ui.stack(
             StackLayout::horizontal(Size::Fill, Size::Auto)
-                .gap(8.0)
+                .gap(10.0)
                 .align(Align::Center),
             |ui| {
-                styled_label(ui, "Z", 22.0, true, theme::accent());
-                styled_label(ui, "zanui", 20.0, true, theme::foreground());
-                label(ui, tr("setup"), 13.0, false);
-            },
-        );
-        let index = step as usize - 1;
-        let reached = self.reached.get();
-        ui.stack(
-            StackLayout::horizontal(Size::Fill, Size::Auto).gap(6.0),
-            |ui| {
-                for (position, name) in [tr("welcome"), tr("preferences"), "AniList"]
-                    .into_iter()
-                    .enumerate()
+                badge(ui, 30.0, Vec2::ZERO);
+                theme::text("ZanUI")
+                    .font_size(18.0)
+                    .bold()
+                    .width(Size::Fill)
+                    .selectable(false)
+                    .build(ui);
+                for (target, name) in
+                    STEPS
+                        .into_iter()
+                        .zip([tr("welcome"), tr("preferences"), "AniList"])
                 {
-                    let active = position == index;
-                    let available = position <= reached;
-                    let marker = if position < reached && !active {
-                        "✓".to_owned()
-                    } else {
-                        format!("{:02}", position + 1)
+                    let active = target == step;
+                    let available = target as usize - 1 <= self.reached.get();
+                    let width = ui.text_width(name, 13.0, Font::Default).unwrap_or(80.0) + 28.0;
+                    let mut style = ButtonStyle {
+                        font_size: 13.0,
+                        ..theme::segment(active)
                     };
-                    let caption = format!("{marker}  {name}");
-                    let button_width = ui
-                        .text_width(&caption, 12.0, Font::Default)
-                        .unwrap_or(110.0)
-                        + 28.0;
-                    let style = ButtonStyle {
-                        background: if active {
-                            theme::surface().lerp(theme::accent(), 0.09)
-                        } else {
-                            CLEAR
-                        },
-                        hover: theme::control_hover(),
-                        text: if available {
-                            theme::accent()
-                        } else {
-                            theme::muted()
-                        },
-                        border_color: if active {
-                            theme::alpha(theme::accent(), 70)
-                        } else {
-                            CLEAR
-                        },
-                        border_width: 1.0,
-                        radius: theme::radius(8),
-                        font_size: 12.0,
-                        ..theme::button()
-                    };
-                    let mut button = Button::new(&caption, button_width, 30.0).style(style);
+                    if available && !active {
+                        style.text = theme::foreground();
+                        style.hover = theme::control_hover();
+                    }
+                    let mut button = Button::new(name, width, 32.0).style(style);
                     if available && !active {
                         let wizard = self.clone();
-                        let target = STEPS[position];
                         button = button.on_click(move |ui| wizard.present(ui, target, None));
                     }
                     button.build(ui);
                 }
             },
         );
-        let track = ui.frame(Frame::new(Size::Fill, Size::Px(3.0), theme::border()).radius(2));
-        let mut fill = track;
-        ui.child_of(track, |ui| {
-            fill = ui.frame(Frame::new(Size::Px(1.0), Size::Px(3.0), theme::accent()).radius(2));
-        });
-        let fraction = (index + 1) as f32 / 3.0;
-        ui.on_update(track, move |ui, track| {
-            let Some(total) = ui.frame_mut(track).map(|frame| frame.geometry.size.x()) else {
-                return;
-            };
-            if let Some(mut frame) = ui.frame_mut(fill)
-                && (frame.geometry.size.x() - total * fraction).abs() > 0.5
-            {
-                frame.geometry.set_px(total * fraction, 3.0);
-            }
-        });
     }
 
-    fn intro(&self, ui: &mut Ui, width: f32, language: UiLanguage) {
-        let tr = move |key| i18n::translate(language, key);
-        styled_text_block(ui, tr("your_next_story_starts_here"), 26.0, |text| {
-            text.bold()
-        });
-        paragraph(ui, tr("make_yourself_at_home_let_s_get"));
-        let features = [
-            (
-                Icon::Search,
-                tr("intro_discover"),
-                tr("find_anime_and_manga_to_explore"),
-            ),
-            (
-                Icon::Check,
-                tr("track"),
-                tr("keep_your_library_and_progress_close"),
-            ),
-            (
-                Icon::RefreshCw,
-                tr("sync_optional"),
-                tr("connect_anilist_whenever_you_re_ready"),
-            ),
-        ];
-        let layout = if width < 580.0 {
-            StackLayout::vertical(Size::Fill, Size::Auto).gap(10.0)
-        } else {
-            StackLayout::horizontal(Size::Fill, Size::Auto).gap(16.0)
-        };
-        ui.stack(layout, |ui| {
-            for (icon, name, detail) in features {
-                ui.stack(
-                    StackLayout::horizontal(Size::Fill, Size::Auto).gap(10.0),
-                    |ui| {
-                        theme::icon(icon, 20.0, theme::accent()).build(ui);
-                        ui.stack(
-                            StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
-                            |ui| {
-                                styled_text_block(ui, name, 13.0, |text| text.bold());
-                                styled_text_block(ui, detail, 12.0, |text| {
-                                    text.color(theme::muted())
-                                });
-                            },
-                        );
-                    },
-                );
-            }
-        });
-        let card = ui.frame(
-            Frame::new(
-                Size::Fill,
-                Size::Auto,
-                theme::surface().lerp(theme::accent(), 0.05),
-            )
-            .radius(theme::radius(16))
-            .border(1.0, theme::border()),
+    fn intro(&self, ui: &mut Ui) {
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
+            |ui| {
+                styled_text_block(ui, tr("your_next_story_starts_here"), 32.0, |text| {
+                    text.bold()
+                });
+                styled_text_block(ui, tr("welcome_lead"), 15.0, |text| {
+                    text.color(theme::muted())
+                });
+            },
         );
-        let mut content = card;
-        ui.child_of(card, |ui| {
-            content = ui.stack(
-                StackLayout::vertical(Size::Fill, Size::Auto)
-                    .padding(18.0)
-                    .gap(8.0),
-                |_| {},
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto).gap(14.0),
+            |ui| {
+                for (icon, name, detail) in [
+                    (
+                        Icon::Search,
+                        tr("intro_discover"),
+                        tr("find_anime_and_manga_to_explore"),
+                    ),
+                    (
+                        Icon::Check,
+                        tr("track"),
+                        tr("keep_your_library_and_progress_close"),
+                    ),
+                    (Icon::FileText, tr("read_manga"), tr("welcome_read_hint")),
+                ] {
+                    feature(ui, icon, name, detail);
+                }
+            },
+        );
+        let wizard = self.clone();
+        let chosen = self.draft.get().ui_language;
+        choice(ui, tr("interface_language"), |ui| {
+            chips(
+                ui,
+                UiLanguage::ALL
+                    .iter()
+                    .map(|&language| (language, i18n::language_name(language))),
+                Some(chosen),
+                move |ui, language| {
+                    wizard.choose(ui, Step::Welcome, |draft| draft.ui_language = language)
+                },
             );
         });
-        fill_slide(ui, content, self.slide.clone(), language);
     }
 
-    fn preferences(&self, ui: &mut Ui, draft: Preferences, width: f32) {
-        let tr = move |key| i18n::translate(draft.ui_language, key);
-        let inner = width - 32.0;
-        panel(ui, 16.0, |ui| {
-            eyebrow(ui, tr("your_preferences"));
-            styled_text_block(ui, tr("make_zanui_yours"), 18.0, |text| text.bold());
-            small(ui, tr("you_can_change_these_later_in_settings"));
-            section(ui, tr("theme"));
-            small(ui, tr("follow_your_device_or_choose_light_or"));
-            let modes: Vec<Option<ThemeMode>> = ThemeMode::ALL
+    fn preferences(&self, ui: &mut Ui) {
+        let draft = self.draft.get();
+        styled_text_block(ui, tr("make_zanui_yours"), 26.0, |text| text.bold());
+        choice(ui, tr("theme"), |ui| {
+            let wizard = self.clone();
+            let modes = ThemeMode::ALL
                 .into_iter()
-                .map(Some)
-                .chain(self.initial.custom_theme.then_some(None))
-                .collect();
-            let selected_mode = (!draft.custom_theme).then_some(draft.theme_mode);
-            let labels = modes
-                .iter()
                 .map(|mode| {
-                    tr(match mode {
-                        Some(ThemeMode::System) => "system",
-                        Some(ThemeMode::Light) => "light",
-                        Some(ThemeMode::Dark) => "dark",
-                        None => "custom",
-                    })
+                    let name = match mode {
+                        ThemeMode::System => "system",
+                        ThemeMode::Light => "light",
+                        ThemeMode::Dark => "dark",
+                    };
+                    (Some(mode), tr(name))
                 })
-                .collect();
+                .chain(self.initial.custom_theme.then(|| (None, tr("custom"))));
+            chips(
+                ui,
+                modes,
+                Some((!draft.custom_theme).then_some(draft.theme_mode)),
+                move |ui, mode| {
+                    wizard.choose(ui, Step::Preferences, |draft| {
+                        draft.theme_mode = mode.unwrap_or(wizard.initial.theme_mode);
+                        draft.custom_theme = mode.is_none();
+                    })
+                },
+            );
+        });
+        choice(ui, tr("accent_color"), |ui| self.accents(ui, draft));
+        choice(ui, tr("title_language"), |ui| {
             let wizard = self.clone();
             chips(
                 ui,
-                labels,
-                modes.iter().position(|&m| m == selected_mode).unwrap_or(0),
-                inner,
-                move |_, index| {
-                    let mode = modes[index];
-                    wizard.edit(|draft| {
-                        draft.theme_mode = mode.unwrap_or(wizard.initial.theme_mode);
-                        draft.custom_theme = mode.is_none();
-                    });
+                TitleLanguage::ALL.iter().map(|&language| {
+                    let name = match language {
+                        TitleLanguage::Preferred => "anilist_default",
+                        TitleLanguage::English => "english",
+                        TitleLanguage::Romaji => "japanese_romaji",
+                        TitleLanguage::Native => "japanese_native",
+                    };
+                    (language, tr(name))
+                }),
+                Some(draft.title_language),
+                move |ui, language| {
+                    wizard.choose(ui, Step::Preferences, |draft| {
+                        draft.title_language = language
+                    })
                 },
             );
-            if draft.custom_theme {
-                small(ui, tr("your_custom_palette_is_active_choose_a"));
-            }
-            ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
-
-            let two = inner >= 600.0;
-            let card_width = if two { (inner - 12.0) / 2.0 } else { inner };
-            let cards: [Box<dyn FnOnce(&mut Ui)>; 4] = [
-                Box::new({
-                    let wizard = self.clone();
-                    move |ui| {
-                        section(ui, tr("title_language"));
-                        small(ui, tr("how_titles_appear_across_zanui"));
-                        chips(
-                            ui,
-                            TitleLanguage::ALL
-                                .iter()
-                                .map(|language| {
-                                    tr(match language {
-                                        TitleLanguage::Preferred => "anilist_default",
-                                        TitleLanguage::English => "english",
-                                        TitleLanguage::Romaji => "japanese_romaji",
-                                        TitleLanguage::Native => "japanese_native",
-                                    })
-                                })
-                                .collect(),
-                            TitleLanguage::ALL
-                                .iter()
-                                .position(|&l| l == draft.title_language)
-                                .unwrap_or(0),
-                            card_width,
-                            move |_, index| {
-                                wizard
-                                    .edit(|draft| draft.title_language = TitleLanguage::ALL[index])
-                            },
-                        );
-                    }
-                }),
-                Box::new({
-                    let wizard = self.clone();
-                    move |ui| {
-                        section(ui, tr("adult_content"));
-                        small(ui, tr("text_18_only_adult_results_still_require_opting"));
-                        theme::checkbox(
-                            tr("show_hentai_category_and_adult_content_filters"),
-                            card_width,
-                        )
-                        .checked(draft.enable_hentai)
-                        .on_change(move |_, checked| {
-                            wizard.edit(|draft| draft.enable_hentai = checked)
-                        })
-                        .build(ui);
-                    }
-                }),
-                Box::new({
-                    let wizard = self.clone();
-                    move |ui| {
-                        section(ui, tr("page_appearance"));
-                        small(ui, tr("choose_translucent_pages_or_the_classic_appearance"));
-                        let edit = wizard.clone();
-                        theme::checkbox(tr("glass_pages"), card_width)
-                            .checked(draft.glass_home_page)
-                            .on_change(move |_, checked| {
-                                edit.edit(|draft| draft.glass_home_page = checked)
-                            })
-                            .build(ui);
-                        let edit = wizard.clone();
-                        theme::checkbox(tr("use_spotlight_banner_for_home_background"), card_width)
-                            .checked(draft.spotlight_background)
-                            .on_change(move |_, checked| {
-                                edit.edit(|draft| draft.spotlight_background = checked)
-                            })
-                            .build(ui);
-                        let edit = wizard.clone();
-                        theme::checkbox(tr("show_glass_background_accent_tint"), card_width)
-                            .checked(draft.glass_tint)
-                            .on_change(move |_, checked| {
-                                edit.edit(|draft| draft.glass_tint = checked)
-                            })
-                            .build(ui);
-                    }
-                }),
-                Box::new({
-                    let wizard = self.clone();
-                    move |ui| {
-                        section(ui, tr("cache_limit"));
-                        small(ui, tr("artwork_and_public_catalog_data_only_your"));
-                        cache_slider(
-                            ui,
-                            &wizard,
-                            draft.cache_size_gib,
-                            card_width,
-                            tr("cache_size_infinite"),
-                        );
-                    }
-                }),
-            ];
-            let mut cards = cards.into_iter();
-            while let Some(first) = cards.next() {
-                let second = if two { cards.next() } else { None };
-                ui.stack(
-                    StackLayout::horizontal(Size::Fill, Size::Auto).gap(12.0),
-                    |ui| {
-                        for card in std::iter::once(first).chain(second) {
-                            ui.stack(
-                                StackLayout::vertical(
-                                    if two {
-                                        Size::Px(card_width)
-                                    } else {
-                                        Size::Fill
-                                    },
-                                    Size::Auto,
-                                )
-                                .gap(6.0),
-                                card,
-                            );
-                        }
-                    },
-                );
-            }
+        });
+        choice(ui, tr("adult_content"), |ui| {
+            let wizard = self.clone();
+            theme::checkbox(tr("show_hentai_category_and_adult_content_filters"), COLUMN)
+                .checked(draft.enable_hentai)
+                .on_change(move |_, checked| wizard.edit(|draft| draft.enable_hentai = checked))
+                .build(ui);
         });
     }
 
-    fn finish(
+    /// The preset accent colors. Picking one turns a custom palette off, as in Settings.
+    fn accents(&self, ui: &mut Ui, draft: Preferences) {
+        const DOT: f32 = 30.0;
+        ui.stack(
+            StackLayout::horizontal(Size::Auto, Size::Auto).gap(6.0),
+            |ui| {
+                for &accent in Accent::ALL {
+                    if accent == Accent::Custom {
+                        continue;
+                    }
+                    let color = theme::accent_color(accent, None)
+                        .unwrap_or_else(|| theme::own_accent(draft.theme_mode));
+                    let chosen = !draft.custom_theme && draft.accent == accent;
+                    let ring = if chosen { theme::foreground() } else { CLEAR };
+                    let mut frame = Frame::new(Size::Px(DOT), Size::Px(DOT), CLEAR)
+                        .border(2.0, ring)
+                        .circle();
+                    frame.cursor = Some(Cursor::Click);
+                    if !chosen {
+                        let hover = theme::alpha(theme::foreground(), 110);
+                        frame.set_on_hover(move |_, (mut style, _)| style.border_color = hover);
+                        frame.set_on_leave(|_, (mut style, _)| style.border_color = CLEAR);
+                    }
+                    let wizard = self.clone();
+                    frame.set_on_click(move |ui, _| {
+                        wizard.choose(ui, Step::Preferences, |draft| {
+                            draft.accent = accent;
+                            draft.custom_theme = false;
+                        })
+                    });
+                    let dot = ui.frame(frame);
+                    ui.child_of(dot, |ui| {
+                        let size = Size::Px(DOT - 10.0);
+                        ui.frame(
+                            Frame::new(size, size, theme::rgba(color))
+                                .at(Vec2::splat(5.0))
+                                .circle(),
+                        );
+                    });
+                    theme::tooltip(tr(theme::accent_name(accent))).attach(ui, dot);
+                }
+            },
+        );
+    }
+
+    fn account(
         &self,
         ui: &mut Ui,
         scope: NodeId,
         status: NodeId,
-        saving: &Cell<bool>,
-        account: bool,
+        saving: &Rc<Cell<bool>>,
+        error: Option<&str>,
     ) {
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto).gap(6.0),
+            |ui| {
+                styled_text_block(ui, tr("connect_anilist_optional"), 26.0, |text| text.bold());
+                styled_text_block(ui, tr("keep_your_anime_and_manga_lists_in"), 14.0, |text| {
+                    text.color(theme::muted())
+                });
+                if let Some(error) = error {
+                    styled_text_block(ui, &format!("{}: {error}", tr("settings")), 14.0, |text| {
+                        text.color(theme::gold())
+                    });
+                }
+            },
+        );
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
+            |ui| {
+                let (wizard, saving) = (self.clone(), saving.clone());
+                super::workspace::embedded_sign_in(ui, &self.cx, move |ui| {
+                    let (wizard, saving) = (wizard.clone(), saving.clone());
+                    let cx = wizard.cx.clone();
+                    cx.clone().task(
+                        ui,
+                        scope,
+                        super::workspace::account_viewer(),
+                        move |ui, viewer| {
+                            if let Some(viewer) = viewer {
+                                super::chrome::set_profile(
+                                    ui,
+                                    &cx,
+                                    Some(super::workspace::account_profile(&viewer)),
+                                );
+                            }
+                            wizard.finish(ui, scope, status, &saving);
+                        },
+                    );
+                });
+                styled_text_block(
+                    ui,
+                    tr("your_token_is_stored_in_your_system"),
+                    12.0,
+                    |text| text.color(theme::muted()),
+                );
+            },
+        );
+    }
+
+    fn finish(&self, ui: &mut Ui, scope: NodeId, status: NodeId, saving: &Cell<bool>) {
         if saving.replace(true) {
             return;
         }
         let initial = self.initial;
         let draft = self.draft.get();
-        Text::set_text(ui, status, i18n::translate(draft.ui_language, "saving"));
+        Text::set_text(ui, status, tr("saving"));
         let wizard = self.clone();
         self.cx.task(
             ui,
@@ -643,27 +546,18 @@ impl Wizard {
             },
             move |ui, result| match result {
                 Ok(()) => {
+                    // The shell behind this page still has the old colors and language. With those
+                    // back in place, the on-draw refresh sees the change and draws it again.
+                    theme::apply(wizard.shell);
+                    i18n::apply(initial.ui_language);
                     let cx = &wizard.cx;
                     {
                         let mut settings = cx.settings.borrow_mut();
                         draft.write_changes(initial, &mut settings);
                         settings.onboarding_complete = true;
                     }
-                    if draft.cache_size_gib != initial.cache_size_gib {
-                        let bytes = cache_size_bytes(draft.cache_size_gib);
-                        std::thread::spawn(move || {
-                            let _ = zanui::backend::cache::storage::APP_STORAGE
-                                .set_max_cache_bytes(bytes);
-                        });
-                    }
                     cx.modals.close(ui);
-                    // The existing on-draw refresh applies the saved theme and
-                    // locale to the retained shell after the page has closed.
-                    if account {
-                        cx.navigate(ui, Route::Account);
-                    } else {
-                        cx.mount(ui);
-                    }
+                    cx.mount(ui);
                 }
                 Err(error) => wizard.present(ui, Step::Account, Some(&error)),
             },
@@ -671,222 +565,245 @@ impl Wizard {
     }
 }
 
-/// One feature slide with a segment per slide to jump between them.
-fn fill_slide(ui: &mut Ui, content: NodeId, slide: Rc<Cell<usize>>, language: UiLanguage) {
-    let tr = move |key| i18n::translate(language, key);
-    let slides = [
-        (
-            "fast_by_design",
-            "less_waiting_more_watching",
-            "cached_pages_appear_quickly_while_fresh_data",
-        ),
-        (
-            "intro_your_library",
-            "keep_your_place",
-            "keep_your_anime_manga_and_progress_close",
-        ),
-        (
-            "flexible_by_design",
-            "your_space_your_rules",
-            "choose_your_theme_language_and_filters",
-        ),
-        (
-            "local_first",
-            "bring_your_list_or_start_fresh",
-            "connect_anilist_when_you_re_ready_or",
-        ),
-        (
-            "native_not_a_browser",
-            "an_app_not_a_bundled_browser",
-            "a_native_rust_app_without_a_bundled",
-        ),
-    ];
-    let current = slide.get().min(slides.len() - 1);
-    let (category, title, body) = slides[current];
-    ui.child_of(content, |ui| {
-        theme::text(&tr(category).to_uppercase())
-            .font_size(11.0)
+/// A small ZanUI in the chosen colors, language and title language.
+fn preview(ui: &mut Ui, titles: TitleLanguage) -> NodeId {
+    const RAIL: f32 = 56.0;
+    let (width, height) = (PREVIEW.x(), PREVIEW.y());
+    let window = ui.frame(
+        Frame::new(Size::Px(width), Size::Px(height), theme::background())
+            .radius(theme::radius(14))
+            .border(1.0, theme::border())
+            .clip(true),
+    );
+    ui.child_of(window, |ui| {
+        // Rounded like the window on the left only.
+        let (rail, inside) = (theme::rail(), height - 2.0);
+        block(ui, Vec2::splat(1.0), Vec2::new(RAIL, inside), rail, 13);
+        let half = RAIL / 2.0;
+        block(
+            ui,
+            Vec2::new(half, 1.0),
+            Vec2::new(half + 1.0, inside),
+            rail,
+            0,
+        );
+        badge(ui, 26.0, Vec2::new(15.0, 14.0));
+        let pages = [
+            Route::Home,
+            Route::Discover,
+            Route::Search,
+            Route::Characters,
+            Route::Calendar,
+            Route::Library,
+        ];
+        for (index, page) in pages.into_iter().enumerate() {
+            let y = 58.0 + 38.0 * index as f32;
+            let color = if index == 0 {
+                let fill = theme::surface().lerp(theme::accent(), 0.14);
+                block(ui, Vec2::new(11.0, y), Vec2::splat(34.0), fill, 8);
+                theme::accent()
+            } else {
+                theme::muted()
+            };
+            theme::icon(super::chrome::route_icon(page), 16.0, color)
+                .at(Vec2::new(20.0, y + 9.0))
+                .build(ui);
+        }
+
+        let left = RAIL + 14.0;
+        let inner = width - left - 14.0;
+        let field = Vec2::new(inner, 26.0);
+        outlined(ui, Vec2::new(left, 14.0), field, theme::surface(), 8);
+        theme::icon(Icon::Search, 12.0, theme::muted())
+            .at(Vec2::new(left + 9.0, 20.5))
+            .build(ui);
+
+        // The spotlight, with a title that follows the title language.
+        let card = Vec2::new(left, 54.0);
+        let size = Vec2::new(inner, 116.0);
+        outlined(ui, card, size, theme::surface(), 10);
+        cover(ui, card + Vec2::splat(10.0), Vec2::new(66.0, 96.0), 0.85);
+        let text = card + Vec2::new(86.0, 10.0);
+        let room = inner - 96.0;
+        theme::text(match titles {
+            TitleLanguage::English => "Frieren: Beyond Journey’s End",
+            TitleLanguage::Preferred | TitleLanguage::Romaji => "Sousou no Frieren",
+            TitleLanguage::Native => "葬送のフリーレン",
+        })
+        .font_size(13.0)
+        .bold()
+        .width(Size::Px(room))
+        .height(Size::Px(36.0))
+        .max_lines(2)
+        .ellipsis()
+        .selectable(false)
+        .at(text)
+        .build(ui);
+        let line = theme::alpha(theme::muted(), 90);
+        for (y, part) in [(42.0, 1.0), (52.0, 0.7)] {
+            let size = Vec2::new(room * part, 5.0);
+            block(ui, text + Vec2::new(0.0, y), size, line, 2);
+        }
+        let button = Vec2::new(58.0, 20.0);
+        block(ui, text + Vec2::new(0.0, 72.0), button, theme::accent(), 6);
+
+        theme::text(tr("continue_reading"))
+            .font_size(13.0)
             .bold()
-            .color(theme::accent())
+            .width(Size::Px(inner))
+            .max_lines(1)
+            .ellipsis()
+            .selectable(false)
+            .at(Vec2::new(left, 184.0))
+            .build(ui);
+        let poster = Vec2::new((inner - 16.0) / 3.0, 88.0);
+        for index in 0..6 {
+            let (column, row) = ((index % 3) as f32, (index / 3) as f32);
+            let at = Vec2::new(
+                left + column * (poster.x() + 8.0),
+                208.0 + row * (poster.y() + 26.0),
+            );
+            let strength = [0.55, 0.3, 0.7, 0.4, 0.75, 0.25][index];
+            cover(ui, at, poster, strength);
+            let name = Vec2::new(poster.x() * 0.75, 5.0);
+            block(ui, at + Vec2::new(0.0, poster.y() + 7.0), name, line, 2);
+        }
+    });
+    window
+}
+
+fn block(ui: &mut Ui, at: Vec2, size: Vec2, color: Color, radius: u32) {
+    ui.frame(
+        Frame::new(Size::Px(size.x()), Size::Px(size.y()), color)
+            .at(at)
+            .radius(theme::radius(radius)),
+    );
+}
+
+fn outlined(ui: &mut Ui, at: Vec2, size: Vec2, color: Color, radius: u32) {
+    ui.frame(
+        Frame::new(Size::Px(size.x()), Size::Px(size.y()), color)
+            .at(at)
+            .radius(theme::radius(radius))
+            .border(1.0, theme::border()),
+    );
+}
+
+/// Stands in for artwork.
+fn cover(ui: &mut Ui, at: Vec2, size: Vec2, strength: f32) {
+    let top = theme::surface().lerp(theme::accent(), strength);
+    let bottom = theme::surface().lerp(theme::accent(), strength * 0.25);
+    ui.frame(
+        Frame::new(Size::Px(size.x()), Size::Px(size.y()), top)
+            .gradient(bottom, 180.0)
+            .at(at)
+            .radius(theme::radius(7)),
+    );
+}
+
+fn badge(ui: &mut Ui, size: f32, at: Vec2) {
+    let fill = theme::logo();
+    let badge = ui.frame(
+        Frame::new(Size::Px(size), Size::Px(size), fill)
+            .at(at)
+            .radius(theme::radius(8)),
+    );
+    ui.child_of(badge, |ui| {
+        theme::text("Z")
+            .font_size(size * 0.68)
+            .height(Size::Fill)
+            .centered(true)
+            .color(theme::on_color(fill))
             .selectable(false)
             .build(ui);
-        styled_text_block(ui, tr(title), 20.0, |text| text.bold());
-        styled_text_block(ui, tr(body), 14.0, |text| text.color(theme::muted()));
-        ui.stack(
-            StackLayout::horizontal(Size::Fill, Size::Auto).gap(0.0),
-            |ui| {
-                for index in 0..slides.len() {
-                    let on = index == current;
-                    let mut segment = Frame::new(Size::Px(38.0), Size::Px(22.0), CLEAR);
-                    segment.cursor = Some(Cursor::Click);
-                    let slide = slide.clone();
-                    segment.set_on_click(move |ui, _| {
-                        slide.set(index);
-                        ui.clear_children(content);
-                        fill_slide(ui, content, slide.clone(), language);
-                    });
-                    let segment = ui.frame(segment);
-                    ui.child_of(segment, |ui| {
-                        ui.frame(
-                            Frame::new(
-                                Size::Px(30.0),
-                                Size::Px(4.0),
-                                if on { theme::accent() } else { theme::border() },
-                            )
-                            .radius(2)
-                            .at(Vec2::new(0.0, 9.0)),
-                        );
-                    });
-                }
-            },
-        );
     });
 }
 
-fn chip_style(selected: bool) -> ButtonStyle {
-    if selected {
-        ButtonStyle {
-            font_size: 13.0,
-            ..modal::primary_style()
-        }
-    } else {
-        theme::button()
-    }
-}
-
-/// Single-choice buttons that wrap to the next row; the highlight follows the choice in place.
-fn chips(
-    ui: &mut Ui,
-    labels: Vec<&'static str>,
-    selected: usize,
-    max_width: f32,
-    on_pick: impl Fn(&mut Ui, usize) + 'static,
-) {
-    let handles: Rc<RefCell<Vec<ButtonHandle>>> = Rc::default();
-    let on_pick = Rc::new(on_pick);
-    let widths: Vec<f32> = labels
-        .iter()
-        .map(|name| ui.text_width(name, 13.0, Font::Default).unwrap_or(80.0) + 32.0)
-        .collect();
-    let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
-    let mut used = 0.0;
-    for (index, width) in widths.iter().enumerate() {
-        if used > 0.0 && used + width > max_width {
-            rows.push(Vec::new());
-            used = 0.0;
-        }
-        rows.last_mut().expect("a row exists").push(index);
-        used += width + 8.0;
-    }
+fn feature(ui: &mut Ui, icon: Icon, name: &str, detail: &str) {
     ui.stack(
-        StackLayout::vertical(Size::Auto, Size::Auto).gap(8.0),
+        StackLayout::horizontal(Size::Fill, Size::Auto)
+            .gap(14.0)
+            .align(Align::Center),
         |ui| {
-            for row in rows {
-                ui.stack(
-                    StackLayout::horizontal(Size::Auto, Size::Auto).gap(8.0),
-                    |ui| {
-                        for index in row {
-                            let (all, pick) = (handles.clone(), on_pick.clone());
-                            let button = Button::new(labels[index], widths[index], 34.0)
-                                .style(chip_style(index == selected))
-                                .on_click(move |ui| {
-                                    for (position, handle) in all.borrow().iter().enumerate() {
-                                        handle.set_style(ui, chip_style(position == index));
-                                    }
-                                    pick(ui, index);
-                                })
-                                .build(ui);
-                            handles.borrow_mut().push(button);
-                        }
-                    },
-                );
-            }
+            let tile = ui.frame(
+                Frame::new(
+                    Size::Px(38.0),
+                    Size::Px(38.0),
+                    theme::surface().lerp(theme::accent(), 0.12),
+                )
+                .radius(theme::radius(10)),
+            );
+            ui.child_of(tile, |ui| {
+                theme::icon(icon, 18.0, theme::accent())
+                    .at(Vec2::splat(10.0))
+                    .build(ui);
+            });
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
+                |ui| {
+                    styled_text_block(ui, name, 14.0, |text| text.bold());
+                    styled_text_block(ui, detail, 13.0, |text| text.color(theme::muted()));
+                },
+            );
         },
     );
 }
 
-fn cache_slider(ui: &mut Ui, wizard: &Wizard, gib: f64, width: f32, infinite: &'static str) {
-    let span = INFINITE_CACHE_SIZE_GIB - MIN_CACHE_SIZE_GIB;
-    let describe = move |gib: f64| {
-        if gib >= INFINITE_CACHE_SIZE_GIB {
-            infinite.to_owned()
-        } else {
-            let text = format!("{gib:.2}");
-            format!("{} GiB", text.trim_end_matches('0').trim_end_matches('.'))
-        }
-    };
-    let caption = label(ui, &describe(normalize_cache_size_gib(gib)), 12.0, false);
-    let wizard = wizard.clone();
-    Slider::new((width - 40.0).clamp(80.0, 360.0))
-        .value(((normalize_cache_size_gib(gib) - MIN_CACHE_SIZE_GIB) / span) as f32)
-        .style(SliderStyle {
-            track: theme::border(),
-            fill: theme::accent(),
-            knob: theme::foreground(),
-            ..SliderStyle::default()
-        })
-        .on_change(move |ui, value| {
-            let gib = (MIN_CACHE_SIZE_GIB + f64::from(value) * span) / 0.25;
-            let gib = normalize_cache_size_gib(gib.round() * 0.25);
-            wizard.edit(|draft| draft.cache_size_gib = gib);
-            Text::set_text(ui, caption, &describe(gib));
-        })
-        .build(ui);
-}
-
-fn panel(ui: &mut Ui, padding: f32, body: impl FnOnce(&mut Ui)) {
-    let frame = ui.frame(
-        Frame::new(Size::Fill, Size::Auto, theme::surface())
-            .border(1.0, theme::border())
-            .radius(theme::radius(10)),
+fn choice(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {
+    ui.stack(
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
+        |ui| {
+            styled_text_block(ui, title, 14.0, |text| text.bold());
+            content(ui);
+        },
     );
-    ui.child_of(frame, |ui| {
-        ui.stack(
-            StackLayout::vertical(Size::Fill, Size::Auto)
-                .padding(padding)
-                .gap(8.0),
-            body,
-        );
-    });
 }
 
-fn eyebrow(ui: &mut Ui, text: &str) {
-    styled_label(ui, text, 11.0, true, theme::accent());
-}
-
-fn small(ui: &mut Ui, text: &str) {
-    styled_text_block(ui, text, 12.0, |text| text.color(theme::muted()));
-}
-
-fn label(ui: &mut Ui, text: &str, size: f32, bold: bool) -> NodeId {
-    styled_label(ui, text, size, bold, theme::muted())
-}
-
-fn styled_label(
+/// Single-choice buttons that wrap to the next row.
+fn chips<T: Copy + PartialEq + 'static>(
     ui: &mut Ui,
-    text: &str,
-    size: f32,
-    bold: bool,
-    color: yoru::utils::Color,
-) -> NodeId {
-    let mut line = theme::text(text)
-        .font_size(size)
-        .color(color)
-        .width(Size::Auto)
-        .wrap(yoru::utils::Wrap::None)
-        .selectable(false);
-    if bold {
-        line = line.bold();
+    options: impl Iterator<Item = (T, &'static str)>,
+    selected: Option<T>,
+    on_pick: impl Fn(&mut Ui, T) + 'static,
+) {
+    let on_pick = Rc::new(on_pick);
+    let mut rows = vec![Vec::new()];
+    let mut used = 0.0;
+    for (value, name) in options {
+        let width = ui.text_width(name, 13.0, Font::Default).unwrap_or(80.0) + 32.0;
+        if used > 0.0 && used + width > COLUMN {
+            rows.push(Vec::new());
+            used = 0.0;
+        }
+        rows.last_mut()
+            .expect("a row exists")
+            .push((value, name, width));
+        used += width + 8.0;
     }
-    line.build(ui)
-}
-
-fn section(ui: &mut Ui, text: &str) {
-    styled_text_block(ui, text, 14.0, |text| text.bold());
-}
-
-fn paragraph(ui: &mut Ui, text: &str) {
-    styled_text_block(ui, text, 14.0, |text| text.color(theme::muted()));
+    for row in rows {
+        ui.stack(
+            StackLayout::horizontal(Size::Auto, Size::Auto).gap(8.0),
+            |ui| {
+                for (value, name, width) in row {
+                    let chosen = selected == Some(value);
+                    let style = if chosen {
+                        theme::segment(true)
+                    } else {
+                        theme::button()
+                    };
+                    let mut button = Button::new(name, width, 34.0).style(ButtonStyle {
+                        font_size: 13.0,
+                        ..style
+                    });
+                    if !chosen {
+                        let pick = on_pick.clone();
+                        button = button.on_click(move |ui| pick(ui, value));
+                    }
+                    button.build(ui);
+                }
+            },
+        );
+    }
 }
 
 #[cfg(test)]
@@ -905,6 +822,7 @@ mod tests {
         let draft = Preferences {
             ui_language: UiLanguage::Turkish,
             title_language: TitleLanguage::English,
+            accent: Accent::Purple,
             enable_hentai: true,
             ..initial
         };
@@ -924,6 +842,10 @@ mod tests {
                 ui_language: UiLanguage::Turkish,
                 title_language: TitleLanguage::English,
                 enable_hentai: true,
+                look: zanui::backend::settings::Look {
+                    accent: Accent::Purple,
+                    ..disk.look.clone()
+                },
                 ..disk
             }
         );

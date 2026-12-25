@@ -475,10 +475,7 @@ impl TopBar {
     pub(super) fn update(&self, ui: &mut Ui, cx: &Context, nav: &Navigation) {
         self.popup.dismiss(ui);
         let route = nav.current();
-        let visible = !matches!(
-            route,
-            Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_)
-        );
+        let visible = !matches!(route, Route::Reader(_) | Route::ManualReader(_));
         let home = route == Route::Home;
         let (glass_home, home_edge) = if home {
             let settings = cx.settings.borrow();

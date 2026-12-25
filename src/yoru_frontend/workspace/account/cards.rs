@@ -2,7 +2,9 @@ use super::{Screen, action, preference_panel, row, summary, theme};
 use crate::yoru_frontend::{
     Route,
     catalog::styled_text_block,
-    chrome, column, drag_scroll,
+    chrome, column,
+    controls::Button,
+    drag_scroll,
     i18n::tr,
     page, rail_width,
     workspace::{LIBRARY_IO, library::Shelf, settings, storage_task, sync},
@@ -11,8 +13,8 @@ use yoru::{
     NodeId, Ui,
     layout::{Axis, GridLayout, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Cursor, Size, Vec2, Wrap},
-    widgets::Text,
+    utils::{Cursor, Icon, Size, Vec2, Wrap},
+    widgets::{Collapsible, CollapsibleStyle, Text},
 };
 use zanui::backend::{cache::storage::now, community::Viewer};
 
@@ -48,19 +50,54 @@ pub(super) fn connected(ui: &mut Ui, screen: &Screen, profile: &super::operation
                 summary(ui, tr("signing_out_keeps_your_local_library_and"));
                 screen.forget_button(ui);
             });
-            preference_panel(ui, "", tr("how_list_sync_works"), |ui| {
-                for line in [
-                    "sync_uploads_pending_edits_then_pulls_your",
-                    "pull_merges_both_anilist_anime_and_manga",
-                    "account_view_favorites_stay_on_this_device_and_are",
-                    "exclude_from_sync_in_an_entry_s",
-                    "removing_a_title_is_local_only_normal",
-                ] {
-                    summary(ui, tr(line));
-                }
-            });
+            sync_help(ui);
         },
     );
+}
+
+/// What the sync buttons do, closed until it is asked for.
+fn sync_help(ui: &mut Ui) {
+    let panel = ui.frame(
+        Frame::new(Size::Fill, Size::Auto, theme::surface())
+            .border(1.0, theme::border())
+            .radius(theme::radius(10)),
+    );
+    let style = CollapsibleStyle {
+        header: transparent(),
+        hover: theme::alpha(theme::accent(), 20),
+        text: theme::foreground(),
+        chevron: theme::muted(),
+        radius: theme::radius(10),
+        height: 48.0,
+        gap: 10.0,
+        padding: Padding {
+            top: 4.0,
+            ..Padding::all(INSET)
+        },
+        ..CollapsibleStyle::default()
+    };
+    ui.child_of(panel, |ui| {
+        Collapsible::new(tr("how_list_sync_works"), Size::Fill)
+            .style(style)
+            .build(ui, |ui| {
+                for (name, about) in [
+                    ("sync", "sync_help_sync_about"),
+                    ("pull", "sync_help_pull_about"),
+                    ("sync_help_removed", "sync_help_removed_about"),
+                    ("sync_help_removing", "sync_help_removing_about"),
+                    ("sync_help_excluded", "sync_help_excluded_about"),
+                    ("sync_help_favorites", "sync_help_favorites_about"),
+                ] {
+                    ui.stack(
+                        StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
+                        |ui| {
+                            styled_text_block(ui, tr(name), 13.0, |text| text.bold());
+                            summary(ui, tr(about));
+                        },
+                    );
+                }
+            });
+    });
 }
 
 pub(super) fn signed_out(ui: &mut Ui, screen: &Screen) {
@@ -220,7 +257,7 @@ fn hero(ui: &mut Ui, screen: &Screen, viewer: &Viewer) {
                 .selectable(false)
                 .change_cursor(Cursor::Click)
                 .build(ui);
-            let notice = status_text(ui, "", false);
+            let notice = super::notice_text(ui);
             let screen = screen.clone();
             if let Some(mut text) = ui.text_mut(link) {
                 text.set_on_click(move |ui, _| {
@@ -247,6 +284,42 @@ fn profile_url(raw: &str) -> Option<String> {
         .then(|| url.into())
 }
 
+/// Sync in one click, with the other ways to do it in a menu, as in the library.
+fn sync_buttons(ui: &mut Ui, screen: &Screen, owner: u32) {
+    ui.stack(
+        StackLayout::horizontal(Size::Fill, Size::Auto).gap(4.0),
+        |ui| {
+            let push = screen.clone();
+            action(ui, tr("sync"), 112.0, move |ui| {
+                push.sync(ui, owner, true, false)
+            });
+            let menu = Button::new("", 38.0, theme::ACTION_HEIGHT)
+                .icon(Icon::ChevronDown)
+                .style(theme::button())
+                .build(ui);
+            let screen = screen.clone();
+            menu.set_on_click(ui, move |ui| {
+                let chosen = screen.clone();
+                screen.cx.modals.choose(
+                    ui,
+                    menu.root,
+                    200.0,
+                    [
+                        tr("sync_with_removed"),
+                        tr("pull_from_anilist"),
+                        tr("pull_with_removed"),
+                    ],
+                    move |ui, index| match index {
+                        0 => chosen.sync(ui, owner, true, true),
+                        1 => chosen.sync(ui, owner, false, false),
+                        _ => chosen.sync(ui, owner, false, true),
+                    },
+                );
+            });
+        },
+    );
+}
+
 fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
     preference_panel(ui, "AniList", tr("list_synchronization"), |ui| {
         summary(ui, tr("anime_and_manga_are_synchronized_together"));
@@ -257,26 +330,7 @@ fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
         if let Some(notice) = sync::last_automatic_result(owner) {
             summary(ui, &notice);
         }
-        row(ui, |ui| {
-            let push = screen.clone();
-            action(ui, tr("sync"), 92.0, move |ui| {
-                push.sync(ui, owner, true, false)
-            });
-            let pull = screen.clone();
-            action(ui, tr("pull"), 92.0, move |ui| {
-                pull.sync(ui, owner, false, false)
-            });
-        });
-        row(ui, |ui| {
-            let push = screen.clone();
-            action(ui, tr("sync_with_removed"), 150.0, move |ui| {
-                push.sync(ui, owner, true, true)
-            });
-            let pull = screen.clone();
-            action(ui, tr("pull_with_removed"), 150.0, move |ui| {
-                pull.sync(ui, owner, false, true)
-            });
-        });
+        sync_buttons(ui, screen, owner);
         divider(ui);
         inset(ui, true, |ui| {
             styled_text_block(ui, tr("automatic_sync"), 17.0, |text| text.bold());

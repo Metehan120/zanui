@@ -1694,5 +1694,17 @@
   "reader_go_to_page": "ページへ移動…",
   "reader_keys": "← → ページ · Shift+← → 章 · Space 次へ · ↑ ↓ スクロール · H 操作 · F11 全画面 · Esc 戻る",
   "artwork_kind_portrait": "ポートレート",
-  "accent_custom": "好きな色"
+  "accent_custom": "好きな色",
+  "welcome_lead": "アニメやマンガを探し、進み具合を記録し、手持ちの話を読めます。AniListに接続しない限り、すべてこの端末に保存されます。",
+  "welcome_read_hint": "手持ちの話を開くか、プロバイダーを追加できます。",
+  "sync_help_sync_about": "編集内容をアップロードしてから、リストをダウンロードします。",
+  "sync_help_pull_about": "ダウンロードのみです。未送信の編集は残ります。",
+  "sync_help_removed": "削除済みも含めて…",
+  "sync_help_removed_about": "ここで削除してもAniListに残っている作品を元に戻します。",
+  "sync_help_removing": "作品の削除",
+  "sync_help_removing_about": "この端末から消えるだけで、AniListからは消えません。",
+  "sync_help_excluded": "同期対象外の作品",
+  "sync_help_excluded_about": "送信も更新もされません。作品の編集画面で設定できます。",
+  "sync_help_favorites": "お気に入り",
+  "sync_help_favorites_about": "この端末にのみ保存されます。"
 }

@@ -91,7 +91,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Too
             row = Some(frame);
             ui.child_of(frame, |ui| {
                 if page.media_type == Some(MediaKind::Manga) {
-                    actions.push(read_menu(ui, cx, id));
+                    actions.push(read_button(ui, cx, id));
                 }
                 let lib = ui.frame(Frame::new(Size::Auto, Size::Auto, CLEAR));
                 library = Some(lib);
@@ -118,27 +118,10 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Too
     }
 }
 
-fn read_menu(ui: &mut Ui, cx: &Context, id: u32) -> NodeId {
+fn read_button(ui: &mut Ui, cx: &Context, id: u32) -> NodeId {
     let button = detail_action(ui, tr("read_manga"), Icon::FileText, true, true);
     let cx = cx.clone();
-    button.set_on_click(ui, move |ui| {
-        let width = ui
-            .frame_mut(button.root)
-            .map_or(184.0, |frame| frame.geometry.size.x())
-            .max(184.0);
-        let context = cx.clone();
-        cx.modals.choose(
-            ui,
-            button.root,
-            width,
-            [tr("read_local_manga"), tr("read_online_manga")],
-            move |ui, index| {
-                if let Some(&route) = [Route::Reader(id), Route::OnlineReader(id)].get(index) {
-                    context.navigate(ui, route);
-                }
-            },
-        );
-    });
+    button.set_on_click(ui, move |ui| cx.navigate(ui, Route::Reader(id)));
     button.root
 }
 

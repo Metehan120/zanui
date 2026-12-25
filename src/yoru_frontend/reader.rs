@@ -57,15 +57,14 @@ const SWIPE: f32 = 60.0;
 const CLEAR: Color = Color::TRANSPARENT;
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) -> Option<StateId> {
-    let (id, manual, online) = match route {
-        Route::Reader(id) => (*id, false, false),
-        Route::OnlineReader(id) => (*id, false, true),
-        Route::ManualReader(id) => (*id, true, false),
+    let (id, manual) = match route {
+        Route::Reader(id) => (*id, false),
+        Route::ManualReader(id) => (*id, true),
         _ => return None,
     };
     let mut state = None;
     ui.child_of(parent, |ui| match Media::new(id, manual) {
-        Ok(media) => state = Some(Reader::mount(ui, cx, media, id, online)),
+        Ok(media) => state = Some(Reader::mount(ui, cx, media, id)),
         Err(error) => {
             heading(ui, tr("read_manga"));
             label(ui, &error);
@@ -97,6 +96,7 @@ struct State {
     cx: Context,
     media: Media,
     id: u32,
+    /// Whether this title was last read online, so that it opens there again.
     start_online: bool,
     nodes: Option<Nodes>,
     view: Option<View>,
@@ -271,12 +271,12 @@ struct LinkEdit {
 }
 
 impl Reader {
-    fn mount(ui: &mut Ui, cx: &Context, media: Media, id: u32, online: bool) -> StateId {
+    fn mount(ui: &mut Ui, cx: &Context, media: Media, id: u32) -> StateId {
         let reader = Self(ui.add_state(State {
             cx: cx.clone(),
             media,
             id,
-            start_online: online,
+            start_online: false,
             nodes: None,
             view: None,
             manga: None,
@@ -342,7 +342,7 @@ impl Reader {
                     .padding(12.0)
                     .gap(12.0),
                 |ui| {
-                    side_panel = Some(reader.side(ui, online, &mut hints.borrow_mut()));
+                    side_panel = Some(reader.side(ui, &mut hints.borrow_mut()));
                     ui.stack(
                         StackLayout::vertical(Size::Fill, Size::Fill).gap(8.0),
                         |ui| {
@@ -374,7 +374,7 @@ impl Reader {
                     );
                 },
             );
-            full = Some(reader.build_full(ui, online, &mut hints.borrow_mut()));
+            full = Some(reader.build_full(ui, &mut hints.borrow_mut()));
             let side_panel = side_panel.take().expect("side panel");
             let mut s = reader.0.borrow_mut();
             s.nodes = Some(Nodes {
@@ -849,7 +849,7 @@ impl Reader {
                 s.preferences.rtl,
                 s.preferences.fit,
                 s.preferences.zoom,
-                s.start_online || matches!(s.active, Some(Active::Online(_))),
+                s.is_online(),
                 s.preferences.webtoon_manga.contains(&s.media.key),
             )
         };
@@ -1032,9 +1032,9 @@ impl Reader {
     }
 
     fn open(&self, ui: &mut Ui) {
-        let (media, id, online) = {
+        let (media, id) = {
             let s = self.0.borrow();
-            (s.media, s.id, s.start_online)
+            (s.media, s.id)
         };
         self.work(
             ui,
@@ -1059,16 +1059,15 @@ impl Reader {
                     }
                     s.preferences.last_chapters.get(&s.media.key).copied()
                 };
-                if online {
+                let online = {
+                    let s = r.0.borrow();
+                    let linked = !manga.chapters.is_empty();
+                    s.preferences.last_read_online(media, linked).cloned()
+                };
+                if let Some(saved) = online {
+                    let request = Request::Resume(saved, provider_preferences::all_ages_only());
                     let mut s = r.0.borrow_mut();
-                    let request = s
-                        .preferences
-                        .online_resume
-                        .get(&media.key)
-                        .cloned()
-                        .map_or(Request::Providers, |saved| {
-                            Request::Resume(saved, provider_preferences::all_ages_only())
-                        });
+                    s.start_online = true;
                     s.manga = Some(manga);
                     s.source_panel = true;
                     drop(s);
@@ -1086,7 +1085,11 @@ impl Reader {
         let chapter = wanted
             .filter(|chapter| manga.chapters.contains_key(chapter))
             .or_else(|| manga.chapters.keys().next().copied());
-        self.0.borrow_mut().manga = Some(manga);
+        {
+            let mut s = self.0.borrow_mut();
+            s.manga = Some(manga);
+            s.start_online = false;
+        }
         if let Some(chapter) = missing {
             self.set_active(ui, None, 0);
             self.open_gap(ui, chapter);
@@ -2156,6 +2159,14 @@ impl Reader {
 }
 
 impl State {
+    /// Whether the reader is, or is about to be, on an online chapter.
+    fn is_online(&self) -> bool {
+        match &self.active {
+            Some(active) => matches!(active, Active::Online(_)),
+            None => self.start_online,
+        }
+    }
+
     /// Where an online chapter was left.
     fn saved_page(&self, release: &Release) -> usize {
         let saved = self.preferences.online_positions.get(&release.key);
@@ -2172,9 +2183,7 @@ impl State {
                 {
                     entry.page = page;
                 }
-                self.preferences
-                    .last_chapters
-                    .insert(self.media.key, *chapter);
+                self.preferences.read_locally(self.media, *chapter);
                 Some(Save::Local {
                     chapter: *chapter,
                     source: source.clone(),

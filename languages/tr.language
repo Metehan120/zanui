@@ -1694,5 +1694,17 @@
   "reader_go_to_page": "Sayfaya git…",
   "reader_keys": "← → sayfa · Shift+← → bölüm · Boşluk ileri · ↑ ↓ kaydır · H denetimler · F11 tam ekran · Esc geri",
   "artwork_kind_portrait": "Portre",
-  "accent_custom": "Kendi rengin"
+  "accent_custom": "Kendi rengin",
+  "welcome_lead": "ZanUI anime ve manga bulur, kaldığınız yeri hatırlar ve bölümlerinizi açar. AniList’e bağlanmadığınız sürece her şey bu cihazda kalır.",
+  "welcome_read_hint": "Kendi bölümlerinizi açın ya da bir sağlayıcı ekleyin.",
+  "sync_help_sync_about": "Düzenlemelerinizi yükler, ardından listelerinizi indirir.",
+  "sync_help_pull_about": "Yalnızca indirir. Henüz yüklenmemiş düzenlemeleriniz korunur.",
+  "sync_help_removed": "Kaldırılanları da …",
+  "sync_help_removed_about": "Burada kaldırdığınız ama AniList’te duran başlıkları da geri getirir.",
+  "sync_help_removing": "Başlık kaldırmak",
+  "sync_help_removing_about": "Yalnızca buradan kaldırır, AniList’ten silmez.",
+  "sync_help_excluded": "Eşitleme dışındaki başlıklar",
+  "sync_help_excluded_about": "Yüklenmez ve güncellenmez. Bunu başlığı düzenlerken seçebilirsiniz.",
+  "sync_help_favorites": "Favoriler",
+  "sync_help_favorites_about": "Bu cihazda kalır."
 }

@@ -38,11 +38,14 @@ pub(super) struct Body {
     pub(super) page_button: ButtonHandle,
     pub(super) slider: SliderHandle,
     options: NodeId,
+    /// Only for local chapters.
+    remove: NodeId,
 }
 
 /// What the view controls show. They are drawn again when it changes.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Shown {
+    online: bool,
     rtl: bool,
     fit: Fit,
     webtoon: bool,
@@ -71,8 +74,8 @@ fn pair(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
 }
 
 impl Reader {
-    pub(super) fn side(&self, ui: &mut Ui, online: bool, hints: &mut Vec<DirectionHint>) -> Side {
-        let (full, body) = self.full_panel(ui, online, hints, false);
+    pub(super) fn side(&self, ui: &mut Ui, hints: &mut Vec<DirectionHint>) -> Side {
+        let (full, body) = self.full_panel(ui, hints, false);
         let mut count = full;
         let rail = Panel::new(Size::Px(RAIL), Size::Fill, theme::surface())
             .radius(theme::radius(12))
@@ -96,7 +99,6 @@ impl Reader {
     pub(super) fn full_panel(
         &self,
         ui: &mut Ui,
-        online: bool,
         hints: &mut Vec<DirectionHint>,
         fullscreen: bool,
     ) -> (NodeId, Body) {
@@ -109,19 +111,13 @@ impl Reader {
                     StackLayout::vertical(Size::Fill, Size::Fill)
                         .padding(PADDING)
                         .gap(12.0),
-                    |ui| body = Some(self.side_body(ui, online, hints, fullscreen)),
+                    |ui| body = Some(self.side_body(ui, hints, fullscreen)),
                 );
             });
         (panel, body.expect("reader side panel"))
     }
 
-    fn side_body(
-        &self,
-        ui: &mut Ui,
-        online: bool,
-        hints: &mut Vec<DirectionHint>,
-        fullscreen: bool,
-    ) -> Body {
+    fn side_body(&self, ui: &mut Ui, hints: &mut Vec<DirectionHint>, fullscreen: bool) -> Body {
         let mut title = None;
         ui.stack(
             StackLayout::horizontal(Size::Fill, Size::Auto)
@@ -170,14 +166,14 @@ impl Reader {
                         });
                     }
                 });
-                if !online {
+                let remove = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |ui| {
                     self.button(
                         ui,
                         tr("remove_selected_chapter"),
                         COLUMN,
                         Self::remove_current,
                     );
-                }
+                });
                 ui.frame(Frame::new(Size::Fill, Size::Px(4.0), CLEAR));
                 caption(ui, tr("reader_page_2"));
                 let r = self.clone();
@@ -201,7 +197,7 @@ impl Reader {
                     StackLayout::vertical(Size::Fill, Size::Auto).gap(10.0),
                     |_| {},
                 );
-                body = Some((selector, page_button, slider, options));
+                body = Some((selector, page_button, slider, options, remove));
             });
         theme::text(tr("reader_keys"))
             .font_size(11.0)
@@ -224,13 +220,14 @@ impl Reader {
             );
             self.button(ui, tr("source"), COLUMN, Self::toggle_sources);
         }
-        let (selector, page_button, slider, options) = body.expect("reader controls");
+        let (selector, page_button, slider, options, remove) = body.expect("reader controls");
         Body {
             title: title.expect("reader title"),
             selector,
             page_button,
             slider,
             options,
+            remove,
         }
     }
 
@@ -314,10 +311,11 @@ impl Reader {
 
     /// Draws the view controls of the panels again if something else changed them.
     pub(super) fn refresh_side(&self, ui: &mut Ui) {
-        let [beside, over] = {
+        let (online, [beside, over], remove) = {
             let mut s = self.0.borrow_mut();
             let look = s.cx.settings.borrow().look.clone();
             let shown = Shown {
+                online: s.is_online(),
                 rtl: s.preferences.rtl,
                 fit: s.preferences.fit,
                 webtoon: s.preferences.webtoon_manga.contains(&s.media.key),
@@ -330,8 +328,18 @@ impl Reader {
             }
             s.side_shown = Some(shown);
             let n = s.nodes.as_ref().unwrap();
-            [n.side_panel.body.options, n.full.body.options]
+            let bodies = [&n.side_panel.body, &n.full.body];
+            (
+                shown.online,
+                bodies.map(|body| body.options),
+                bodies.map(|body| body.remove),
+            )
         };
+        for node in remove {
+            if let Some(mut stack) = ui.stack_mut(node) {
+                stack.visible = !online;
+            }
+        }
         ui.clear_children(beside);
         ui.child_of(beside, |ui| self.view_controls(ui, COLUMN));
         ui.clear_children(over);

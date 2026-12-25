@@ -1346,25 +1346,11 @@ fn accent_dots(
                             .circle(),
                     );
                 });
-                theme::tooltip(tr(accent_name(accent))).attach(ui, dot);
+                theme::tooltip(tr(theme::accent_name(accent))).attach(ui, dot);
             }
         },
     );
     picked
-}
-
-fn accent_name(accent: Accent) -> &'static str {
-    match accent {
-        Accent::Theme => "accent_theme",
-        Accent::Blue => "accent_blue",
-        Accent::Purple => "accent_purple",
-        Accent::Pink => "accent_pink",
-        Accent::Red => "accent_red",
-        Accent::Orange => "accent_orange",
-        Accent::Yellow => "accent_yellow",
-        Accent::Green => "accent_green",
-        Accent::Custom => "accent_custom",
-    }
 }
 
 fn field_heading(ui: &mut Ui, text: &str) {

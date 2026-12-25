@@ -76,7 +76,6 @@ enum Route {
     Detail(u32),
     ManualDetail(u32),
     Reader(u32),
-    OnlineReader(u32),
     ManualReader(u32),
 }
 
@@ -87,10 +86,7 @@ impl Route {
     }
 
     fn is_reader(self) -> bool {
-        matches!(
-            self,
-            Self::Reader(_) | Self::OnlineReader(_) | Self::ManualReader(_)
-        )
+        matches!(self, Self::Reader(_) | Self::ManualReader(_))
     }
 }
 
@@ -328,7 +324,7 @@ impl Context {
             Route::Characters | Route::Studios | Route::Studio(_) => {
                 people::mount(ui, &cx, page, &route)
             }
-            Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => {
+            Route::Reader(_) | Route::ManualReader(_) => {
                 let state = reader::mount(ui, &cx, page, &route);
                 self.navigation.borrow_mut().reader_state = state;
                 return;
@@ -516,10 +512,8 @@ fn setup(
     waker: Waker,
     system_light: Arc<AtomicBool>,
 ) {
-    theme::apply(theme::resolve(
-        &settings,
-        system_light.load(Ordering::Relaxed),
-    ));
+    theme::set_system_light(system_light.load(Ordering::Relaxed));
+    theme::apply(theme::resolve(&settings, theme::system_light()));
     ui.set_scroll_bar_color(theme::scroll_bar());
     apply_interface_scale(ui, settings.interface_scale);
     ui.load_font(include_bytes!("../../font/ZanUIFallback-Regular.otf").to_vec());
@@ -641,17 +635,18 @@ fn setup(
             });
             let theme_context = cx.clone();
             ui.add_on_draw(move |ui| {
-                // Don't disrupt an open dialog or an active reader to follow a desktop change.
-                let route = theme_context.navigation.borrow().current();
-                if theme_context.modals.is_open() || route.is_reader() {
-                    return;
-                }
                 #[cfg(target_os = "linux")]
                 let is_light = system_light.load(Ordering::Relaxed);
                 #[cfg(not(target_os = "linux"))]
                 // SAFETY: only reads the OS preference; Yoru still owns the window.
                 let is_light = unsafe { ui.raw_window() }.and_then(|window| window.theme())
                     == Some(yoru::winit::window::Theme::Light);
+                theme::set_system_light(is_light);
+                // Don't disrupt an open dialog or an active reader to follow a desktop change.
+                let route = theme_context.navigation.borrow().current();
+                if theme_context.modals.is_open() || route.is_reader() {
+                    return;
+                }
                 let settings = theme_context.settings.borrow();
                 let palette_changed = theme::apply(theme::resolve(&settings, is_light));
                 let language_changed = i18n::apply(settings.ui_language);
@@ -750,7 +745,7 @@ fn action_button(title: &str, width: f32) -> Button {
 
 fn control_glass(route: Route, settings: &Settings) -> bool {
     match route {
-        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => false,
+        Route::Reader(_) | Route::ManualReader(_) => false,
         Route::Detail(_) => true,
         _ => settings.onboarding_complete && settings.glass_home_page,
     }

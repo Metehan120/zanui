@@ -110,12 +110,7 @@ pub(super) fn install(ui: &mut Ui, cx: &Context) {
             return;
         }
         let route = cx.navigation.borrow().current();
-        if !supported_modifiers
-            || matches!(
-                route,
-                Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_)
-            )
-        {
+        if !supported_modifiers || matches!(route, Route::Reader(_) | Route::ManualReader(_)) {
             return;
         }
         // Yoru doesn't expose whether a focused node accepts text. Conservatively

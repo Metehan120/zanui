@@ -14,7 +14,17 @@ thread_local! {
     static GLASS_CONTROLS: Cell<bool> = const { Cell::new(false) };
     /// Replaces the accent on the current page, but not on the sidebar and the top bar.
     static PAGE_ACCENT: Cell<Option<[u8; 4]>> = const { Cell::new(None) };
+    /// Whether the desktop is light. Known shortly after the start, and can change.
+    static SYSTEM_LIGHT: Cell<bool> = const { Cell::new(false) };
     static CORNERS: Cell<CornerStyle> = const { Cell::new(CornerStyle::Soft) };
+}
+
+pub(super) fn set_system_light(light: bool) {
+    SYSTEM_LIGHT.set(light);
+}
+
+pub(super) fn system_light() -> bool {
+    SYSTEM_LIGHT.get()
 }
 
 pub(super) fn builtin(mode: ThemeMode, system_light: bool) -> ThemePalette {
@@ -51,6 +61,20 @@ pub(super) fn accent_color(accent: Accent, custom: Option<[u8; 3]>) -> Option<[u
         Accent::Custom => custom?,
     };
     Some([r, g, b, 255])
+}
+
+pub(super) fn accent_name(accent: Accent) -> &'static str {
+    match accent {
+        Accent::Theme => "accent_theme",
+        Accent::Blue => "accent_blue",
+        Accent::Purple => "accent_purple",
+        Accent::Pink => "accent_pink",
+        Accent::Red => "accent_red",
+        Accent::Orange => "accent_orange",
+        Accent::Yellow => "accent_yellow",
+        Accent::Green => "accent_green",
+        Accent::Custom => "accent_custom",
+    }
 }
 
 /// The accent the current theme has without a preset.

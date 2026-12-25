@@ -220,6 +220,24 @@ impl Default for Preferences {
     }
 }
 
+impl Preferences {
+    /// The online chapter to go on with, unless this title was last read from local files that
+    /// are still there.
+    pub(super) fn last_read_online(&self, media: Media, linked: bool) -> Option<&OnlineResume> {
+        self.online_resume
+            .get(&media.key)
+            .filter(|saved| !media.manual && (saved.opened_at > 0 || !linked))
+    }
+
+    /// Remembers a local chapter as the last one read. The online chapter is kept, but without its
+    /// time, which marks it as the older of the two. Returns whether anything changed.
+    pub(super) fn read_locally(&mut self, media: Media, chapter: u32) -> bool {
+        let moved = self.last_chapters.insert(media.key, chapter) != Some(chapter);
+        let online = self.online_resume.get_mut(&media.key);
+        online.is_some_and(|saved| std::mem::take(&mut saved.opened_at) > 0) || moved
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Preference {
     Fit(Fit),
@@ -620,7 +638,7 @@ fn update(path: &Path, media: Media, save: Save) -> Result<(), String> {
         Save::Local {
             chapter, remember, ..
         } => {
-            if !remember || prefs.last_chapters.insert(media.key, chapter) == Some(chapter) {
+            if !remember || !prefs.read_locally(media, chapter) {
                 return Ok(());
             }
         }
@@ -751,6 +769,33 @@ mod tests {
         assert!(!preferences.rtl);
         assert_eq!(preferences.last_chapters.get(&21), Some(&7));
         assert!(preferences.webtoon_manga.contains(&21));
+    }
+
+    #[test]
+    fn a_title_opens_where_it_was_last_read() {
+        let media = Media::new(21, false).unwrap();
+        let mut prefs = Preferences::default();
+        assert!(prefs.last_read_online(media, false).is_none());
+        assert!(prefs.read_locally(media, 3));
+        assert!(!prefs.read_locally(media, 3));
+        assert!(prefs.last_read_online(media, true).is_none());
+
+        let online = OnlineResume {
+            provider_id: "provider".into(),
+            title_id: "title".into(),
+            title: "Title".into(),
+            chapter_id: "4".into(),
+            opened_at: 9,
+        };
+        prefs.online_resume.insert(media.key, online.clone());
+        assert_eq!(prefs.last_read_online(media, true), Some(&online));
+
+        // The same local chapter again still makes local the last one.
+        assert!(prefs.read_locally(media, 3));
+        assert!(prefs.last_read_online(media, true).is_none());
+        // Without its files, the online chapter is all there is to go on with.
+        assert!(prefs.last_read_online(media, false).is_some());
+        assert_eq!(prefs.online_resume[&media.key].key(), online.key());
     }
 
     #[test]

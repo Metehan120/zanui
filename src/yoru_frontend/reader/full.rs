@@ -351,13 +351,8 @@ impl Reader {
     }
 
     /// Builds the fullscreen controls, all hidden, over what the reader has already.
-    pub(super) fn build_full(
-        &self,
-        ui: &mut Ui,
-        online: bool,
-        hints: &mut Vec<DirectionHint>,
-    ) -> Rc<Full> {
-        let (side, body) = self.full_panel(ui, online, hints, true);
+    pub(super) fn build_full(&self, ui: &mut Ui, hints: &mut Vec<DirectionHint>) -> Rc<Full> {
+        let (side, body) = self.full_panel(ui, hints, true);
 
         let mut parts = None;
         let bar = Panel::new(Size::Px(BAR_WIDTH), Size::Px(BAR_HEIGHT), theme::surface())

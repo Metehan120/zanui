@@ -50,7 +50,7 @@ pub(super) fn route_label(route: Route) -> &'static str {
         Route::Account => "account_sync",
         Route::Settings => "settings",
         Route::Detail(_) | Route::ManualDetail(_) => "title_details",
-        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => "manga_reader",
+        Route::Reader(_) | Route::ManualReader(_) => "manga_reader",
     })
 }
 
@@ -438,7 +438,7 @@ pub(super) fn route_icon(route: Route) -> Icon {
         Route::Account => Icon::User,
         Route::Settings => Icon::Settings,
         Route::Detail(_) | Route::ManualDetail(_) => Icon::Info,
-        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => Icon::FileText,
+        Route::Reader(_) | Route::ManualReader(_) => Icon::FileText,
     }
 }
 

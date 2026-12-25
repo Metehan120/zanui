@@ -1694,5 +1694,17 @@
   "reader_go_to_page": "Go to page…",
   "reader_keys": "← → page · Shift+← → chapter · Space next · ↑ ↓ scroll · H controls · F11 fullscreen · Esc back",
   "artwork_kind_portrait": "Portrait",
-  "accent_custom": "Your own color"
+  "accent_custom": "Your own color",
+  "welcome_lead": "ZanUI finds anime and manga, keeps your place, and opens your chapters. It all stays on this device unless you connect AniList.",
+  "welcome_read_hint": "Open your own chapters, or add a provider.",
+  "sync_help_sync_about": "Uploads your edits, then downloads your lists.",
+  "sync_help_pull_about": "Only downloads. Edits you haven’t uploaded are kept.",
+  "sync_help_removed": "… with Removed",
+  "sync_help_removed_about": "Also brings back titles you removed here that are still on AniList.",
+  "sync_help_removing": "Removing a title",
+  "sync_help_removing_about": "Removes it here only, never from AniList.",
+  "sync_help_excluded": "Excluded titles",
+  "sync_help_excluded_about": "Aren’t uploaded or updated. Exclude one while editing it.",
+  "sync_help_favorites": "Favorites",
+  "sync_help_favorites_about": "Stay on this device."
 }

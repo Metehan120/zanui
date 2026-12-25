@@ -121,16 +121,19 @@ impl Reader {
         }
         ui.clear_children(content);
         let Some(card) = card else { return };
-        let online = self.0.borrow().start_online;
+        let local = {
+            let s = self.0.borrow();
+            s.manga.is_some() && !s.start_online
+        };
         let fullscreen = self.fullscreen();
         let numbered = |key, chapter: u32| tr(key).replace("{chapter}", &chapter.to_string());
         let (heading, detail) = match card {
             Card::Loading => (
                 tr("loading_page").to_owned(),
-                if online {
-                    ""
-                } else {
+                if local {
                     tr("preparing_your_local_chapter")
+                } else {
+                    ""
                 },
             ),
             Card::PickOnline => (
