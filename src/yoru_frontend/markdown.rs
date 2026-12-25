@@ -1,15 +1,17 @@
 //! AniList input policy for Yoru's native Markdown widget.
 
-use std::{borrow::Cow, ops::Range, sync::LazyLock};
+use std::{borrow::Cow, cell::Cell, ops::Range, rc::Rc, sync::LazyLock};
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 use yoru::{
+    Ui,
+    layout::StackLayout,
     utils::{Color, Size},
     widgets::{Markdown, MarkdownStyle},
 };
 
-use crate::yoru_frontend::theme;
+use crate::yoru_frontend::{i18n::tr, theme};
 
 pub(in crate::yoru_frontend) fn hide_spoilers(mut rest: &str) -> Cow<'_, str> {
     let Some(start) = rest.find("~!") else {
@@ -39,6 +41,49 @@ pub(in crate::yoru_frontend) fn hide_spoilers(mut rest: &str) -> Cow<'_, str> {
         }
     }
     Cow::Owned(safe)
+}
+
+fn has_spoilers(raw: &str) -> bool {
+    raw.contains("~!")
+}
+
+/// The text with its spoilers readable, for a reader who asked for them.
+fn reveal_spoilers(raw: &str) -> String {
+    raw.replace("~!", "").replace("!~", "")
+}
+
+/// Draws a text that hides its own spoilers, under a "Show spoilers" checkbox if it has any.
+pub(in crate::yoru_frontend) fn with_spoilers(
+    ui: &mut Ui,
+    raw: &str,
+    draw: impl Fn(&mut Ui, &str) + 'static,
+) {
+    if !has_spoilers(raw) {
+        return draw(ui, raw);
+    }
+    let raw = raw.to_owned();
+    let draw = Rc::new(draw);
+    let column = |gap| StackLayout::vertical(Size::Fill, Size::Auto).gap(gap);
+    ui.stack(column(8.0), |ui| {
+        let body = Rc::new(Cell::new(None));
+        let (target, redraw, text) = (body.clone(), draw.clone(), raw.clone());
+        theme::checkbox(tr("show_spoilers"), 260.0)
+            .on_change(move |ui, shown| {
+                let Some(body) = target.get() else {
+                    return;
+                };
+                ui.clear_children(body);
+                ui.child_of(body, |ui| {
+                    if shown {
+                        redraw(ui, &reveal_spoilers(&text));
+                    } else {
+                        redraw(ui, &text);
+                    }
+                });
+            })
+            .build(ui);
+        body.set(Some(ui.stack(column(0.0), |ui| draw(ui, &raw))));
+    });
 }
 
 pub(in crate::yoru_frontend) fn description_source(raw: &str, rich: bool) -> String {
@@ -176,6 +221,15 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn revealed_spoilers_keep_their_text_and_lose_their_marks() {
+        let raw = "Before ~!outer ~!inner!~ secret!~ after";
+        assert!(has_spoilers(raw));
+        let shown = reveal_spoilers(raw);
+        assert_eq!(shown, "Before outer inner secret after");
+        assert!(!has_spoilers(&shown));
     }
 
     #[test]

@@ -7258,6 +7258,7 @@ dependencies = [
  "eframe",
  "egui_commonmark",
  "env_logger",
+ "fontdb",
  "futures-util",
  "getrandom 0.4.4",
  "hardened-malloc",

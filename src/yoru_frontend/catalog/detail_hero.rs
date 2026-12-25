@@ -133,7 +133,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
             let image = cx.artwork(ui, url, geometry.width, geometry.banner);
             artwork::Kind::Banner.install(ui, cx, image, page);
             if let Some(mut frame) = ui.frame_mut(image) {
-                frame.style.radius = Corners::all(12.0);
+                frame.style.radius = Corners::from(theme::radius(12));
                 frame.geometry.clip = true;
             }
             // A child fades the lower half into the page, without altering cached pixels.
@@ -142,7 +142,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
                 let mut overlay = Frame::new(Size::Fill, Size::Px(geometry.banner * 0.52), CLEAR)
                     .at(Vec2::new(0.0, geometry.banner * 0.48))
                     .gradient(background(), 180.0)
-                    .corners(0, 0, 12, 12);
+                    .corners(0, 0, theme::radius(12), theme::radius(12));
                 // In a single Yoru layer, images always paint after rectangles.
                 overlay.geometry.layer = 1;
                 fade = Some(ui.frame(overlay));
@@ -157,7 +157,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
                         let image =
                             poster(ui, cx, &page.image, geometry.cover, geometry.cover * 1.42);
                         if let Some(mut frame) = ui.frame_mut(image) {
-                            frame.style.radius = Corners::all(10.0);
+                            frame.style.radius = Corners::from(theme::radius(10));
                         }
                         cover_image = Some(image);
                         cards::adult_badge(ui, image, page);
@@ -619,7 +619,7 @@ fn badge(
     let width = text_width(ui, text, 11.0) + 18.0;
     let node = ui.frame(
         Frame::new(Size::Px(width), Size::Px(CHIP_HEIGHT), background)
-            .radius(6)
+            .radius(theme::radius(6))
             .border(1.0, border),
     );
     ui.child_of(node, |ui| {

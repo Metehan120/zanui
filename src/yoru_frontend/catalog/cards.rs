@@ -1,11 +1,15 @@
 use crate::yoru_frontend::i18n::tr;
+use std::cell::Cell;
 use yoru::{
     NodeId, Ui,
     layout::{Justify, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Size, Vec2},
 };
-use zanui::backend::cache::{AnimePage, ImageType, MediaKind};
+use zanui::backend::{
+    cache::{AnimePage, ImageType, MediaKind},
+    settings::PosterSize,
+};
 
 mod hover;
 mod placeholder;
@@ -21,7 +25,32 @@ use super::{
 };
 use crate::yoru_frontend::{CLEAR, chrome::page_inset, rail_width, theme};
 
-pub(super) const MIN_WIDTH: f32 = 162.0;
+thread_local! {
+    static POSTERS: Cell<PosterSize> = const { Cell::new(PosterSize::Medium) };
+}
+
+pub(in crate::yoru_frontend) fn set_poster_size(size: PosterSize) {
+    POSTERS.set(size);
+}
+
+/// The width of a card on a shelf.
+pub(super) fn shelf_width() -> f32 {
+    match POSTERS.get() {
+        PosterSize::Small => 152.0,
+        PosterSize::Medium => 188.0,
+        PosterSize::Large => 232.0,
+    }
+}
+
+/// The least width of a card in a grid, which stretches its cards to fill the row.
+pub(super) fn min_width() -> f32 {
+    match POSTERS.get() {
+        PosterSize::Small => 134.0,
+        PosterSize::Medium => 162.0,
+        PosterSize::Large => 212.0,
+    }
+}
+
 pub(super) const GAP: f32 = 16.0;
 const INSET: f32 = 11.0;
 const COVER_RATIO: f32 = 1.42;
@@ -30,13 +59,23 @@ const METADATA_HEIGHT: f32 = 16.0;
 const CARD_CHROME: f32 = 2.0 * INSET + 10.0 + TITLE_HEIGHT + 3.0 + METADATA_HEIGHT + 3.0;
 const BADGE_INSET: f32 = 8.0;
 
-pub(super) const fn height(width: f32) -> f32 {
+pub(super) fn height(width: f32) -> f32 {
     (width - INSET * 2.0) * COVER_RATIO + CARD_CHROME
 }
 
+fn available_width(window: f32) -> f32 {
+    (window - rail_width(window) - 2.0 * page_inset(window)).max(min_width())
+}
+
+pub(super) fn grid_columns(window: f32) -> usize {
+    ((available_width(window) + GAP) / (min_width() + GAP))
+        .floor()
+        .max(1.0) as usize
+}
+
 pub(super) fn initial_grid_width(window: f32) -> f32 {
-    let available = (window - rail_width(window) - 2.0 * page_inset(window)).max(MIN_WIDTH);
-    let columns = ((available + GAP) / (MIN_WIDTH + GAP)).floor().max(1.0);
+    let available = available_width(window);
+    let columns = grid_columns(window) as f32;
     (available - GAP * (columns - 1.0)) / columns
 }
 
@@ -140,6 +179,7 @@ fn cover(
     width: f32,
     radius: u32,
 ) -> NodeId {
+    let radius = theme::radius(radius);
     let height = width * COVER_RATIO;
     let url = image_url(image);
     let art = cx.artwork(ui, url.unwrap_or_default(), width, height);
@@ -251,7 +291,7 @@ fn badge(
 ) -> NodeId {
     let mut frame = Frame::new(Size::Px(width), Size::Px(24.0), fill)
         .at(Vec2::new(x, BADGE_INSET))
-        .radius(5)
+        .radius(theme::radius(5))
         .border(1.0, edge);
     frame.geometry.layer = 2;
     let node = ui.frame(frame);
@@ -288,10 +328,15 @@ mod tests {
 
     #[test]
     fn result_cards_keep_a_consistent_cover_ratio_at_multiple_widths() {
-        for window in [960.0, 1099.0, 1100.0, 1280.0, 1920.0] {
-            let width = initial_grid_width(window);
-            assert!(width >= MIN_WIDTH);
-            assert!(((height(width) - CARD_CHROME) / (width - 2.0 * INSET) - 1.42).abs() < 0.001);
+        for &size in PosterSize::ALL {
+            set_poster_size(size);
+            for window in [960.0, 1099.0, 1100.0, 1280.0, 1920.0] {
+                let width = initial_grid_width(window);
+                assert!(width >= min_width());
+                let ratio = (height(width) - CARD_CHROME) / (width - 2.0 * INSET);
+                assert!((ratio - 1.42).abs() < 0.001);
+            }
         }
+        set_poster_size(PosterSize::Medium);
     }
 }

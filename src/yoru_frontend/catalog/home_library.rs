@@ -14,7 +14,7 @@ use yoru::{
     utils::Size,
 };
 use zanui::backend::{
-    cache::{ImageType, MediaKind, storage::now},
+    cache::{AnimePage, ImageType, MediaKind, storage::now},
     chapters::ChapterStore,
     library::{Entry, Library, LibraryStore, ListStatus},
     settings::{ContinueWatchingSort, TitleLanguage},
@@ -26,7 +26,7 @@ use crate::yoru_frontend::{
     CLEAR,
     jumps::{self, Anchor, Jump},
     theme,
-    workspace::{completed, submit_library},
+    workspace::{ProgressStep, card, completed, submit_library},
 };
 
 mod progress;
@@ -37,6 +37,7 @@ use super::{
     home::{eyebrow, home_width, open_on_click, panel, panel_fill, space},
 };
 
+pub(super) const SPACE_ABOVE: f32 = 24.0;
 const BATCH: usize = 10;
 const GAP: f32 = 14.0;
 const CARD_HEIGHT: f32 = 196.0;
@@ -76,6 +77,9 @@ struct State {
     linked_manga: BTreeSet<u32>,
     offset: f32,
     limit: usize,
+    /// The order of the cards since progress was logged on one, so that it doesn't move away
+    /// from under the pointer.
+    order: Option<Vec<u32>>,
 }
 
 pub(super) fn mount(
@@ -116,13 +120,14 @@ pub(super) fn mount(
             linked_manga: BTreeSet::new(),
             offset: 0.0,
             limit: BATCH,
+            order: None,
         }));
         let mut picker = None;
         let mut toggle = None;
         let has_continue = library.entries.iter().any(|entry| active(entry, media));
         let manga = media == MediaKind::Manga;
         let mut sections = anchor.sections(8.0);
-        sections.track(space(ui, 24.0));
+        sections.track(space(ui, SPACE_ABOVE));
         if has_continue {
             sections.mark(
                 ui,
@@ -227,6 +232,7 @@ pub(super) fn mount(
                     return;
                 }
                 state.sort = sort;
+                state.order = None;
                 state.offset = 0.0;
                 state.limit = BATCH;
                 drop(state);
@@ -301,7 +307,10 @@ impl View {
         } else {
             state.sort
         };
-        let entries = sorted(&state.library, self.media, sort, &state.metadata);
+        let mut entries = sorted(&state.library, self.media, sort, &state.metadata);
+        if let Some(order) = &state.order {
+            keep_order(&mut entries, order);
+        }
         if entries.is_empty() {
             ui.clear_children(self.ranking);
             ui.clear_children(self.cards);
@@ -324,12 +333,15 @@ impl View {
             let width = card_width(home_width(ui.window_size().x()));
             let rail = Rail::mount(ui, &self.cx, CARD_HEIGHT, GAP, false);
             let scroll = rail.viewport;
-            let cx = rail.context(&self.cx);
+            let view = Self {
+                cx: rail.context(&self.cx),
+                ..self.clone()
+            };
             let mut count = entries.len().min(limit);
             let mut nodes = Vec::new();
             scroll.add(ui, |ui| {
                 for entry in &entries[..count] {
-                    nodes.push(continue_card(ui, &cx, entry, width));
+                    nodes.push(continue_card(ui, &view, entry, width));
                 }
             });
             rail.restore(ui, offset);
@@ -353,11 +365,11 @@ impl View {
                         }
                     }
                 }
-                if count < entries.len() && g.near_end() && !cx.modals.is_open() {
+                if count < entries.len() && g.near_end() && !view.cx.modals.is_open() {
                     let end = (count + BATCH).min(entries.len());
                     scroll.add(ui, |ui| {
                         for entry in &entries[count..end] {
-                            nodes.push(continue_card(ui, &cx, entry, width));
+                            nodes.push(continue_card(ui, &view, entry, width));
                         }
                     });
                     count = end;
@@ -538,6 +550,49 @@ impl View {
         self.draw_queue(ui);
     }
 
+    fn step_progress(&self, ui: &mut Ui, id: u32, step: ProgressStep) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.saving_progress {
+                return;
+            }
+            state.saving_progress = true;
+            state.progress_error = None;
+            if state.order.is_none() {
+                let sort = if self.media == MediaKind::Manga {
+                    ContinueWatchingSort::LatestWatched
+                } else {
+                    state.sort
+                };
+                let order = sorted(&state.library, self.media, sort, &state.metadata)
+                    .iter()
+                    .map(|entry| entry.media_id)
+                    .collect();
+                state.order = Some(order);
+            }
+        }
+        let write = submit_library(self.cx.runtime.handle(), move || {
+            card::step_progress(id, step)
+        });
+        let view = self.clone();
+        self.cx
+            .task(ui, self.queue, completed(write), move |ui, result| {
+                view.state.borrow_mut().saving_progress = false;
+                match result {
+                    Ok(library) => {
+                        view.state.borrow_mut().library = Rc::new(library);
+                        view.draw_continue(ui);
+                    }
+                    Err(error) => view.cx.notifications.push(
+                        ui,
+                        tr("my_library"),
+                        tr("home_progress_save_failed").replace("{error}", &error),
+                    ),
+                }
+                view.draw_queue(ui);
+            });
+    }
+
     fn expire_undo(&self, ui: &mut Ui, deadline: Instant) {
         let view = self.clone();
         ui.after(
@@ -595,6 +650,16 @@ fn sorted<'a>(
     entries
 }
 
+/// Sorts entries as they were shown, and new ones after them.
+fn keep_order(entries: &mut [&Entry], order: &[u32]) {
+    entries.sort_by_key(|entry| {
+        order
+            .iter()
+            .position(|id| *id == entry.media_id)
+            .unwrap_or(usize::MAX)
+    });
+}
+
 fn card_width(available: f32) -> f32 {
     let columns = ((available + GAP) / (360.0 + GAP)).floor().clamp(1.0, 3.0);
     ((available - GAP * (columns - 1.0)) / columns).clamp(1.0, 520.0)
@@ -609,6 +674,24 @@ fn entry_title(entry: &Entry, language: TitleLanguage) -> &str {
     )
 }
 
+/// What the library knows of a title, for its card menu.
+fn page_of(entry: &Entry) -> AnimePage {
+    let count = |total: Option<u32>| total.and_then(|total| i32::try_from(total).ok());
+    AnimePage {
+        id: entry.media_id as usize,
+        title: entry.title.clone(),
+        title_english: entry.title_english.clone(),
+        title_romaji: entry.title_romaji.clone(),
+        title_native: entry.title_native.clone(),
+        media_type: Some(entry.media_kind),
+        image: cover(entry),
+        episodes: count(entry.episodes),
+        chapters: count(entry.chapters),
+        volumes: count(entry.volumes),
+        ..Default::default()
+    }
+}
+
 fn cover(entry: &Entry) -> ImageType {
     if entry.image.trim().is_empty() {
         ImageType::Missing
@@ -621,7 +704,8 @@ fn total(entry: &Entry) -> Option<u32> {
     entry.progress_total().filter(|total| *total > 0)
 }
 
-fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId {
+fn continue_card(ui: &mut Ui, view: &View, entry: &Entry, width: f32) -> NodeId {
+    let cx = &view.cx;
     let glass = cx.settings.borrow().glass_home_page;
     let (fill, border) = if glass {
         (panel_fill(cx), theme::border())
@@ -634,6 +718,7 @@ fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId
             .clip(true),
     );
     open_on_click(ui, card, cx, entry.media_id);
+    super::cards::install_context_menu(ui, cx, card, &page_of(entry));
     super::super::motion::poster_hover(ui, card, &cx.settings);
     let name = entry_title(entry, cx.settings.borrow().title_language);
     let status = match (entry.is_manga(), entry.status) {
@@ -768,7 +853,25 @@ fn continue_card(ui: &mut Ui, cx: &Context, entry: &Entry, width: f32) -> NodeId
                                     .build(ui);
                             },
                         );
-                        super::link(ui, cx, tr("details"), 70.0, Route::Detail(entry.media_id));
+                        let unit = if manga {
+                            tr("unit_chapter_short")
+                        } else {
+                            tr("unit_episode_short")
+                        };
+                        for (step, sign) in
+                            [(ProgressStep::Back, "−"), (ProgressStep::Forward, "+")]
+                        {
+                            let button =
+                                super::super::action_button(&format!("{sign}1 {unit}"), 62.0);
+                            if step.next(entry).is_some() {
+                                let (view, id) = (view.clone(), entry.media_id);
+                                button
+                                    .on_click(move |ui| view.step_progress(ui, id, step))
+                                    .build(ui);
+                            } else {
+                                button.disabled().build(ui);
+                            }
+                        }
                     },
                 );
             },

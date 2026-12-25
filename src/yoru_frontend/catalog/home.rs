@@ -15,7 +15,7 @@ use yoru::{
 };
 use zanui::backend::{
     cache::{AnimePage, MediaKind, SearchPage},
-    settings::{ContinueWatchingSort, MotionPreference},
+    settings::{ContinueWatchingSort, HomeSection, MotionPreference},
 };
 
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
@@ -26,11 +26,12 @@ use super::{
 };
 use crate::yoru_frontend::{
     CLEAR, calendar,
-    jumps::{Jump, Sections},
+    jumps::{Anchor, Jump, Sections},
     modal, motion, rail_width, theme, topbar,
 };
 
-use super::feed::rail::{POSTER_GAP, POSTER_WIDTH as CARD_WIDTH, Rail};
+use super::cards::shelf_width;
+use super::feed::rail::{POSTER_GAP, Rail};
 
 const SPOTLIGHT_LIMIT: usize = 5;
 const SLIDE_INTERVAL: Duration = Duration::from_secs(8);
@@ -42,7 +43,6 @@ const CALENDAR_HEIGHT: f32 = 860.0;
 const ARROW_GAP: f32 = 16.0;
 /// Enough to fill the row of a 4K window; the rest is clipped.
 const PLACEHOLDERS: usize = 20;
-const CARD_HEIGHT: f32 = super::cards::height(CARD_WIDTH);
 const SECTION_GAP: f32 = 52.0;
 
 pub(in crate::yoru_frontend) struct HomeState {
@@ -177,141 +177,298 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
         let base = cx.clone();
         let cx = cx.clipped_to(scroll.root);
         scroll.add(ui, |ui| {
+            let layout = cx.settings.borrow().home_layout;
             let mut sections = Sections::new(scroll.root, 0.0, 0.0);
-            sections.mark(ui, &cx, Jump::Spotlight);
-            let spotlight = sections.block(ui, 0.0, |ui| {
-                Spotlight::mount(ui, &cx, scroll.root, kind, artwork.map(|node| (base, node)))
-            });
-            let activity_anchor = sections.next();
-            let activity = sections.track(slot(ui));
-            sections.track(space(ui, SECTION_GAP));
-            let shelves = [
-                (
-                    browser::Order::Trending,
-                    tr("in_the_conversation"),
-                    if kind == MediaKind::Manga {
-                        tr("the_manga_everyone_is_talking_about")
-                    } else {
-                        tr("the_anime_everyone_is_talking_about")
-                    },
-                ),
-                (
-                    browser::Order::Popular,
-                    tr("worth_the_obsession"),
-                    tr("big_worlds_unforgettable_characters_all_time_favorites"),
-                ),
-                (
-                    browser::Order::Upcoming,
-                    tr("on_the_horizon"),
-                    tr("home_your_next_obsession_is_on_its_way"),
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(index, (order, heading, subtitle))| {
-                let target = PageTarget::Media(browser::Criteria::feed(kind, order, include_adult));
-                let featured = (index == 0).then(|| spotlight.clone());
-                sections.mark(
-                    ui,
-                    &cx,
-                    [Jump::Trending, Jump::Popular, Jump::Upcoming][index],
-                );
-                let shelf = sections.block(ui, 0.0, |ui| {
-                    Shelf::mount(
-                        ui,
-                        &cx,
-                        (usize::from(kind == MediaKind::Manga), index),
-                        heading,
-                        subtitle,
-                        target,
-                        featured,
-                        move |ui, cx| {
-                            browser::open_discover(ui, cx, kind, order);
-                        },
-                    )
-                });
-                sections.track(space(ui, SECTION_GAP));
-                shelf.load(ui, false);
-                shelf
-            })
-            .collect::<Vec<_>>();
-            if kind == MediaKind::Anime {
-                sections.mark(ui, &cx, Jump::HomeRecommendations);
-            }
-            let recommendations = sections.track(slot(ui));
-            let request = sections.track(slot(ui));
-            let context = cx.clone();
-            let reload_library = move |ui: &mut Ui| {
-                replace(ui, request, |ui| {
-                    let generation = slot(ui);
-                    let cx = context.clone();
-                    let activity_anchor = activity_anchor.clone();
-                    home_library::load(ui, &context, generation, move |ui, result| match result {
-                        Ok(library) => {
-                            let library = Rc::new(library);
-                            home_library::mount(
+            let mut spotlight = None;
+            let mut activity = None;
+            let mut recommendations = None;
+            let mut shelves = Vec::new();
+            let mut above = None;
+            for section in layout.visible() {
+                // The recommendations are anime only.
+                if section == HomeSection::Recommended && kind != MediaKind::Anime {
+                    continue;
+                }
+                if let Some(above) = above.replace(section) {
+                    sections.track(space(ui, section_gap(above, section)));
+                }
+                match section {
+                    HomeSection::Spotlight => {
+                        sections.mark(ui, &cx, Jump::Spotlight);
+                        let background = artwork.map(|node| (base.clone(), node));
+                        spotlight = Some(sections.block(ui, 0.0, |ui| {
+                            Spotlight::mount(ui, &cx, scroll.root, kind, background)
+                        }));
+                    }
+                    HomeSection::Continue => {
+                        let anchor = sections.next();
+                        activity = Some((sections.track(slot(ui)), anchor));
+                    }
+                    HomeSection::Trending | HomeSection::Popular | HomeSection::Upcoming => {
+                        let (index, order, jump, heading, subtitle) = shelf_details(section, kind);
+                        sections.mark(ui, &cx, jump);
+                        let shelf = sections.block(ui, 0.0, |ui| {
+                            Shelf::mount(
                                 ui,
                                 &cx,
-                                activity,
-                                kind,
-                                Rc::clone(&library),
-                                activity_anchor,
-                            );
-                            if kind == MediaKind::Anime {
-                                ui.clear_children(recommendations);
-                                home_picks::mount(ui, &cx, recommendations, &library);
-                            }
-                        }
-                        Err(error) => {
-                            ui.clear_children(recommendations);
-                            replace(ui, activity, |ui| {
-                                space(ui, 24.0);
-                                wrapped(
-                                    ui,
-                                    &tr("home_library_load_failed")
-                                        .replace("{error}", &error.to_string()),
-                                );
-                            });
-                        }
-                    });
-                });
-            };
-            reload_library(ui);
-            sections.track(space(ui, 24.0));
-            sections.mark(ui, &cx, Jump::AiringCalendar);
-            let month =
-                ui.frame(panel(Size::Fill, Size::Px(CALENDAR_HEIGHT), panel_fill(&cx)).clip(true));
-            let calendar_context = cx.clipped_to(month);
-            let mut mounted = false;
-            ui.on_update(month, move |ui, node| {
-                if !mounted
-                    && ui.frame_mut(scroll.root).is_some_and(|frame| {
-                        let g = frame.geometry;
-                        g.size.y() > 0.0
-                            && g.content.y() - g.scroll.y() - g.size.y()
-                                < CALENDAR_HEIGHT + HOME_BOTTOM
-                    })
-                {
-                    mounted = true;
-                    calendar::mount(ui, &calendar_context, node);
+                                (usize::from(kind == MediaKind::Manga), index),
+                                heading,
+                                subtitle,
+                                feed(kind, order, include_adult),
+                                move |ui, cx| browser::open_discover(ui, cx, kind, order),
+                            )
+                        });
+                        shelves.push((section, shelf));
+                    }
+                    HomeSection::Recommended => {
+                        sections.mark(ui, &cx, Jump::HomeRecommendations);
+                        recommendations = Some(sections.track(slot(ui)));
+                    }
+                    HomeSection::Calendar => {
+                        sections.mark(ui, &cx, Jump::AiringCalendar);
+                        let anchor = sections.next();
+                        sections.track(mount_calendar(ui, &cx, scroll.root, anchor));
+                    }
                 }
-            });
+            }
+            if above.is_none() {
+                label(ui, tr("home_layout_empty"));
+            }
+
+            // The spotlight shows the first trending titles. Without that shelf it loads them itself.
+            let mut own_feed = None;
+            if let Some(spotlight) = spotlight {
+                match shelves
+                    .iter_mut()
+                    .find(|(section, _)| *section == HomeSection::Trending)
+                {
+                    Some((_, shelf)) => shelf.spotlight = Some(spotlight),
+                    None => {
+                        own_feed = Some(SpotlightFeed {
+                            target: feed(kind, browser::Order::Trending, include_adult),
+                            busy: Rc::default(),
+                            spotlight,
+                        });
+                    }
+                }
+            }
+            let shelves: Vec<_> = shelves.into_iter().map(|(_, shelf)| shelf).collect();
+            for shelf in &shelves {
+                shelf.load(ui, false);
+            }
+            if let Some(feed) = &own_feed {
+                feed.load(ui, false);
+            }
+            let reload_library = (activity.is_some() || recommendations.is_some())
+                .then(|| load_library(ui, &cx, kind, activity, recommendations));
             let loading = shelves
                 .iter()
                 .map(|shelf| shelf.busy.clone())
+                .chain(own_feed.iter().map(|feed| feed.busy.clone()))
                 .collect::<Vec<_>>();
             cx.refresh_action(
                 ui,
                 move || loading.iter().any(|busy| busy.get()),
                 move |ui| {
-                    reload_library(ui);
+                    if let Some(reload) = &reload_library {
+                        reload(ui);
+                    }
                     for shelf in &shelves {
                         shelf.load(ui, true);
+                    }
+                    if let Some(feed) = &own_feed {
+                        feed.load(ui, true);
                     }
                 },
             );
         });
     });
+}
+
+fn feed(kind: MediaKind, order: browser::Order, include_adult: bool) -> PageTarget {
+    PageTarget::Media(browser::Criteria::feed(kind, order, include_adult))
+}
+
+/// The library and recommendation sections stay empty without titles, so they bring part of the
+/// space around them.
+fn section_gap(above: HomeSection, below: HomeSection) -> f32 {
+    let brought = match (above, below) {
+        (HomeSection::Recommended, HomeSection::Continue) => 52.0,
+        (_, HomeSection::Continue) => home_library::SPACE_ABOVE,
+        (HomeSection::Recommended, _) => 28.0,
+        _ => 0.0,
+    };
+    if (above, below) == (HomeSection::Spotlight, HomeSection::Continue) {
+        0.0
+    } else {
+        SECTION_GAP - brought
+    }
+}
+
+/// The saved offset, order, jump, heading and subtitle of a shelf.
+fn shelf_details(
+    section: HomeSection,
+    kind: MediaKind,
+) -> (usize, browser::Order, Jump, &'static str, &'static str) {
+    match section {
+        HomeSection::Popular => (
+            1,
+            browser::Order::Popular,
+            Jump::Popular,
+            tr("worth_the_obsession"),
+            tr("big_worlds_unforgettable_characters_all_time_favorites"),
+        ),
+        HomeSection::Upcoming => (
+            2,
+            browser::Order::Upcoming,
+            Jump::Upcoming,
+            tr("on_the_horizon"),
+            tr("home_your_next_obsession_is_on_its_way"),
+        ),
+        _ => (
+            0,
+            browser::Order::Trending,
+            Jump::Trending,
+            tr("in_the_conversation"),
+            if kind == MediaKind::Manga {
+                tr("the_manga_everyone_is_talking_about")
+            } else {
+                tr("the_anime_everyone_is_talking_about")
+            },
+        ),
+    }
+}
+
+/// Loads the library into its sections, again after every edit. Returns what reloads it.
+fn load_library(
+    ui: &mut Ui,
+    cx: &Context,
+    kind: MediaKind,
+    activity: Option<(NodeId, Anchor)>,
+    recommendations: Option<NodeId>,
+) -> Rc<dyn Fn(&mut Ui)> {
+    let request = slot(ui);
+    let context = cx.clone();
+    let reload: Rc<dyn Fn(&mut Ui)> = Rc::new(move |ui| {
+        replace(ui, request, |ui| {
+            let generation = slot(ui);
+            let cx = context.clone();
+            let activity = activity.clone();
+            home_library::load(ui, &context, generation, move |ui, result| match result {
+                Ok(library) => {
+                    let library = Rc::new(library);
+                    if let Some((node, anchor)) = activity {
+                        home_library::mount(ui, &cx, node, kind, Rc::clone(&library), anchor);
+                    }
+                    if let Some(node) = recommendations {
+                        ui.clear_children(node);
+                        home_picks::mount(ui, &cx, node, &library);
+                    }
+                }
+                Err(error) => {
+                    if let Some(node) = recommendations {
+                        ui.clear_children(node);
+                    }
+                    if let Some(node) = activity.map(|(node, _)| node).or(recommendations) {
+                        replace(ui, node, |ui| {
+                            space(ui, 24.0);
+                            wrapped(
+                                ui,
+                                &tr("home_library_load_failed")
+                                    .replace("{error}", &error.to_string()),
+                            );
+                        });
+                    }
+                }
+            });
+        });
+    });
+    reload(ui);
+    let follow = reload.clone();
+    let mut edits = crate::yoru_frontend::workspace::card::edits();
+    ui.on_update(request, move |ui, _| {
+        if edits != crate::yoru_frontend::workspace::card::edits() {
+            edits = crate::yoru_frontend::workspace::card::edits();
+            follow(ui);
+        }
+    });
+    reload
+}
+
+/// The calendar loads once it is about to be seen.
+fn mount_calendar(ui: &mut Ui, cx: &Context, scroll: NodeId, anchor: Anchor) -> NodeId {
+    let month = ui.frame(panel(Size::Fill, Size::Px(CALENDAR_HEIGHT), panel_fill(cx)).clip(true));
+    let cx = cx.clipped_to(month);
+    let mut mounted = false;
+    ui.on_update(month, move |ui, node| {
+        if mounted {
+            return;
+        }
+        let Some(end) = ui.frame_mut(scroll).and_then(|frame| {
+            let g = frame.geometry;
+            (g.size.y() > 0.0).then_some(g.scroll.y() + g.size.y())
+        }) else {
+            return;
+        };
+        if anchor.offset(ui).is_some_and(|top| top + HOME_TOP < end) {
+            mounted = true;
+            calendar::mount(ui, &cx, node);
+        }
+    });
+    month
+}
+
+/// Fills the spotlight while the shelf that normally does is hidden.
+#[derive(Clone)]
+struct SpotlightFeed {
+    target: PageTarget,
+    busy: Rc<Cell<bool>>,
+    spotlight: Spotlight,
+}
+
+impl SpotlightFeed {
+    fn load(&self, ui: &mut Ui, refresh: bool) {
+        if self.busy.replace(true) {
+            return;
+        }
+        let feed = self.clone();
+        let cx = &self.spotlight.cx;
+        self.target.load(
+            ui,
+            cx,
+            self.spotlight.root,
+            1,
+            refresh,
+            move |ui, update| {
+                let page = match update {
+                    Update::Preview(page) => page,
+                    Update::Finished(result) => {
+                        feed.busy.set(false);
+                        match result {
+                            Ok(page) => page,
+                            Err(error) => {
+                                feed.spotlight.cx.notifications.push_event(
+                                    ui,
+                                    crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
+                                    "AniList",
+                                    error,
+                                );
+                                return;
+                            }
+                        }
+                    }
+                };
+                let adult = feed.spotlight.cx.settings.borrow().enable_hentai;
+                let items = page
+                    .items
+                    .into_iter()
+                    .filter(|page| shelf_title_visible(page, adult))
+                    .take(SPOTLIGHT_LIMIT)
+                    .collect();
+                feed.spotlight.install(ui, items);
+            },
+        );
+    }
 }
 
 #[derive(Clone)]
@@ -335,7 +492,6 @@ struct ShelfPreview {
 }
 
 impl Shelf {
-    #[allow(clippy::too_many_arguments)]
     fn mount(
         ui: &mut Ui,
         cx: &Context,
@@ -343,7 +499,6 @@ impl Shelf {
         title: &str,
         subtitle: &str,
         target: PageTarget,
-        spotlight: Option<Spotlight>,
         view_all: impl FnMut(&mut Ui, &Context) + 'static,
     ) -> Self {
         let mut arrows = None;
@@ -376,7 +531,13 @@ impl Shelf {
         );
         space(ui, 18.0);
         let fades = !cx.settings.borrow().glass_home_page;
-        let rail = Rail::mount(ui, cx, CARD_HEIGHT, POSTER_GAP, fades);
+        let rail = Rail::mount(
+            ui,
+            cx,
+            super::cards::height(shelf_width()),
+            POSTER_GAP,
+            fades,
+        );
         let scroll = rail.viewport;
         let status = slot(ui);
         let shelf = Self {
@@ -390,7 +551,7 @@ impl Shelf {
             seen: Rc::default(),
             preview: Rc::default(),
             offset_key,
-            spotlight,
+            spotlight: None,
         };
         let [previous, next] = arrows.expect("shelf header was mounted");
         let movement = Rc::new(Cell::new(None));
@@ -482,9 +643,14 @@ impl Shelf {
         });
         scroll.add(ui, |ui| {
             let rail = shelf.rail.clone();
-            super::cards::placeholders(ui, &shelf.cx, PLACEHOLDERS, CARD_WIDTH, move |ui| {
-                rail.metrics(ui).is_some()
-            });
+            super::cards::placeholders(
+                ui,
+                &shelf.cx,
+                PLACEHOLDERS,
+                Size::Px(shelf_width()),
+                shelf_width(),
+                move |ui| rail.metrics(ui).is_some(),
+            );
         });
         shelf
     }
@@ -615,8 +781,13 @@ impl Shelf {
         self.rail.viewport.add(ui, |ui| {
             for page in items {
                 if shelf_title_visible(page, adult) && seen.insert(page.id) {
-                    let node =
-                        super::cards::mount(ui, &self.cx, page, Size::Px(CARD_WIDTH), CARD_WIDTH);
+                    let node = super::cards::mount(
+                        ui,
+                        &self.cx,
+                        page,
+                        Size::Px(shelf_width()),
+                        shelf_width(),
+                    );
                     added.push((page.id, node));
                 }
             }
@@ -642,7 +813,7 @@ impl Shelf {
             if items.is_empty() && !data.has_next_page {
                 0.0
             } else {
-                CARD_HEIGHT
+                super::cards::height(shelf_width())
             },
         );
         self.append(ui, &items);
@@ -664,7 +835,7 @@ fn shelf_title_visible(page: &AnimePage, adult: bool) -> bool {
 }
 
 fn page_scroll(offset: f32, viewport: f32, extent: f32, direction: f32) -> f32 {
-    let step = CARD_WIDTH + ARROW_GAP;
+    let step = shelf_width() + ARROW_GAP;
     let cards = (viewport / step).floor().max(1.0);
     (offset + cards * step * direction).clamp(0.0, (extent - viewport).max(0.0))
 }
@@ -899,7 +1070,7 @@ impl Spotlight {
                         ui.child_of(art_slot, |ui| {
                             let art = poster(ui, &self.cx, &page.image, cover, cover * 1.42);
                             if let Some(mut frame) = ui.frame_mut(art) {
-                                frame.style.radius = yoru::utils::Corners::all(10.0);
+                                frame.style.radius = yoru::utils::Corners::from(theme::radius(10));
                                 frame.style.border = 1.0;
                                 frame.style.border_color = theme::border();
                             }
@@ -1062,7 +1233,7 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
                         Size::Px(32.0),
                         theme::alpha(theme::gold(), 28),
                     )
-                    .radius(6)
+                    .radius(theme::radius(6))
                     .border(1.0, theme::alpha(theme::gold(), 65)),
                 );
                 ui.child_of(badge, |ui| {
@@ -1162,7 +1333,7 @@ pub(super) fn section_title(ui: &mut Ui, text: &str, width: Size) {
 fn spotlight_panel(cx: &Context) -> Frame {
     let glass = cx.settings.borrow().glass_home_page;
     panel(Size::Fill, Size::Auto, panel_fill(cx))
-        .radius(if glass { 12 } else { 16 })
+        .radius(theme::radius(if glass { 12 } else { 16 }))
         .border(1.0, theme::border())
         .clip(true)
 }
@@ -1189,7 +1360,7 @@ pub(super) fn panel_fill(cx: &Context) -> Color {
 
 pub(super) fn panel(width: Size, height: Size, fill: Color) -> Frame {
     Frame::new(width, height, fill)
-        .radius(12)
+        .radius(theme::radius(12))
         .border(1.0, theme::border())
 }
 

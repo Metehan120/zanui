@@ -88,10 +88,12 @@ struct MonthView {
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId) {
-    cx.calendar_selection.borrow_mut().get_or_insert_with(|| Selection {
-        day: Local::now().date_naive(),
-        scope: Scope::Library,
-    });
+    cx.calendar_selection
+        .borrow_mut()
+        .get_or_insert_with(|| Selection {
+            day: Local::now().date_naive(),
+            scope: Scope::Library,
+        });
     ui.child_of(parent, |ui| {
         let root = ui.stack(StackLayout::vertical(Size::Fill, Size::Fill), |_| {});
         Calendar {
@@ -268,7 +270,8 @@ impl MonthView {
                         .style(theme::segment(selection.scope == scope))
                         .on_click(move |ui| {
                             if selection.scope != scope {
-                                *calendar.selection.borrow_mut() = Some(Selection { scope, ..selection });
+                                *calendar.selection.borrow_mut() =
+                                    Some(Selection { scope, ..selection });
                                 calendar.open(ui, false);
                             }
                         })
@@ -408,7 +411,7 @@ impl MonthView {
         if let Some(mut frame) = ui.frame_mut(cell) {
             frame.geometry.width = Size::Fill;
             frame.geometry.clip = true;
-            frame.style.radius = 6_u32.into();
+            frame.style.radius = theme::radius(6).into();
             if art.is_none() {
                 frame.style.color = CLEAR;
             }
@@ -443,7 +446,7 @@ impl MonthView {
             f32::from(date == today)
         };
         let mut overlay = Frame::new(Size::Fill, Size::Fill, fill)
-            .radius(6)
+            .radius(theme::radius(6))
             .border(edge, theme::accent());
         // A scrim on the image’s layer would be painted beneath the texture.
         overlay.geometry.layer = 1;
@@ -460,7 +463,8 @@ impl MonthView {
                 day_preview(ui, date, date == today, episodes, ink, date_ink)
             });
             if in_month && edge == 0.0 {
-                let mut highlight = Frame::new(Size::Fill, Size::Fill, CLEAR).radius(6);
+                let mut highlight =
+                    Frame::new(Size::Fill, Size::Fill, CLEAR).radius(theme::radius(6));
                 highlight.geometry.layer = 2;
                 motion::poster_hover_overlay(ui, highlight, &cx.settings);
             }

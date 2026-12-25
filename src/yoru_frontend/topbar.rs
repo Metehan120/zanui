@@ -25,7 +25,7 @@ use crate::yoru_frontend::controls::{Button, ButtonHandle};
 use super::{
     CLEAR, Context, Navigation, Refresh, Route, catalog, chrome, i18n::tr, rail_width, theme,
 };
-use theme::{accent, muted};
+use theme::muted;
 
 pub(super) const HEIGHT: f32 = 72.0;
 const MEDIA_BUTTON_WIDTH: f32 = 61.0;
@@ -126,11 +126,14 @@ impl TopBar {
                     );
                     let popup = popup::Popup::default();
                     let (keys, keys_context) = (popup.clone(), cx.clone());
-                    let nav = cx.clone();
+                    let (nav, chosen) = (cx.clone(), popup.clone());
                     let search = theme::input(164.0)
                         .style(search_style(false))
                         .on_key(move |ui, _, event| keys.key(ui, &keys_context, event))
-                        .on_submit(move |ui, query| catalog::search(ui, &nav, query))
+                        .on_submit(move |ui, query| {
+                            let title = chosen.accept(ui, &nav, query);
+                            catalog::search(ui, &nav, title.as_deref().unwrap_or(query));
+                        })
                         .build(ui);
                     popup.attach(ui, cx, &search);
                     let toggle = popup.clone();
@@ -516,10 +519,10 @@ impl TopBar {
                 let home = cx.clone();
                 link(ui, Route::Home, move |ui| home.navigate(ui, Route::Home));
                 separator(ui);
-                if matches!(route, Route::Detail(_))
+                if route.is_title()
                     && let Some(index) = nav.history[..nav.cursor]
                         .iter()
-                        .rposition(|route| !matches!(route, Route::Detail(_)))
+                        .rposition(|route| !route.is_title())
                     && nav.history[index] != Route::Home
                 {
                     let cx = cx.clone();
@@ -545,6 +548,8 @@ fn search_style(glass_home: bool) -> TextInputStyle {
     let mut style = theme::input_style();
     style.height = 36.0;
     style.font_size = 13.0;
+    // The top bar outlives a page whose artwork gives it another accent.
+    style.focus = theme::app_accent();
     if glass_home {
         style.background = theme::alpha(theme::rail(), 85);
     }
@@ -573,7 +578,8 @@ fn separator(ui: &mut Ui) {
 fn link(ui: &mut Ui, route: Route, click: impl FnMut(&mut Ui) + 'static) {
     theme::text(chrome::route_label(route))
         .font_size(12.0)
-        .color(theme::accent())
+        .color(theme::app_accent())
+        .width(Size::Auto)
         .change_cursor(Cursor::Click)
         .on_click(click)
         .selectable(false)

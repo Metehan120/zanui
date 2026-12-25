@@ -7,8 +7,12 @@ use crate::yoru_frontend::{
     Context, action, action_button,
     catalog::{detail::links, replace, slot, styled_text_block, wrapped},
     i18n::tr,
-    label, people, theme,
+    label, markdown, people,
+    skeleton::Skeleton,
+    theme,
 };
+
+const PLACEHOLDERS: usize = 4;
 
 pub(super) fn open(ui: &mut Ui, cx: &Context, id: u32) {
     let dialog = cx.modals.show(ui, None, tr("view_staff_info"), 540.0);
@@ -22,7 +26,7 @@ pub(super) fn open(ui: &mut Ui, cx: &Context, id: u32) {
 }
 
 fn load(ui: &mut Ui, cx: &Context, results: NodeId, id: u32) {
-    replace(ui, results, |ui| label(ui, tr("staff_loading_credits")));
+    replace(ui, results, |ui| placeholders(ui, cx));
     let context = cx.clone();
     cx.task(
         ui,
@@ -58,12 +62,44 @@ fn load(ui: &mut Ui, cx: &Context, results: NodeId, id: u32) {
     );
 }
 
-fn credit(ui: &mut Ui, cx: &Context, staff: Staff) {
-    let card = ui.frame(
-        Frame::new(Size::Fill, Size::Auto, theme::surface())
-            .border(1.0, theme::border())
-            .radius(10),
+fn surface() -> Frame {
+    Frame::new(Size::Fill, Size::Auto, theme::surface())
+        .border(1.0, theme::border())
+        .radius(theme::radius(10))
+}
+
+fn placeholders(ui: &mut Ui, cx: &Context) {
+    let mut skeleton = Skeleton::default();
+    let root = ui.stack(
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
+        |ui| {
+            for _ in 0..PLACEHOLDERS {
+                let card = ui.frame(surface());
+                ui.child_of(card, |ui| {
+                    ui.stack(
+                        StackLayout::horizontal(Size::Fill, Size::Auto)
+                            .padding(10.0)
+                            .gap(10.0),
+                        |ui| {
+                            skeleton.block(ui, Size::Px(56.0), 78.0, 7);
+                            ui.stack(
+                                StackLayout::vertical(Size::Fill, Size::Auto).gap(10.0),
+                                |ui| {
+                                    skeleton.block(ui, Size::Percent(50.0), 14.0, 3);
+                                    skeleton.block(ui, Size::Percent(30.0), 10.0, 3);
+                                },
+                            );
+                        },
+                    );
+                });
+            }
+        },
     );
+    skeleton.pulse(ui, root, &cx.settings, |_| true);
+}
+
+fn credit(ui: &mut Ui, cx: &Context, staff: Staff) {
+    let card = ui.frame(surface());
     ui.child_of(card, |ui| {
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto)
@@ -98,18 +134,27 @@ fn credit(ui: &mut Ui, cx: &Context, staff: Staff) {
                         links::open(ui, &cx, notice, url.clone());
                     });
                 }
-                let bio = people::description(&staff.description);
-                if !bio.is_empty() {
+                let bio = staff.description;
+                if !people::description(&bio).is_empty() {
                     let about = action_button(tr("about"), 126.0).build(ui);
                     let body = slot(ui);
                     let mut expanded = false;
                     let handle = about.clone();
                     about.set_on_click(ui, move |ui| {
                         expanded = !expanded;
-                        handle.set_text(ui, if expanded { "Hide bio" } else { tr("about") });
+                        handle.set_text(
+                            ui,
+                            if expanded {
+                                tr("hide_bio")
+                            } else {
+                                tr("about")
+                            },
+                        );
                         replace(ui, body, |ui| {
                             if expanded {
-                                wrapped(ui, &bio);
+                                markdown::with_spoilers(ui, &bio, |ui, raw| {
+                                    wrapped(ui, &people::description(raw));
+                                });
                             }
                         });
                     });

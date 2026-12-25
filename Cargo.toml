@@ -62,6 +62,8 @@ eframe = { version = "0.38", optional = true, default-features = false, features
 egui_commonmark = { version = "=0.27.0", optional = true, default-features = false, features = [
     "pulldown_cmark",
 ] }
+# The version Yoru shapes text with, to list the same fonts.
+fontdb = { version = "0.23", optional = true }
 futures-util.workspace = true
 hardened-malloc = { version = "=16.0", optional = true }
 image = { version = "=0.25.10", default-features = false, features = [
@@ -109,7 +111,7 @@ egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
 [features]
 default = ["yoru", "rsmalloc"]
 egui = ["dep:eframe", "dep:egui_commonmark", "zanui/egui"]
-yoru = ["dep:yoru"]
+yoru = ["dep:yoru", "dep:fontdb"]
 yoru-debug = ["yoru"]
 yoru-profile = ["yoru", "yoru/profile"]
 

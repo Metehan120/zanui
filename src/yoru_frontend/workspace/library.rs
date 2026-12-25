@@ -1,10 +1,14 @@
 use crate::yoru_frontend::theme;
+pub(in crate::yoru_frontend) mod card;
 mod collection;
 mod custom_lists;
 mod editor;
+mod manual;
 mod search;
 
-use crate::yoru_frontend::{action_button, i18n::tr};
+pub(super) use manual::mount as mount_manual_title;
+
+use crate::yoru_frontend::{action_button, i18n::tr, skeleton::Skeleton};
 
 use crate::yoru_frontend::controls::{Button, detail_action};
 
@@ -37,6 +41,13 @@ impl Shelf {
         match self {
             Self::Catalog => tr("my_library"),
             Self::Manual => tr("manual_library"),
+        }
+    }
+
+    pub(super) fn title_route(self, id: u32) -> Route {
+        match self {
+            Self::Catalog => Route::Detail(id),
+            Self::Manual => Route::ManualDetail(id),
         }
     }
 
@@ -210,7 +221,7 @@ impl Screen {
         if self.loading.replace(true) {
             return;
         }
-        self.show(ui, |ui| label(ui, tr("lib_opening")));
+        self.show(ui, |ui| collection::placeholders(ui, &self.cx));
         let shelf = self.shelf;
         let screen = self.clone();
         storage_task(
@@ -372,7 +383,7 @@ pub(super) fn panel(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
 
 pub(super) fn surface(ui: &mut Ui, height: Size, padding: f32, body: impl FnOnce(&mut Ui)) {
     Panel::new(Size::Fill, height, theme::surface())
-        .radius(10)
+        .radius(theme::radius(10))
         .border(1.0, theme::border())
         .build(ui, |ui| {
             ui.stack(
@@ -618,13 +629,13 @@ fn detail_change(
 }
 
 #[derive(Clone, Copy)]
-enum ProgressStep {
+pub(in crate::yoru_frontend) enum ProgressStep {
     Back,
     Forward,
 }
 
 impl ProgressStep {
-    fn next(self, entry: &Entry) -> Option<u32> {
+    pub(in crate::yoru_frontend) fn next(self, entry: &Entry) -> Option<u32> {
         let max = progress_limit(entry.progress_total().filter(|&total| total > 0));
         match self {
             Self::Back => entry.progress.checked_sub(1).map(|next| next.min(max)),

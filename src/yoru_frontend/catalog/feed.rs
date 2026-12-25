@@ -16,9 +16,10 @@ use crate::yoru_frontend::CLEAR;
 
 pub(super) mod rail;
 
-use rail::{POSTER_GAP, POSTER_WIDTH, Rail};
+use rail::{POSTER_GAP, Rail};
 
 const PREFETCH_DISTANCE: f32 = 320.0;
+const PLACEHOLDER_ROWS: usize = 3;
 
 #[derive(Clone)]
 enum Surface {
@@ -37,6 +38,7 @@ struct Feed {
     seen: Rc<RefCell<HashSet<usize>>>,
     next: Rc<Cell<Option<i32>>>,
     preview: Rc<RefCell<Option<PagePreview>>>,
+    placeholders: Rc<RefCell<Vec<NodeId>>>,
     first_load: Rc<Cell<bool>>,
 }
 
@@ -63,7 +65,7 @@ pub(super) fn mount(
         } else {
             let grid = ui.grid(
                 GridLayout::new(Size::Fill, Size::Auto)
-                    .min_cell(cards::MIN_WIDTH)
+                    .min_cell(cards::min_width())
                     .gap(cards::GAP),
                 |_| {},
             );
@@ -78,6 +80,7 @@ pub(super) fn mount(
             seen: Rc::default(),
             next: Rc::default(),
             preview: Rc::default(),
+            placeholders: Rc::default(),
             first_load: first_load.clone(),
         };
         let view = feed.clone();
@@ -117,16 +120,12 @@ impl Feed {
         if page == 1 {
             self.first_load.set(true);
         }
-        show_slot(ui, self.status, |ui| {
-            label(
-                ui,
-                if page == 1 {
-                    tr("loading_titles")
-                } else {
-                    tr("loading_more")
-                },
-            )
-        });
+        if page == 1 {
+            hide_slot(ui, self.status);
+            self.show_placeholders(ui);
+        } else {
+            show_slot(ui, self.status, |ui| label(ui, tr("loading_more")));
+        }
         let feed = self.clone();
         self.target.load(
             ui,
@@ -177,6 +176,35 @@ impl Feed {
         );
     }
 
+    fn show_placeholders(&self, ui: &mut Ui) {
+        self.remove_placeholders(ui);
+        let cards = match &self.surface {
+            Surface::Grid(grid) => {
+                let window = ui.window_size().x();
+                let mut cards = Vec::new();
+                ui.child_of(*grid, |ui| {
+                    cards = cards::placeholders(
+                        ui,
+                        &self.cx,
+                        cards::grid_columns(window) * PLACEHOLDER_ROWS,
+                        Size::Fill,
+                        cards::initial_grid_width(window),
+                        |_| true,
+                    );
+                });
+                cards
+            }
+            Surface::Rail(rail) => rail.placeholders(ui, &self.cx),
+        };
+        *self.placeholders.borrow_mut() = cards;
+    }
+
+    fn remove_placeholders(&self, ui: &mut Ui) {
+        for card in self.placeholders.take() {
+            ui.remove_element(card);
+        }
+    }
+
     fn remove_preview(&self, ui: &mut Ui) {
         let preview = self.preview.borrow_mut().take();
         if let Some(preview) = preview {
@@ -189,6 +217,7 @@ impl Feed {
     }
 
     fn append(&self, ui: &mut Ui, data: &SearchPage) -> Vec<(usize, NodeId)> {
+        self.remove_placeholders(ui);
         let allow_adult = self.cx.settings.borrow().enable_hentai;
         let (parent, size, width) = match &self.surface {
             Surface::Grid(grid) => (
@@ -196,7 +225,10 @@ impl Feed {
                 Size::Fill,
                 cards::initial_grid_width(ui.window_size().x()),
             ),
-            Surface::Rail(rail) => (rail.viewport.content, Size::Px(POSTER_WIDTH), POSTER_WIDTH),
+            Surface::Rail(rail) => {
+                let width = cards::shelf_width();
+                (rail.viewport.content, Size::Px(width), width)
+            }
         };
         let mut added = Vec::new();
         let mut seen = self.seen.borrow_mut();
@@ -258,19 +290,23 @@ impl Feed {
             });
         } else if self.seen.borrow().is_empty() {
             show_slot(ui, self.status, |ui| {
-                label(
-                    ui,
-                    if matches!(self.surface, Surface::Rail(_)) {
-                        tr("no_recommendations_available_for_this_title_yet")
-                    } else {
-                        tr("no_titles_found")
-                    },
-                );
+                if matches!(self.surface, Surface::Rail(_)) {
+                    label(ui, tr("no_recommendations_available_for_this_title_yet"));
+                } else {
+                    super::heading(ui, tr("no_matches_this_time"));
+                    label(ui, tr("try_another_title_or_loosen_your_filters"));
+                }
             });
         }
     }
 
     fn failed(&self, ui: &mut Ui, page: i32, refresh: bool, error: &str) {
+        self.remove_placeholders(ui);
+        if let Surface::Rail(rail) = &self.surface
+            && self.seen.borrow().is_empty()
+        {
+            rail.set_height(ui, 0.0);
+        }
         show_slot(ui, self.status, |ui| {
             let message = if page == 1 {
                 tr("could_not_load_titles")

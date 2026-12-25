@@ -261,10 +261,10 @@ impl Screen {
             );
             row(ui, |ui| {
                 let media = entry.media_id;
-                if self.parent.shelf == Shelf::Catalog {
-                    self.parent
-                        .link(ui, tr("details"), move || Route::Detail(media));
-                } else {
+                let shelf = self.parent.shelf;
+                self.parent
+                    .link(ui, tr("details"), move || shelf.title_route(media));
+                if shelf == Shelf::Manual {
                     let screen = self.clone();
                     let entry = entry.clone();
                     let manga = entry.is_manga();

@@ -14,7 +14,7 @@ use yoru::{
 };
 
 use super::suggest::{Draft, Lookup, Source};
-use super::{Context, Route, accent, button, muted, theme};
+use super::{Context, Route, button, muted, theme};
 use crate::yoru_frontend::{catalog::browser, modal};
 
 #[derive(Clone, Default)]
@@ -119,6 +119,13 @@ impl Popup {
         }
     }
 
+    /// Fills the field with the highlighted title, if there is one, and returns it.
+    pub(super) fn accept(&self, ui: &mut Ui, cx: &Context, input: &str) -> Option<String> {
+        let title = self.0.borrow().highlighted(&draft(cx, input))?;
+        self.complete(ui, &title);
+        Some(title)
+    }
+
     fn complete(&self, ui: &mut Ui, title: &str) {
         self.dismiss(ui);
         let mut state = self.0.borrow_mut();
@@ -221,7 +228,7 @@ impl Popup {
         ui.child_of(root, |ui| {
             let mut frame = Frame::new(Size::Px(width), Size::Auto, modal::opaque_surface())
                 .at(position)
-                .radius(10)
+                .radius(theme::radius(10))
                 .border(1.0, theme::border())
                 .block_input(true);
             // Above page content, below modal dialogs and the native dropdown.
@@ -303,6 +310,15 @@ impl Popup {
 }
 
 impl State {
+    fn highlighted(&self, draft: &Draft) -> Option<String> {
+        // The field may have been edited since the last draw.
+        if self.recent_for.is_some() || !self.lookup.matches(draft) {
+            return None;
+        }
+        let (_, rows) = self.lookup.rows()?;
+        rows.get(self.selected?).cloned()
+    }
+
     fn remove_panel(&mut self, ui: &mut Ui) {
         if let Some((node, _, _)) = self.rendered.take() {
             ui.remove_element(node);
@@ -337,11 +353,11 @@ fn row(
     mut click: impl FnMut(&mut Ui) + 'static,
 ) {
     let color = if selected {
-        theme::alpha(accent(), 46)
+        theme::alpha(theme::app_accent(), 46)
     } else {
         theme::surface()
     };
-    let mut frame = Frame::new(Size::Fill, Size::Auto, color).radius(5);
+    let mut frame = Frame::new(Size::Fill, Size::Auto, color).radius(theme::radius(5));
     frame.set_on_click(move |ui, _| click(ui));
     let node = ui.frame(frame);
     ui.change_cursor(node, Cursor::Click);
@@ -371,4 +387,33 @@ fn row(
             },
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zanui::backend::{cache::MediaKind, settings::TitleLanguage};
+
+    #[test]
+    fn enter_takes_the_highlighted_title_and_otherwise_what_was_typed() {
+        let draft = |query: &str| Draft {
+            query: query.into(),
+            kind: MediaKind::Anime,
+            language: TitleLanguage::English,
+            allow_adult: false,
+        };
+        let mut state = State {
+            lookup: Lookup::with_rows(draft("the boxe"), &["The Boxer", "The Boxer 2"]),
+            ..Default::default()
+        };
+        assert_eq!(state.highlighted(&draft("the boxe")), None);
+        state.selected = Some(1);
+        assert_eq!(
+            state.highlighted(&draft("the boxe")).as_deref(),
+            Some("The Boxer 2")
+        );
+        assert_eq!(state.highlighted(&draft("the box")), None);
+        state.recent_for = Some("the boxe".into());
+        assert_eq!(state.highlighted(&draft("the boxe")), None);
+    }
 }

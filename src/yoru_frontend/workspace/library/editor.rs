@@ -264,7 +264,7 @@ impl Editor {
         });
     }
 
-    fn confirm_removal(&self, ui: &mut Ui, anchor: Option<Area>, entry: &Entry) {
+    pub(super) fn confirm_removal(&self, ui: &mut Ui, anchor: Option<Area>, entry: &Entry) {
         let dialog = self
             .cx
             .modals

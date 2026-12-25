@@ -20,12 +20,12 @@ use zanui::backend::{
 };
 
 use super::{
-    CARD_GAP, Screen, Shelf, caption, columns_for, count, edit_button, editor, entry_title,
-    indicator, optional_total, page_width, panel, progress_unit, recorded, search::TitleQuery,
-    status_color, status_label, surface,
+    CARD_GAP, Screen, Shelf, Skeleton, caption, columns_for, count, edit_button, editor,
+    entry_title, indicator, manual::Artwork, optional_total, page_width, panel, progress_unit,
+    recorded, search::TitleQuery, status_color, status_label, surface,
 };
 use crate::yoru_frontend::{
-    Route, action,
+    Context, Route, action,
     catalog::styled_text_block,
     controls::Button,
     drag_scroll, heading,
@@ -597,12 +597,17 @@ impl Screen {
     }
 
     fn cover(&self, ui: &mut Ui, entry: &Entry, width: f32, height: f32) -> NodeId {
-        let cover = if self.shelf == Shelf::Catalog && entry.image.starts_with("https://") {
+        let poster = (self.shelf == Shelf::Manual)
+            .then(|| Artwork::Poster.existing(entry.media_id))
+            .flatten();
+        let cover = if let Some(poster) = poster {
+            self.cx.local_artwork(ui, poster, width, height)
+        } else if self.shelf == Shelf::Catalog && entry.image.starts_with("https://") {
             self.cx.artwork(ui, &entry.image, width, height)
         } else {
             let cover = ui.frame(
                 Frame::new(Size::Px(width), Size::Px(height), theme::rail())
-                    .radius(7)
+                    .radius(theme::radius(7))
                     .border(1.0, theme::border()),
             );
             ui.child_of(cover, |ui| {
@@ -616,10 +621,8 @@ impl Screen {
             });
             cover
         };
-        if self.shelf == Shelf::Catalog {
-            motion::poster_hover(ui, cover, &self.cx.settings);
-            self.open_detail(ui, cover, entry.media_id);
-        }
+        motion::poster_hover(ui, cover, &self.cx.settings);
+        self.open_detail(ui, cover, entry.media_id);
         cover
     }
 
@@ -633,7 +636,7 @@ impl Screen {
         ui.child_of(hit, |ui| {
             styled_text_block(ui, text, 17.0, |text| text.bold().selectable(false));
         });
-        self.title_target(ui, hit, entry);
+        self.open_detail(ui, hit, entry.media_id);
     }
 
     /// A fixed-height title so cards in one grid row line up, however long the name is.
@@ -654,27 +657,22 @@ impl Screen {
                 .selectable(false)
                 .build(ui);
         });
-        self.title_target(ui, hit, entry);
-    }
-
-    fn title_target(&self, ui: &mut Ui, hit: NodeId, entry: &Entry) {
-        if self.shelf == Shelf::Catalog {
-            self.open_detail(ui, hit, entry.media_id);
-        }
+        self.open_detail(ui, hit, entry.media_id);
     }
 
     fn open_detail(&self, ui: &mut Ui, node: NodeId, id: u32) {
         let cx = self.cx.clone();
+        let route = self.shelf.title_route(id);
         if let Some(mut frame) = ui.frame_mut(node) {
             frame.set_on_click(move |ui, _| {
                 let cx = cx.clone();
-                drag_scroll::click(ui, node, move |ui| cx.navigate(ui, Route::Detail(id)));
+                drag_scroll::click(ui, node, move |ui| cx.navigate(ui, route));
             });
         }
         ui.change_cursor(node, Cursor::Click);
     }
 
-    fn status_and_score(&self, ui: &mut Ui, entry: &Entry) {
+    pub(super) fn status_and_score(&self, ui: &mut Ui, entry: &Entry) {
         ui.stack(
             StackLayout::horizontal(Size::Fill, Size::Auto).gap(4.0),
             |ui| {
@@ -684,7 +682,7 @@ impl Screen {
         );
     }
 
-    fn progress(&self, ui: &mut Ui, entry: &Entry) {
+    pub(super) fn progress(&self, ui: &mut Ui, entry: &Entry) {
         let total = entry.progress_total().filter(|&total| total > 0);
         body_caption(
             ui,
@@ -737,13 +735,11 @@ impl Screen {
                     }
                 }),
             };
-            if shelf == Shelf::Catalog {
-                let cx = self.cx.clone();
-                let button = action_button(tr("details"), 65.0)
-                    .on_click(move |ui| cx.navigate(ui, Route::Detail(id)))
-                    .build(ui);
-                share_row(ui, button.root, wide);
-            }
+            let cx = self.cx.clone();
+            let button = action_button(tr("details"), 65.0)
+                .on_click(move |ui| cx.navigate(ui, shelf.title_route(id)))
+                .build(ui);
+            share_row(ui, button.root, wide);
             edit_button(ui, editor, entry, tr("edit"), 59.0, wide);
             if entry.is_manga() {
                 let cx = self.cx.clone();
@@ -853,7 +849,7 @@ impl Screen {
                                 &screen.cx.clone(),
                                 notice,
                                 move || {
-                                    Shelf::Manual.change(|library| {
+                                    Shelf::Manual.update(|library| {
                                         library
                                             .add_manual(
                                                 &title,
@@ -865,16 +861,16 @@ impl Screen {
                                                 total,
                                                 volumes,
                                             )
-                                            .map(|_| true)
+                                            .map(|id| (true, id))
                                     })
                                 },
                                 move |ui, result| {
                                     busy.set(false);
                                     match result {
-                                        Ok(library) => {
+                                        // Its page is where artwork and a description go.
+                                        Ok((_, id)) => {
                                             screen.cx.modals.close(ui);
-                                            screen.filters.borrow_mut().clear();
-                                            screen.list(ui, library, tr("lib_title_added"));
+                                            screen.cx.navigate(ui, Route::ManualDetail(id));
                                         }
                                         Err(error) => editor::message(ui, notice, &error),
                                     }
@@ -890,6 +886,30 @@ impl Screen {
             });
         });
     }
+}
+
+/// Two rows of empty cards, while the library is read.
+pub(super) fn placeholders(ui: &mut Ui, cx: &Context) {
+    let columns = columns_for(page_width(ui), 230.0, 6);
+    let height = (grid_cover_width(page_width(ui), columns) * 1.3).min(300.0);
+    let mut skeleton = Skeleton::default();
+    let grid = ui.grid(
+        GridLayout::new(Size::Fill, Size::Auto)
+            .columns(columns)
+            .min_cell(230.0)
+            .gap(CARD_GAP),
+        |ui| {
+            for _ in 0..columns * 2 {
+                panel(ui, |ui| {
+                    skeleton.block(ui, Size::Fill, height, 7);
+                    for percent in [85.0, 50.0, 35.0] {
+                        skeleton.block(ui, Size::Percent(percent), 12.0, 3);
+                    }
+                });
+            }
+        },
+    );
+    skeleton.pulse(ui, grid, &cx.settings, |_| true);
 }
 
 fn tab_rows<F: FnMut(&mut Ui) + 'static>(
@@ -988,7 +1008,7 @@ fn status_counts(entries: &[Entry], kind: Option<MediaKind>) -> [usize; ListStat
     counts
 }
 
-fn button_width(ui: &mut Ui, label: &str) -> f32 {
+pub(super) fn button_width(ui: &mut Ui, label: &str) -> f32 {
     ui.text_width(label, 13.0, Font::Default)
         .unwrap_or_else(|| label.chars().count() as f32 * 8.0)
         .ceil()

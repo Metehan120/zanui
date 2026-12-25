@@ -1,11 +1,13 @@
 //! ZanUI's native retained frontend. Page subtrees own their event handlers;
 //! the shell, shared backend settings, and async dispatcher live for the window.
 mod artwork;
+mod artwork_accent;
 mod calendar;
 mod catalog;
 mod chrome;
 mod controls;
 mod drag_scroll;
+mod fonts;
 mod i18n;
 mod jumps;
 mod markdown;
@@ -15,6 +17,8 @@ mod notifications;
 mod people;
 mod reader;
 mod shortcuts;
+mod sidebar;
+mod skeleton;
 mod switcher;
 mod theme;
 mod topbar;
@@ -44,12 +48,11 @@ use yoru::{
     raw_elements::frame::Frame,
     states::{SharedState, StateId},
     utils::{Color, Size},
-    widgets::ScrollArea,
 };
 use zanui::backend::{
     cache::storage::APP_STORAGE,
     rate_limit::set_request_interval,
-    settings::{Settings, SettingsStore, cache_size_bytes},
+    settings::{Look, Settings, SettingsStore, cache_size_bytes},
 };
 
 use theme::{accent, background, muted, rail};
@@ -70,9 +73,24 @@ enum Route {
     Account,
     Settings,
     Detail(u32),
+    ManualDetail(u32),
     Reader(u32),
     OnlineReader(u32),
     ManualReader(u32),
+}
+
+impl Route {
+    /// Pages of one title, which belong to the page they were opened from.
+    fn is_title(self) -> bool {
+        matches!(self, Self::Detail(_) | Self::ManualDetail(_))
+    }
+
+    fn is_reader(self) -> bool {
+        matches!(
+            self,
+            Self::Reader(_) | Self::OnlineReader(_) | Self::ManualReader(_)
+        )
+    }
 }
 
 const PAGES: [(Route, &str); 11] = [
@@ -271,6 +289,7 @@ impl Context {
             let nav = self.navigation.borrow();
             let route = nav.current();
             theme::set_glass_controls(control_glass(route, &self.settings.borrow()));
+            theme::set_page_accent(self.page_accent(route));
             if let Some(bar) = &nav.topbar {
                 bar.update(ui, self, &nav);
             }
@@ -318,14 +337,24 @@ impl Context {
         motion::page(ui, page, &cx.settings);
     }
 
+    /// The color a title's page takes from its poster, once that is known.
+    fn page_accent(&self, route: Route) -> Option<[u8; 3]> {
+        match route {
+            Route::Detail(id) if self.settings.borrow().look.artwork_accent => {
+                artwork_accent::of_title(id)
+            }
+            _ => None,
+        }
+    }
+
     fn style_tabs(&self, ui: &mut Ui) {
         let nav = self.navigation.borrow();
         let mut route = nav.current();
-        if matches!(route, Route::Detail(_))
+        if route.is_title()
             && let Some(origin) = nav.history[..nav.cursor]
                 .iter()
                 .rev()
-                .find(|route| !matches!(route, Route::Detail(_)))
+                .find(|route| !route.is_title())
         {
             route = *origin;
         }
@@ -347,6 +376,18 @@ impl Context {
         self.artwork
             .borrow_mut()
             .add(ui, url, width, height, &self.clips)
+    }
+
+    fn local_artwork(
+        &self,
+        ui: &mut Ui,
+        path: std::path::PathBuf,
+        width: f32,
+        height: f32,
+    ) -> NodeId {
+        self.artwork
+            .borrow_mut()
+            .add_file(ui, path, width, height, &self.clips)
     }
 
     fn task<T: Send + 'static>(
@@ -481,9 +522,11 @@ fn setup(
     ui.set_scroll_bar_color(theme::scroll_bar());
     apply_interface_scale(ui, settings.interface_scale);
     ui.load_font(include_bytes!("../../font/ZanUIFallback-Regular.otf").to_vec());
+    apply_look(ui, &settings.look);
     i18n::apply(settings.ui_language);
     controls::set_motion(settings.motion);
     theme::set_glass_controls(settings.onboarding_complete && settings.glass_home_page);
+    let start = sidebar::route(settings.look.start_page);
     let settings = ui.add_state(settings);
     let artwork = artwork::Artwork::install(ui, runtime.clone(), settings.clone());
     let motion_settings = settings.clone();
@@ -546,7 +589,7 @@ fn setup(
                     tabs: Vec::new(),
                     topbar: None,
                     refresh: None,
-                    history: vec![Route::Home],
+                    history: vec![start],
                     cursor: 0,
                     reader_state: None,
                 }),
@@ -559,7 +602,8 @@ fn setup(
             }
             let bar = topbar::TopBar::build(ui, &cx, bar_root);
             cx.navigation.borrow_mut().topbar = Some(bar);
-            build_rail(ui, &cx, rail_root, width);
+            sidebar::build(ui, &cx, rail_root);
+            sidebar::install(ui, &cx);
             let profile_context = cx.clone();
             cx.task(
                 ui,
@@ -591,19 +635,14 @@ fn setup(
                 last_width = width;
                 style_rail(ui, rail_root, resize.navigation.borrow().current(), width);
                 ui.clear_children(rail_root);
-                build_rail(ui, &resize, rail_root, width);
+                sidebar::build(ui, &resize, rail_root);
                 resize.style_tabs(ui);
             });
             let theme_context = cx.clone();
             ui.add_on_draw(move |ui| {
                 // Don't disrupt an open dialog or an active reader to follow a desktop change.
                 let route = theme_context.navigation.borrow().current();
-                if theme_context.modals.is_open()
-                    || matches!(
-                        route,
-                        Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_)
-                    )
-                {
+                if theme_context.modals.is_open() || route.is_reader() {
                     return;
                 }
                 #[cfg(target_os = "linux")]
@@ -617,8 +656,18 @@ fn setup(
                 let language_changed = i18n::apply(settings.ui_language);
                 let control_surface_changed =
                     theme::set_glass_controls(control_glass(route, &settings));
+                let look_changed = apply_look(ui, &settings.look);
                 drop(settings);
-                if !palette_changed && !language_changed && !control_surface_changed {
+                let page_changed = theme::set_page_accent(theme_context.page_accent(route));
+                if !palette_changed
+                    && !language_changed
+                    && !control_surface_changed
+                    && !look_changed
+                {
+                    // The poster was only now loaded, or the setting changed.
+                    if page_changed {
+                        theme_context.mount(ui);
+                    }
                     return;
                 }
                 if palette_changed {
@@ -635,12 +684,7 @@ fn setup(
                 }
                 ui.clear_children(rail_root);
                 ui.clear_children(bar_root);
-                build_rail(
-                    ui,
-                    &theme_context,
-                    rail_root,
-                    rail_width(ui.window_size().x()),
-                );
+                sidebar::build(ui, &theme_context, rail_root);
                 let bar = topbar::TopBar::build(ui, &theme_context, bar_root);
                 theme_context.navigation.borrow_mut().topbar = Some(bar);
                 theme_context.mount(ui);
@@ -653,69 +697,38 @@ fn setup(
     });
 }
 
+/// Applies everything of the look that needs the window drawn again. True if any of it changed.
+fn apply_look(ui: &mut Ui, look: &Look) -> bool {
+    thread_local! {
+        static APPLIED: RefCell<Look> = RefCell::default();
+    }
+    APPLIED.with_borrow_mut(|applied| {
+        if applied.font != look.font {
+            ui.set_default_font(fonts::family(&look.font));
+        } else if applied.corners == look.corners
+            && applied.poster_size == look.poster_size
+            && applied.sidebar == look.sidebar
+            && applied.hidden_pages == look.hidden_pages
+        {
+            return false;
+        }
+        theme::set_corners(look.corners);
+        catalog::set_poster_size(look.poster_size);
+        sidebar::set_mode(look.sidebar);
+        *applied = look.clone();
+        true
+    })
+}
+
 fn rail_width(window: f32) -> f32 {
-    if window < 1100.0 { 176.0 } else { 208.0 }
+    sidebar::width(window)
 }
 
 fn style_rail(ui: &mut Ui, rail: NodeId, route: Route, width: f32) {
     if let Some(mut frame) = ui.frame_mut(rail) {
-        let visible = !matches!(
-            route,
-            Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_)
-        );
-        frame.visible = visible;
+        frame.visible = !route.is_reader();
         frame.geometry.width = Size::Px(width);
     }
-}
-
-fn build_rail(ui: &mut Ui, cx: &Context, root: NodeId, width: f32) {
-    cx.navigation.borrow_mut().tabs.clear();
-    ui.child_of(root, |ui| {
-        ui.stack(
-            StackLayout::vertical(Size::Fill, Size::Fill)
-                .padding(16.0)
-                .gap(8.0),
-            |ui| {
-                chrome::logo(ui);
-                let width = width - 32.0;
-                ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
-                let tab = |ui: &mut Ui, route, width| {
-                    let tab = chrome::Tab::build(ui, cx, route, width);
-                    cx.navigation.borrow_mut().tabs.push(tab);
-                };
-                ScrollArea::new(Size::Fill, Size::Fill)
-                    .gap(4.0)
-                    .build(ui, |ui| {
-                        quiet(ui, i18n::tr("explore"));
-                        for route in [
-                            Route::Home,
-                            Route::Discover,
-                            Route::Search,
-                            Route::Characters,
-                            Route::Studios,
-                            Route::Calendar,
-                        ] {
-                            tab(ui, route, width);
-                        }
-                        ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
-                        quiet(ui, i18n::tr("your_collection"));
-                        for route in [Route::Library, Route::ManualLibrary, Route::Statistics] {
-                            tab(ui, route, width);
-                        }
-                    });
-                ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
-                tab(ui, Route::Settings, width);
-                ui.stack(
-                    StackLayout::horizontal(Size::Fill, Size::Auto).gap(4.0),
-                    |ui| {
-                        tab(ui, Route::Account, width - 42.0);
-                        chrome::notification_button(ui, &cx.notifications, &cx.modals);
-                    },
-                );
-                quiet(ui, i18n::tr("data_artwork_by_anilist"));
-            },
-        );
-    });
 }
 
 fn quiet(ui: &mut Ui, title: &str) {

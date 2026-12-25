@@ -18,10 +18,12 @@ use super::{Context, Route, action, heading, label, row};
 
 pub(super) mod browser;
 mod cards;
+pub(super) use cards::set_poster_size;
 mod detail;
 mod detail_hero;
 mod feed;
 mod home;
+pub(super) mod home_layout;
 mod home_library;
 mod home_picks;
 
@@ -136,8 +138,10 @@ fn poster(ui: &mut Ui, cx: &Context, image: &ImageType, width: f32, height: f32)
     if let Some(url) = image_url(image) {
         cx.artwork(ui, url, width, height)
     } else {
-        let frame =
-            ui.frame(Frame::new(Size::Px(width), Size::Px(height), theme::surface()).radius(7));
+        let frame = ui.frame(
+            Frame::new(Size::Px(width), Size::Px(height), theme::surface())
+                .radius(theme::radius(7)),
+        );
         ui.child_of(frame, |ui| {
             theme::text(tr("no_cover"))
                 .height(Size::Fill)
@@ -321,6 +325,11 @@ pub(super) fn remember(page: &AnimePage) {
         }
         seen.insert(id, page.clone());
     });
+}
+
+/// The poster of a title seen this session.
+pub(super) fn seen_poster(id: u32) -> Option<String> {
+    SEEN.with_borrow(|seen| image_url(&seen.get(&id)?.image).map(str::to_owned))
 }
 
 pub(super) fn recall(id: u32) -> Option<AnimePage> {

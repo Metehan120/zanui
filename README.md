@@ -45,7 +45,7 @@ Open [`docs/theme-comparison.html`](docs/theme-comparison.html) in a browser fro
 
 ### Jump there with the Quick Switcher
 
-Press `Ctrl+K` (`⌘K` on macOS) to open a page, find a library title, or jump to a section like **Airing Calendar**, **Up Next**, or **Manga Providers**. Leave the query empty to revisit your three most recent titles from this session, or press `Ctrl+Enter` (`⌘Enter`) to search the catalog directly.
+Press `Ctrl+K` (`⌘K` on macOS) to open a page, find a library title, or jump to a section like **Airing Calendar**, **Up Next**, or **Providers**. Leave the query empty to revisit your three most recent titles from this session, or press `Ctrl+Enter` (`⌘Enter`) to search the catalog directly.
 
 | Light theme | Dark theme |
 | :---: | :---: |

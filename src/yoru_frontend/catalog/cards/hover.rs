@@ -17,7 +17,7 @@ pub(super) fn install(ui: &mut Ui, cx: &Context, card: NodeId, art: NodeId, has_
     ui.child_of(card, |ui| {
         for (width, opacity) in [(6.0, 9_u8), (3.0, 17), (1.0, 140)] {
             let mut frame = Frame::new(Size::Fill, Size::Fill, CLEAR)
-                .radius(12)
+                .radius(theme::radius(12))
                 .border(width, CLEAR);
             frame.geometry.layer = 4;
             strokes.push((ui.frame(frame), opacity));
@@ -103,8 +103,7 @@ fn animate<F: Fn(&mut Ui, f32) + 'static>(
             paint(ui, to);
             return;
         }
-        let (running, settings, paint) =
-            (Rc::clone(&state), settings.clone(), Rc::clone(&paint));
+        let (running, settings, paint) = (Rc::clone(&state), settings.clone(), Rc::clone(&paint));
         state.task.set(Some(ui.animate(
             node,
             DURATION,

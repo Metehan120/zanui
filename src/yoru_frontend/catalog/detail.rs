@@ -138,6 +138,7 @@ impl Detail {
         let allow_adult = self.context.settings.borrow().enable_hentai;
         let blocked = page.is_adult == Some(true) && !allow_adult;
         if !blocked {
+            super::remember(page);
             let mut recent = self.context.recent.borrow_mut();
             recent.retain(|old| old.id != page.id);
             recent.insert(0, page.clone());

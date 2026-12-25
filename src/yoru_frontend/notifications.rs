@@ -288,7 +288,7 @@ impl Notifications {
             background: modal::opaque_surface(),
             text: theme::foreground(),
             border_color: theme::border(),
-            radius: 12,
+            radius: theme::radius(12),
             font_size: 13.0,
             max_width: (ui.window_size().x() - 64.0).clamp(1.0, 290.0),
             ..ToastStyle::default()

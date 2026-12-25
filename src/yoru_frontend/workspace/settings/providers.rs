@@ -6,7 +6,10 @@ use zanui::backend::{
     manga_plugins::{InstalledPlugin, MAX_API_KEY_BYTES, PluginStore},
 };
 
-use super::{Context, FIELD_WIDTH, action, field_heading, preference_panel, row, summary};
+use super::{
+    Context, FIELD_WIDTH, action, button, divider, field_heading, preference_panel, row, summary,
+    switch_row,
+};
 use crate::yoru_frontend::{
     i18n::tr,
     reader::provider_preferences,
@@ -17,17 +20,22 @@ use crate::yoru_frontend::{
 static PROVIDER_IO: Queue = Queue(std::sync::Mutex::new(None));
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context) {
-    preference_panel(ui, "", tr("manga_providers"), |ui| {
-        theme::checkbox(tr("manga_plugins_all_ages_only"), FIELD_WIDTH)
-            .checked(provider_preferences::all_ages_only())
-            .on_change(|_, enabled| provider_preferences::set_all_ages_only(enabled))
-            .build(ui);
-        summary(ui, tr("manga_plugins_all_ages_hint"));
-        theme::checkbox(tr("online_reader_download_ahead"), FIELD_WIDTH)
-            .checked(provider_preferences::download_ahead())
-            .on_change(|_, enabled| provider_preferences::set_download_ahead(enabled))
-            .build(ui);
-        summary(ui, tr("online_reader_download_ahead_hint"));
+    preference_panel(ui, "", "", |ui| {
+        switch_row(
+            ui,
+            tr("manga_plugins_all_ages_only"),
+            tr("manga_plugins_all_ages_hint"),
+            provider_preferences::all_ages_only(),
+        )
+        .set_on_change(|_, enabled| provider_preferences::set_all_ages_only(enabled));
+        divider(ui);
+        switch_row(
+            ui,
+            tr("online_reader_download_ahead"),
+            tr("online_reader_download_ahead_hint"),
+            provider_preferences::download_ahead(),
+        )
+        .set_on_change(|_, enabled| provider_preferences::set_download_ahead(enabled));
     });
     preference_panel(ui, "", tr("manga_plugins_installed"), |ui| {
         summary(ui, tr("manga_plugins_install_hint"));
@@ -51,13 +59,11 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
         };
         ui.child_of(controls, |ui| {
             let panel = panel.clone();
-            action(ui, tr("manga_plugins_install"), FIELD_WIDTH, move |ui| {
-                panel.pick(ui)
-            });
+            button(ui, tr("manga_plugins_install"), move |ui| panel.pick(ui));
         });
         ui.child_of(controls, |ui| {
             let panel = panel.clone();
-            action(ui, tr("refresh"), 112.0, move |ui| {
+            button(ui, tr("refresh"), move |ui| {
                 panel.run(ui, Operation::Refresh)
             });
         });

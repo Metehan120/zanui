@@ -15,7 +15,9 @@ use yoru::{
 
 use zanui::backend::settings::{MotionPreference, Settings};
 
-use super::{CLEAR, Context, Route, i18n::tr, modal, motion, notifications::Notifications, theme};
+use super::{
+    CLEAR, Context, Route, i18n::tr, modal, motion, notifications::Notifications, sidebar, theme,
+};
 
 thread_local! {
     /// The signed-in AniList account shown on the sidebar's account row.
@@ -47,19 +49,22 @@ pub(super) fn route_label(route: Route) -> &'static str {
         Route::Statistics => "statistics",
         Route::Account => "account_sync",
         Route::Settings => "settings",
-        Route::Detail(_) => "title_details",
+        Route::Detail(_) | Route::ManualDetail(_) => "title_details",
         Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => "manga_reader",
     })
 }
 
-pub(super) fn logo(ui: &mut Ui) {
+/// Returns the words beside the badge.
+pub(super) fn logo(ui: &mut Ui) -> NodeId {
+    let mut words = None;
     ui.stack(
         StackLayout::horizontal(Size::Fill, Size::Px(48.0))
             .gap(8.0)
             .align(Align::Center),
         |ui| {
             let fill = theme::logo();
-            let badge = ui.frame(Frame::new(Size::Px(32.0), Size::Px(32.0), fill).radius(9));
+            let badge =
+                ui.frame(Frame::new(Size::Px(32.0), Size::Px(32.0), fill).radius(theme::radius(9)));
             ui.child_of(badge, |ui| {
                 theme::text("Z")
                     .font_size(22.0)
@@ -69,7 +74,7 @@ pub(super) fn logo(ui: &mut Ui) {
                     .selectable(false)
                     .build(ui);
             });
-            ui.stack(
+            words = Some(ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
                 |ui| {
                     theme::text("ZANUI")
@@ -86,13 +91,36 @@ pub(super) fn logo(ui: &mut Ui) {
                         .selectable(false)
                         .build(ui);
                 },
-            );
+            ));
         },
     );
+    words.expect("logo mounted")
 }
 
 pub(super) fn page_inset(window_width: f32) -> f32 {
     if window_width < 1100.0 { 20.0 } else { 32.0 }
+}
+
+/// How a row of the sidebar is laid out.
+#[derive(Clone, Copy)]
+pub(super) enum TabShape {
+    Full {
+        width: f32,
+    },
+    /// Laid out for the wide sidebar, but starting as wide as its icon.
+    Narrow {
+        width: f32,
+        /// Whether the row never gets wide enough for its label, which a tooltip then shows.
+        captioned: bool,
+    },
+}
+
+impl TabShape {
+    fn width(self) -> f32 {
+        match self {
+            Self::Full { width } | Self::Narrow { width, .. } => width,
+        }
+    }
 }
 
 pub(super) struct Tab {
@@ -106,11 +134,19 @@ pub(super) struct Tab {
     animation: Rc<Cell<Option<TaskId>>>,
     mark_animation: Rc<Cell<Option<TaskId>>>,
     avatar: Cell<Option<NodeId>>,
+    avatar_x: f32,
     settings: SharedState<Settings>,
 }
 
 impl Tab {
-    pub(super) fn build(ui: &mut Ui, cx: &Context, route: Route, width: f32) -> Self {
+    /// The row and its label.
+    pub(super) fn nodes(&self) -> [NodeId; 2] {
+        [self.root, self.label]
+    }
+
+    pub(super) fn build(ui: &mut Ui, cx: &Context, route: Route, shape: TabShape) -> Self {
+        let width = shape.width();
+        let narrow = matches!(shape, TabShape::Narrow { .. });
         let settings = cx.settings.clone();
         let context = cx.clone();
         let cx = cx.clone();
@@ -121,7 +157,7 @@ impl Tab {
         let mut children = None;
         ui.child_of(root, |ui| {
             let account = route == Route::Account;
-            let label_x = if account { 40.0 } else { 43.0 };
+            let label_x = if account && !narrow { 40.0 } else { 43.0 };
             let label = rail_label(title, width - label_x - 6.0)
                 .font_size(if account { 12.0 } else { 13.0 })
                 .at(Vec2::new(label_x, 10.5))
@@ -129,7 +165,7 @@ impl Tab {
             let icon = rail_icon(
                 route_icon(route),
                 theme::muted(),
-                if account { 8.0 } else { 14.5 },
+                if account && !narrow { 8.0 } else { 14.5 },
             )
             .build(ui);
             let mark = ui.frame(
@@ -158,13 +194,24 @@ impl Tab {
                 }
             };
             let enter = update.clone();
-            frame
-                .set_on_hover(move |ui, (mut style, _)| style.color = enter(ui, true, style.color));
-            frame.set_on_leave(move |ui, (mut style, _)| {
-                style.color = update(ui, false, style.color)
+            frame.set_on_hover(move |ui, (mut style, _)| {
+                sidebar::entered();
+                style.color = enter(ui, true, style.color)
+            });
+            frame.set_on_leave(move |ui, (mut style, geometry)| {
+                style.color = update(ui, false, style.color);
+                sidebar::left(ui, *geometry);
             });
         }
-        if route == Route::Account
+        let captioned = matches!(
+            shape,
+            TabShape::Narrow {
+                captioned: true,
+                ..
+            }
+        );
+        if captioned
+            || route == Route::Account
             || ui
                 .text_width(title, 13.0, yoru::utils::Font::Default)
                 .is_some_and(|text| text > width - 49.0)
@@ -182,6 +229,8 @@ impl Tab {
             animation,
             mark_animation: Rc::default(),
             avatar: Cell::new(None),
+            // Centered under the icons of the narrow sidebar.
+            avatar_x: if narrow { 11.0 } else { 8.0 },
             settings,
         };
         if route == Route::Account {
@@ -213,7 +262,7 @@ impl Tab {
                 Some(url) => {
                     let art = cx.artwork(ui, url.trim(), 24.0, 24.0);
                     if let Some(mut frame) = ui.frame_mut(art) {
-                        frame.geometry.offset = Vec2::new(8.0, 7.0);
+                        frame.geometry.offset = Vec2::new(self.avatar_x, 7.0);
                         frame.style.radius = 12_u32.into();
                     }
                     art
@@ -223,9 +272,9 @@ impl Tab {
                         Frame::new(
                             Size::Px(24.0),
                             Size::Px(24.0),
-                            theme::alpha(theme::accent(), 32),
+                            theme::alpha(theme::app_accent(), 32),
                         )
-                        .at(Vec2::new(8.0, 7.0))
+                        .at(Vec2::new(self.avatar_x, 7.0))
                         .radius(12),
                     );
                     ui.child_of(disc, |ui| {
@@ -237,7 +286,7 @@ impl Tab {
                         theme::text(&initial)
                             .font_size(13.0)
                             .bold()
-                            .color(theme::accent())
+                            .color(theme::app_accent())
                             .width(Size::Px(24.0))
                             .centered(true)
                             .at(Vec2::new(0.0, 4.0))
@@ -268,22 +317,34 @@ impl Tab {
         if !motion::rail_mark(ui, self.mark, &self.mark_animation, active, reduced)
             && let Some(mut mark) = ui.frame_mut(self.mark)
         {
-            mark.style.color = if active { theme::accent() } else { CLEAR };
+            mark.style.color = if active { theme::app_accent() } else { CLEAR };
         }
         tab_content(ui, self.label, self.icon, active, hovered);
     }
 }
 
-pub(super) fn notification_button(ui: &mut Ui, history: &Notifications, host: &modal::Host) {
-    let root = Panel::new(Size::Px(38.0), Size::Px(39.0), CLEAR)
-        .radius(theme::CONTROL_RADIUS)
+/// The bell, as a labeled row of the narrow sidebar if it gets a shape.
+pub(super) fn notification_button(
+    ui: &mut Ui,
+    history: &Notifications,
+    host: &modal::Host,
+    row: Option<TabShape>,
+) -> [NodeId; 2] {
+    let icon_x = if row.is_some() { 14.5 } else { 10.5 };
+    let width = row.map_or(38.0, TabShape::width);
+    let mut label = None;
+    let root = Panel::new(Size::Px(width), Size::Px(39.0), CLEAR)
+        .radius(theme::control_radius())
         .clip(true)
         .change_cursor(Cursor::Click)
         .build(ui, |ui| {
-            rail_icon(Icon::Bell, theme::foreground(), 10.5).build(ui);
+            rail_icon(Icon::Bell, theme::foreground(), icon_x).build(ui);
+            if row.is_some() {
+                label = Some(rail_label(tr("notifications"), width - 49.0).build(ui));
+            }
             let badge = ui.frame(
-                Frame::new(Size::Px(6.0), Size::Px(6.0), theme::accent())
-                    .at(Vec2::new(29.0, 5.0))
+                Frame::new(Size::Px(6.0), Size::Px(6.0), theme::app_accent())
+                    .at(Vec2::new(icon_x + 18.5, 5.0))
                     .radius(3),
             );
             history.attach_label(ui, badge, |ui, label, unread| {
@@ -293,24 +354,39 @@ pub(super) fn notification_button(ui: &mut Ui, history: &Notifications, host: &m
             });
         });
     if let Some(mut frame) = ui.frame_mut(root) {
-        frame.set_on_hover(|_, (mut style, _)| style.color = theme::alpha(theme::accent(), 22));
-        frame.set_on_leave(|_, (mut style, _)| style.color = CLEAR);
+        frame.set_on_hover(|_, (mut style, _)| {
+            sidebar::entered();
+            style.color = theme::alpha(theme::app_accent(), 22)
+        });
+        frame.set_on_leave(|ui, (mut style, geometry)| {
+            style.color = CLEAR;
+            sidebar::left(ui, *geometry);
+        });
         let open = history.clone();
         let host = host.clone();
         frame.set_on_click(move |ui, (_, geometry)| open.show_history(ui, &host, geometry.area()));
     }
-    theme::tooltip(tr("notifications")).attach(ui, root);
+    if !matches!(
+        row,
+        Some(TabShape::Narrow {
+            captioned: false,
+            ..
+        })
+    ) {
+        theme::tooltip(tr("notifications")).attach(ui, root);
+    }
+    [root, label.unwrap_or(root)]
 }
 
-fn rail_row(width: f32) -> Frame {
+pub(super) fn rail_row(width: f32) -> Frame {
     let mut frame = Frame::new(Size::Px(width), Size::Px(39.0), CLEAR)
-        .radius(theme::CONTROL_RADIUS)
+        .radius(theme::control_radius())
         .clip(true);
     frame.cursor = Some(Cursor::Click);
     frame
 }
 
-fn rail_label(title: &str, width: f32) -> Text {
+pub(super) fn rail_label(title: &str, width: f32) -> Text {
     theme::text(title)
         .color(theme::muted())
         .font_size(13.0)
@@ -322,19 +398,19 @@ fn rail_label(title: &str, width: f32) -> Text {
         .selectable(false)
 }
 
-fn rail_icon(icon: Icon, color: Color, x: f32) -> Text {
+pub(super) fn rail_icon(icon: Icon, color: Color, x: f32) -> Text {
     theme::icon(icon, 17.0, color).at(Vec2::new(x, 11.0))
 }
 
-fn tab_fill(active: bool, hovered: bool) -> Color {
+pub(super) fn tab_fill(active: bool, hovered: bool) -> Color {
     match (active, hovered) {
-        (true, _) => theme::surface().lerp(theme::accent(), 0.10),
+        (true, _) => theme::surface().lerp(theme::app_accent(), 0.10),
         (false, true) => theme::surface(),
         (false, false) => CLEAR,
     }
 }
 
-fn tab_content(ui: &mut Ui, label: NodeId, icon: NodeId, active: bool, hover: bool) {
+pub(super) fn tab_content(ui: &mut Ui, label: NodeId, icon: NodeId, active: bool, hover: bool) {
     let color = if active || hover {
         theme::foreground()
     } else {
@@ -344,7 +420,7 @@ fn tab_content(ui: &mut Ui, label: NodeId, icon: NodeId, active: bool, hover: bo
         label.style.color = color;
     }
     if let Some(mut icon) = ui.text_mut(icon) {
-        icon.style.color = if active { theme::accent() } else { color };
+        icon.style.color = if active { theme::app_accent() } else { color };
     }
 }
 
@@ -361,7 +437,7 @@ pub(super) fn route_icon(route: Route) -> Icon {
         Route::Statistics => Icon::ChartColumn,
         Route::Account => Icon::User,
         Route::Settings => Icon::Settings,
-        Route::Detail(_) => Icon::Info,
+        Route::Detail(_) | Route::ManualDetail(_) => Icon::Info,
         Route::Reader(_) | Route::OnlineReader(_) | Route::ManualReader(_) => Icon::FileText,
     }
 }

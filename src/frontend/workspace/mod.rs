@@ -189,6 +189,9 @@ pub struct Workspace {
 
     pub favorite_studios: std::collections::BTreeSet<u32>,
     pub favorite_characters: std::collections::BTreeSet<u32>,
+    /// Only the Yoru frontend uses this; it is kept so that saving here does not reset it.
+    home_layout: zanui::backend::settings::HomeLayout,
+    look: zanui::backend::settings::Look,
     pub(super) discover_presets: Vec<zanui::backend::settings::DiscoverPreset>,
     pub(super) search_presets: Vec<zanui::backend::settings::SearchPreset>,
     pub continue_watching_sort: ContinueWatchingSort,
@@ -284,6 +287,8 @@ impl Workspace {
 
             favorite_studios: Default::default(),
             favorite_characters: Default::default(),
+            home_layout: Default::default(),
+            look: Default::default(),
             discover_presets: Vec::new(),
             search_presets: Vec::new(),
             continue_watching_sort: ContinueWatchingSort::default(),
@@ -444,6 +449,8 @@ impl Workspace {
                         {
                             self.favorite_characters = settings.favorite_characters.clone();
                         }
+                        self.home_layout = settings.home_layout;
+                        self.look = settings.look.clone();
                         if current.discover_presets == self.settings_initial.discover_presets {
                             self.discover_presets = settings.discover_presets.clone();
                         }

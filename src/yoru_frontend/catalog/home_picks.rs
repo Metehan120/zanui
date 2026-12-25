@@ -26,7 +26,7 @@ use super::{Context, Update, cache_first, cards, label, media_id, replace, slot}
 use crate::yoru_frontend::{controls::Button, theme};
 
 use super::{
-    feed::rail::{POSTER_GAP, POSTER_WIDTH, Rail},
+    feed::rail::{POSTER_GAP, Rail},
     home::{section_title, space},
 };
 
@@ -108,9 +108,17 @@ impl Picks {
             )
         };
         self.header(ui);
-        replace(ui, self.status, |ui| {
-            label(ui, tr("fetching_anime_from_anilist"))
-        });
+        if previous.is_empty() {
+            replace(ui, self.status, |_| {});
+            replace(ui, self.results, |ui| {
+                self.rail(ui).placeholders(ui, &self.cx);
+                space(ui, 30.0);
+            });
+        } else {
+            replace(ui, self.status, |ui| {
+                label(ui, tr("fetching_anime_from_anilist"))
+            });
+        }
 
         let genre = self.genre.clone();
         let view = self.clone();
@@ -145,7 +153,9 @@ impl Picks {
                     if view.state.borrow().ids.is_empty() {
                         let picks =
                             rank(cached.iter(), &view.profile, &view.saved, &previous, seed);
-                        view.install(ui, picks);
+                        if !picks.is_empty() {
+                            view.install(ui, picks);
+                        }
                     }
                 }
                 Update::Finished(result) => {
@@ -158,10 +168,13 @@ impl Picks {
                         &previous,
                         seed,
                     );
-                    if !picks.is_empty() || !failed {
+                    let empty = picks.is_empty() && view.state.borrow().ids.is_empty();
+                    if empty {
+                        // Nothing takes the place of the placeholders.
+                        replace(ui, view.results, |_| {});
+                    } else if !picks.is_empty() || !failed {
                         view.install(ui, picks);
                     }
-                    let empty = view.state.borrow().ids.is_empty();
                     replace(ui, view.status, |ui| match (failed, empty) {
                         (true, true) => label(ui, tr("couldn_t_reach_anilist_and_found_no")),
                         (true, false) => {
@@ -205,6 +218,17 @@ impl Picks {
         });
     }
 
+    fn rail(&self, ui: &mut Ui) -> Rail {
+        let fades = !self.cx.settings.borrow().glass_home_page;
+        Rail::mount(
+            ui,
+            &self.cx,
+            cards::height(cards::shelf_width()),
+            POSTER_GAP,
+            fades,
+        )
+    }
+
     fn install(&self, ui: &mut Ui, picks: Vec<&AnimePage>) {
         let ids: Vec<_> = picks.iter().map(|page| page.id).collect();
         if ids == self.state.borrow().ids {
@@ -215,12 +239,14 @@ impl Picks {
             if picks.is_empty() {
                 return;
             }
-            let fades = !self.cx.settings.borrow().glass_home_page;
-            let rail = Rail::mount(ui, &self.cx, cards::height(POSTER_WIDTH), POSTER_GAP, fades);
+            let rail = self.rail(ui);
             let cx = rail.context(&self.cx);
             rail.viewport.add(ui, |ui| {
                 for page in picks {
-                    cards::mount(ui, &cx, page, Size::Px(POSTER_WIDTH), POSTER_WIDTH);
+                    {
+                        let width = cards::shelf_width();
+                        cards::mount(ui, &cx, page, Size::Px(width), width)
+                    };
                 }
             });
             rail.restore(ui, self.state.borrow().offset);

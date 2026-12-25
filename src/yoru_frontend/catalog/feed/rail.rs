@@ -9,11 +9,11 @@ use yoru::{
     widgets::{ScrollArea, ScrollAreaHandle},
 };
 
-use super::super::Context;
+use super::super::{Context, cards};
 use crate::yoru_frontend::{CLEAR, drag_scroll, theme};
 
-pub(in crate::yoru_frontend::catalog) const POSTER_WIDTH: f32 = 188.0;
 pub(in crate::yoru_frontend::catalog) const POSTER_GAP: f32 = 12.0;
+const PLACEHOLDERS: usize = 8;
 const END_THRESHOLD: f32 = 48.0;
 const BAR_PROXIMITY: f32 = 8.0;
 #[derive(Clone)]
@@ -58,9 +58,11 @@ impl Rail {
                     .build(ui, |_| {}),
             );
             if fades {
-                edges = Some([0.0, 180.0].map(|angle| {
+                // Solid at the outer edge and clear towards the cards. Yoru's 0° points up.
+                edges = Some([90.0, 270.0].map(|angle| {
+                    let clear = theme::alpha(theme::background(), 0);
                     let mut edge =
-                        Frame::new(Size::Px(0.0), Size::Fill, CLEAR).gradient(CLEAR, angle);
+                        Frame::new(Size::Px(0.0), Size::Fill, clear).gradient(clear, angle);
                     // A sibling overlay does not move with the cards or take their input.
                     edge.geometry.layer = 8;
                     edge.visible = false;
@@ -208,6 +210,20 @@ impl Rail {
 
     pub fn is_panning(&self) -> bool {
         drag_scroll::is_panning(self.viewport.root)
+    }
+
+    /// Fills the rail with cards that have no title yet, until the caller removes them.
+    pub fn placeholders(&self, ui: &mut Ui, cx: &Context) -> Vec<NodeId> {
+        let width = cards::shelf_width();
+        self.set_height(ui, cards::height(width));
+        let mut added = Vec::new();
+        ui.child_of(self.viewport.content, |ui| {
+            let rail = self.clone();
+            added = cards::placeholders(ui, cx, PLACEHOLDERS, Size::Px(width), width, move |ui| {
+                rail.metrics(ui).is_some()
+            });
+        });
+        added
     }
 
     pub fn set_height(&self, ui: &mut Ui, height: f32) {

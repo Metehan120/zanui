@@ -132,7 +132,11 @@ pub(super) fn install(ui: &mut Ui, cx: &Context) {
             && ui.selected_text().is_none()
             && matches!(
                 route,
-                Route::Detail(_) | Route::Characters | Route::Studios | Route::Studio(_)
+                Route::Detail(_)
+                    | Route::ManualDetail(_)
+                    | Route::Characters
+                    | Route::Studios
+                    | Route::Studio(_)
             )
         {
             cx.back(ui);
@@ -404,5 +408,9 @@ mod tests {
             Characters
         );
         assert_eq!(cycle_page(&[Detail(1)], false), Discover);
+        assert_eq!(
+            cycle_page(&[ManualLibrary, ManualDetail(1)], false),
+            Statistics
+        );
     }
 }

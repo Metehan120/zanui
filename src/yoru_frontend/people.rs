@@ -29,9 +29,11 @@ use super::{
     CLEAR, Context, Route, action, heading,
     i18n::{fill, tr},
     label, markdown, motion, row,
+    skeleton::Skeleton,
 };
 
 const APPEARANCES_PER_PAGE: usize = 20;
+const GRID_GAP: f32 = 14.0;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
 
 #[derive(Clone, Copy)]
@@ -251,7 +253,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
                 let header = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
                 let toolbar_frame = ui.frame(
                     Frame::new(Size::Fill, Size::Auto, theme::surface())
-                        .radius(10)
+                        .radius(theme::radius(10))
                         .border(1.0, theme::border()),
                 );
                 let mut toolbar = toolbar_frame;
@@ -425,7 +427,7 @@ impl Browser {
                                 hover: theme::alpha(theme::accent(), 34),
                                 text: theme::accent(),
                                 border_width: 0.0,
-                                radius: 6,
+                                radius: theme::radius(6),
                                 font_size: 12.0,
                                 ..theme::button()
                             })
@@ -497,7 +499,7 @@ impl Browser {
         }
         let (favorites, include_adult) = self.fetch_args(&request);
         let scope = self.screen(ui, |ui| {
-            label(ui, tr("anilist_loading"));
+            placeholders(ui, &self.cx, self.kind, &request);
             if !matches!(&request, Request::List(_)) {
                 self.back(ui);
             }
@@ -864,11 +866,7 @@ impl Browser {
             );
         });
         heading(ui, tr("about"));
-        if let Some(source) = markdown::source(&character.description, false) {
-            markdown::widget(&source, theme::foreground()).build(ui);
-        } else {
-            self.paragraph(ui, tr("no_description_available_yet"));
-        }
+        markdown::with_spoilers(ui, &character.description, biography);
         heading(ui, tr("related_titles"));
         if character.media.is_empty() {
             label(ui, tr("no_related_titles_yet"));
@@ -988,7 +986,7 @@ impl Browser {
         ui.child_of(card, |ui| {
             motion::poster_hover_overlay(
                 ui,
-                Frame::new(Size::Fill, Size::Fill, CLEAR).radius(12),
+                Frame::new(Size::Fill, Size::Fill, CLEAR).radius(theme::radius(12)),
                 &self.cx.settings,
             );
             ui.stack(
@@ -1000,7 +998,7 @@ impl Browser {
                         let poster = self.cx.artwork(ui, image.trim(), 160.0, 216.0);
                         if let Some(mut frame) = ui.frame_mut(poster) {
                             frame.geometry.width = Size::Fill;
-                            frame.style.radius = 10_u32.into();
+                            frame.style.radius = theme::radius(10).into();
                         }
                         theme::text(title)
                             .bold()
@@ -1029,7 +1027,7 @@ impl Browser {
                                         Size::Px(40.0),
                                         theme::alpha(theme::accent(), 26),
                                     )
-                                    .radius(10),
+                                    .radius(theme::radius(10)),
                                 );
                                 ui.child_of(badge, |ui| {
                                     ui.stack(
@@ -1113,7 +1111,7 @@ impl Browser {
                 theme::border()
             },
             border_width: 1.0,
-            radius: 8,
+            radius: theme::radius(8),
             font_size: 15.0,
             ..theme::button()
         };
@@ -1206,9 +1204,89 @@ impl Browser {
     }
 }
 
+fn biography(ui: &mut Ui, raw: &str) {
+    if let Some(source) = markdown::source(raw, false) {
+        markdown::widget(&source, theme::foreground()).build(ui);
+    } else {
+        super::catalog::wrapped(ui, tr("no_description_available_yet"));
+    }
+}
+
+/// Stands in for the page a request will fill, with cards where its cards will be.
+fn placeholders(ui: &mut Ui, cx: &Context, kind: Kind, request: &Request) {
+    let mut skeleton = Skeleton::default();
+    let block = &mut skeleton;
+    let line = |block: &mut Skeleton, ui: &mut Ui, percent| {
+        block.block(ui, Size::Percent(percent), 12.0, 3);
+    };
+    let root = match (request, kind) {
+        (Request::Character(_), _) => panel(ui, hero_axis(ui), |ui| {
+            block.block(ui, Size::Px(176.0), 250.0, 7);
+            super::column(ui, |ui| {
+                block.block(ui, Size::Percent(45.0), 24.0, 4);
+                line(block, ui, 30.0);
+                line(block, ui, 20.0);
+            });
+        }),
+        (Request::Studio(_), _) | (_, Kind::Characters) => {
+            let minimum = if matches!(request, Request::Studio(_)) {
+                176.0
+            } else {
+                186.0
+            };
+            let grid = grid(ui, minimum);
+            for _ in 0..placeholder_count(ui, minimum) {
+                card_placeholder(ui, grid, 12.0, |ui| {
+                    block.block(ui, Size::Fill, 216.0, 10);
+                    line(block, ui, 80.0);
+                    line(block, ui, 50.0);
+                });
+            }
+            grid
+        }
+        (_, Kind::Studios) => {
+            let grid = grid(ui, 340.0);
+            for _ in 0..placeholder_count(ui, 340.0) {
+                card_placeholder(ui, grid, 16.0, |ui| {
+                    row(ui, |ui| {
+                        block.block(ui, Size::Px(40.0), 40.0, 10);
+                        super::column(ui, |ui| {
+                            line(block, ui, 60.0);
+                            line(block, ui, 35.0);
+                        });
+                    });
+                });
+            }
+            grid
+        }
+    };
+    skeleton.pulse(ui, root, &cx.settings, |_| true);
+}
+
+fn card_placeholder(ui: &mut Ui, grid: NodeId, padding: f32, body: impl FnOnce(&mut Ui)) {
+    ui.child_of(grid, |ui| {
+        let card = ui.frame(surface());
+        ui.child_of(card, |ui| {
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto)
+                    .padding(padding)
+                    .gap(10.0),
+                body,
+            );
+        });
+    });
+}
+
+/// Enough cards for two rows of a grid with cells of at least `minimum`.
+fn placeholder_count(ui: &Ui, minimum: f32) -> usize {
+    let window = ui.window_size().x();
+    let width = window - super::rail_width(window) - 2.0 * super::chrome::page_inset(window);
+    ((width + GRID_GAP) / (minimum + GRID_GAP)).max(1.0) as usize * 2
+}
+
 fn surface() -> Frame {
     Frame::new(Size::Fill, Size::Auto, theme::surface())
-        .radius(12)
+        .radius(theme::radius(12))
         .border(1.0, theme::border())
 }
 
@@ -1216,7 +1294,7 @@ fn grid(ui: &mut Ui, minimum: f32) -> NodeId {
     ui.grid(
         GridLayout::new(Size::Fill, Size::Auto)
             .min_cell(minimum)
-            .gap(14.0),
+            .gap(GRID_GAP),
         |_| {},
     )
 }
@@ -1246,7 +1324,7 @@ fn detail_name(ui: &mut Ui, title: &str) {
 fn panel(ui: &mut Ui, axis: Axis, content: impl FnOnce(&mut Ui)) -> NodeId {
     let mut body = None;
     Panel::new(Size::Fill, Size::Auto, theme::surface())
-        .radius(12)
+        .radius(theme::radius(12))
         .border(1.0, theme::border())
         .build(ui, |ui| {
             body = Some(

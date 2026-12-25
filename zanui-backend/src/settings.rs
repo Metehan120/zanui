@@ -10,7 +10,11 @@ use rkyv::{
 };
 use serde::{Deserialize, Serialize};
 
+mod home_layout;
+mod look;
 mod store;
+pub use home_layout::{HomeLayout, HomeSection};
+pub use look::{Accent, CornerStyle, Look, Page, PosterSize, SidebarMode};
 
 pub const DEFAULT_CACHE_SIZE_GIB: u64 = 5;
 pub const MIN_CACHE_SIZE_GIB: f64 = 0.25;
@@ -563,6 +567,10 @@ pub struct Settings {
     pub favorite_studios: std::collections::BTreeSet<u32>,
     #[serde(skip_serializing)]
     pub favorite_characters: std::collections::BTreeSet<u32>,
+    #[rkyv(with = Skip)]
+    pub home_layout: HomeLayout,
+    #[rkyv(with = Skip)]
+    pub look: Look,
     #[serde(skip)]
     #[rkyv(with = Skip)]
     pub discover_presets: Vec<DiscoverPreset>,
@@ -607,6 +615,8 @@ impl Default for Settings {
             theme_palette: ThemePalette::default(),
             favorite_studios: Default::default(),
             favorite_characters: Default::default(),
+            home_layout: HomeLayout::default(),
+            look: Look::default(),
             discover_presets: Vec::new(),
             search_presets: Vec::new(),
             continue_watching_sort: ContinueWatchingSort::default(),
@@ -632,6 +642,7 @@ impl Default for Settings {
 impl Settings {
     pub fn normalized(mut self) -> Self {
         self.shortcuts.normalize();
+        self.look.normalize();
         self.notification_popup_seconds = self.notification_popup_seconds.clamp(
             *NOTIFICATION_POPUP_SECONDS.start(),
             *NOTIFICATION_POPUP_SECONDS.end(),

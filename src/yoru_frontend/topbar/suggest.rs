@@ -401,6 +401,21 @@ pub(in crate::yoru_frontend) enum Outcome {
 }
 
 #[cfg(test)]
+impl Lookup {
+    /// A lookup that has already ranked `rows` for `draft`.
+    pub(super) fn with_rows(draft: Draft, rows: &[&str]) -> Self {
+        let mut lookup = Self::default();
+        lookup.begin(&draft, 0, Instant::now());
+        let local = Local {
+            rows: rows.iter().map(|&row| row.into()).collect(),
+            ..Default::default()
+        };
+        lookup.receive(Outcome::Local(draft, 0, None, local));
+        lookup
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

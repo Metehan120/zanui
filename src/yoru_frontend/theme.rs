@@ -7,11 +7,14 @@ use yoru::{
         TextInput, TextInputStyle, Tooltip, TooltipStyle,
     },
 };
-use zanui::backend::settings::{Settings, ThemeMode, ThemePalette};
+use zanui::backend::settings::{Accent, CornerStyle, Settings, ThemeMode, ThemePalette};
 
 thread_local! {
     static PALETTE: Cell<ThemePalette> = Cell::new(ThemePalette::default());
     static GLASS_CONTROLS: Cell<bool> = const { Cell::new(false) };
+    /// Replaces the accent on the current page, but not on the sidebar and the top bar.
+    static PAGE_ACCENT: Cell<Option<[u8; 4]>> = const { Cell::new(None) };
+    static CORNERS: Cell<CornerStyle> = const { Cell::new(CornerStyle::Soft) };
 }
 
 pub(super) fn builtin(mode: ThemeMode, system_light: bool) -> ThemePalette {
@@ -24,10 +27,97 @@ pub(super) fn builtin(mode: ThemeMode, system_light: bool) -> ThemePalette {
 
 pub(super) fn resolve(settings: &Settings, system_light: bool) -> ThemePalette {
     if settings.custom_theme {
-        settings.theme_palette
-    } else {
-        builtin(settings.theme_mode, system_light)
+        return settings.theme_palette;
     }
+    let mut palette = builtin(settings.theme_mode, system_light);
+    if let Some(color) = accent_color(settings.look.accent) {
+        palette.accent = readable(color, &palette);
+        palette.logo = color;
+    }
+    palette
+}
+
+/// The color of a preset. `None` for the theme's own.
+pub(super) fn accent_color(accent: Accent) -> Option<[u8; 4]> {
+    let [r, g, b] = match accent {
+        Accent::Theme => return None,
+        Accent::Blue => [110, 178, 255],
+        Accent::Purple => [178, 150, 255],
+        Accent::Pink => [255, 141, 196],
+        Accent::Red => [255, 124, 124],
+        Accent::Orange => [255, 164, 97],
+        Accent::Yellow => [240, 208, 95],
+        Accent::Green => [137, 214, 112],
+    };
+    Some([r, g, b, 255])
+}
+
+/// The accent the current theme has without a preset.
+pub(super) fn own_accent(mode: ThemeMode) -> [u8; 4] {
+    let light = on_color(background()).get_color()[0] < 0.5;
+    builtin(mode, light).accent
+}
+
+/// WCAG AA for text, which the accent often is.
+const ACCENT_CONTRAST: f32 = 4.5;
+
+/// The color, moved toward white or black until text in it reads on the theme's surfaces.
+fn readable(color: [u8; 4], palette: &ThemePalette) -> [u8; 4] {
+    let behind = [palette.background, palette.surface].map(luminance);
+    let end = if behind[0] > 0.179 { 0.0 } else { 255.0 };
+    let toward = |step: u8| {
+        let amount = f32::from(step) / 20.0;
+        let mix = |value: u8| (f32::from(value) + (end - f32::from(value)) * amount).round() as u8;
+        [mix(color[0]), mix(color[1]), mix(color[2]), 255]
+    };
+    (0..20)
+        .map(toward)
+        .find(|&color| {
+            let ink = luminance(color);
+            behind.iter().all(|&behind| {
+                (ink.max(behind) + 0.05) / (ink.min(behind) + 0.05) >= ACCENT_CONTRAST
+            })
+        })
+        .unwrap_or_else(|| toward(20))
+}
+
+fn luminance(color: [u8; 4]) -> f32 {
+    let linear = |value: u8| {
+        let value = f32::from(value) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color[0]) + 0.7152 * linear(color[1]) + 0.0722 * linear(color[2])
+}
+
+/// Gives the page an accent of its own, or takes it away. True if that changed the accent.
+pub(super) fn set_page_accent(color: Option<[u8; 3]>) -> bool {
+    let next = color.map(|[r, g, b]| readable([r, g, b, 255], &PALETTE.get()));
+    PAGE_ACCENT.replace(next) != next
+}
+
+pub(super) fn accent() -> Color {
+    PAGE_ACCENT.get().map_or_else(app_accent, rgba)
+}
+
+pub(super) fn set_corners(corners: CornerStyle) {
+    CORNERS.set(corners);
+}
+
+/// A corner radius in the chosen style. Circles and thin bars keep their own.
+pub(super) fn radius(soft: u32) -> u32 {
+    match CORNERS.get() {
+        CornerStyle::Sharp => 0,
+        CornerStyle::Soft => soft,
+        CornerStyle::Round => (soft * 7 / 4).min(28),
+    }
+}
+
+pub(super) fn control_radius() -> u32 {
+    radius(8)
 }
 
 pub(super) fn apply(next: ThemePalette) -> bool {
@@ -52,7 +142,7 @@ colors! {
     surface => surface,
     foreground => text,
     muted => muted,
-    accent => accent,
+    app_accent => accent,
     logo => logo,
     gold => gold,
 }
@@ -114,7 +204,6 @@ pub(super) fn icon(icon: Icon, size: f32, color: Color) -> Text {
     Text::icon(icon, size).color(color)
 }
 
-pub(super) const CONTROL_RADIUS: u32 = 8;
 pub(super) const ACTION_HEIGHT: f32 = 38.0;
 
 pub(super) fn set_glass_controls(glass: bool) -> bool {
@@ -140,7 +229,7 @@ fn solid_button() -> ButtonStyle {
         text: foreground(),
         border_color: border(),
         border_width: 1.0,
-        radius: CONTROL_RADIUS,
+        radius: control_radius(),
         font_size: 13.0,
         ..ButtonStyle::default()
     }
@@ -150,6 +239,17 @@ pub(super) fn glass_button() -> ButtonStyle {
     ButtonStyle {
         background: alpha(rail(), 85),
         hover: alpha(rail(), 110),
+        ..solid_button()
+    }
+}
+
+/// A button that stands out on a card, whose color is that of a plain button.
+pub(super) fn raised_button() -> ButtonStyle {
+    let background = surface().lerp(foreground(), 0.06);
+    ButtonStyle {
+        background,
+        hover: background.lerp(accent(), 0.12),
+        border_color: border().lerp(muted(), 0.18),
         ..solid_button()
     }
 }
@@ -182,7 +282,7 @@ pub(super) fn tooltip(value: &str) -> Tooltip {
         background: alpha(surface(), 242),
         text: foreground(),
         border_color: border(),
-        radius: CONTROL_RADIUS,
+        radius: control_radius(),
         ..TooltipStyle::default()
     })
 }
@@ -203,7 +303,7 @@ pub(super) fn input_style() -> TextInputStyle {
         border_color: border(),
         border_width: 1.0,
         focus_width: 1.0,
-        radius: CONTROL_RADIUS,
+        radius: control_radius(),
         font_size: 14.0,
         ..TextInputStyle::default()
     }
@@ -220,13 +320,14 @@ pub(super) fn password_input(width: f32) -> PasswordInput {
 pub(super) fn checkbox(label: &str, width: f32) -> Checkbox {
     Checkbox::new(label, width).style(CheckboxStyle {
         empty: surface(),
-        edge: border(),
+        edge: border().lerp(muted(), 0.5),
         checked: surface().lerp(accent(), 0.17),
         checked_edge: accent(),
         mark: foreground(),
         text: foreground(),
         box_size: 18.0,
         edge_width: 1.0,
+        radius: radius(CheckboxStyle::default().radius),
         font_size: 14.0,
         ..CheckboxStyle::default()
     })
@@ -236,7 +337,14 @@ pub(super) fn dropdown<T: Into<String>>(
     options: impl IntoIterator<Item = T>,
     width: f32,
 ) -> Dropdown {
-    let control = button();
+    dropdown_on(options, width, button())
+}
+
+pub(super) fn dropdown_on<T: Into<String>>(
+    options: impl IntoIterator<Item = T>,
+    width: f32,
+    control: ButtonStyle,
+) -> Dropdown {
     Dropdown::new(options, width).style(DropdownStyle {
         background: control.background,
         hover: control.hover,
@@ -248,6 +356,7 @@ pub(super) fn dropdown<T: Into<String>>(
         placeholder: muted(),
         font_size: 13.0,
         height: 34.0,
+        radius: control_radius(),
         ..DropdownStyle::default()
     })
 }
@@ -318,6 +427,42 @@ mod tests {
         assert_eq!(builtin(ThemeMode::System, true), ThemePalette::light());
         assert_eq!(builtin(ThemeMode::Light, false), ThemePalette::light());
         assert_eq!(builtin(ThemeMode::Dark, true), ThemePalette::default());
+    }
+
+    #[test]
+    fn every_accent_preset_reads_on_both_themes_and_leaves_custom_colors_alone() {
+        for (mode, plain) in [
+            (ThemeMode::Dark, ThemePalette::default()),
+            (ThemeMode::Light, ThemePalette::light()),
+        ] {
+            for &accent in Accent::ALL {
+                let mut settings = Settings {
+                    theme_mode: mode,
+                    ..Settings::default()
+                };
+                settings.look.accent = accent;
+                let palette = resolve(&settings, false);
+                assert_eq!(palette == plain, accent == Accent::Theme, "{accent:?}");
+                for behind in [palette.background, palette.surface] {
+                    let (a, b) = (luminance(palette.accent), luminance(behind));
+                    assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= ACCENT_CONTRAST);
+                }
+                settings.custom_theme = true;
+                assert_eq!(resolve(&settings, false), settings.theme_palette);
+            }
+        }
+    }
+
+    #[test]
+    fn artwork_accent_stays_on_the_page() {
+        apply(ThemePalette::default());
+        let shell = app_accent().get_color();
+        assert!(set_page_accent(Some([40, 10, 120])));
+        assert!(!set_page_accent(Some([40, 10, 120])));
+        assert_ne!(accent().get_color(), shell);
+        assert_eq!(app_accent().get_color(), shell);
+        assert!(set_page_accent(None));
+        assert_eq!(accent().get_color(), shell);
     }
 
     #[test]

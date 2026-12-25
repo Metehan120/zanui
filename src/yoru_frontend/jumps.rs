@@ -6,7 +6,10 @@ use yoru::{
     layout::StackLayout,
     utils::{Size, Vec2},
 };
-use zanui::backend::{cache::MediaKind, settings::UiLanguage};
+use zanui::backend::{
+    cache::MediaKind,
+    settings::{HomeSection, UiLanguage},
+};
 
 use super::{Context, Route, catalog::browser, chrome, i18n::tr};
 
@@ -65,6 +68,20 @@ impl Jump {
             .or_else(|| matches!(current, Route::Detail(_)).then_some(current))
     }
 
+    /// The part of Home that has to be shown for this jump to lead anywhere.
+    fn home_section(self) -> Option<HomeSection> {
+        Some(match self {
+            Self::Spotlight => HomeSection::Spotlight,
+            Self::ContinueWatching | Self::ContinueReading | Self::UpNext => HomeSection::Continue,
+            Self::Trending => HomeSection::Trending,
+            Self::Popular => HomeSection::Popular,
+            Self::Upcoming => HomeSection::Upcoming,
+            Self::HomeRecommendations => HomeSection::Recommended,
+            Self::AiringCalendar => HomeSection::Calendar,
+            _ => return None,
+        })
+    }
+
     fn media(self) -> Option<MediaKind> {
         match self {
             Self::ContinueWatching | Self::HomeRecommendations => Some(MediaKind::Anime),
@@ -118,9 +135,14 @@ pub(super) fn matching(
     let has_recent = !browser::recent_searches(cx).is_empty();
     let current = cx.navigation.borrow().current();
     let mounted = cx.jumps.borrow();
+    let layout = cx.settings.borrow().home_layout;
     let mut rows: Vec<_> = Jump::ALL
         .iter()
         .copied()
+        .filter(|jump| {
+            jump.home_section()
+                .is_none_or(|section| layout.shows(section))
+        })
         .filter(|jump| match jump {
             Jump::ContinueWatching => has_anime,
             Jump::ContinueReading => has_manga,
@@ -238,7 +260,7 @@ impl Anchor {
         Sections { next: self, gap }
     }
 
-    fn offset(&self, ui: &mut Ui) -> Option<f32> {
+    pub(super) fn offset(&self, ui: &mut Ui) -> Option<f32> {
         self.prefix
             .iter()
             .try_fold(self.inset, |offset, &(node, gap)| {

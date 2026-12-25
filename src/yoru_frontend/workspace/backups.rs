@@ -10,7 +10,11 @@ use zanui::{
     persistence::{json_payload, open_regular_import, seal_json, write_json_export},
 };
 
-use super::{Context, LIBRARY_IO, action, heading, label, row, storage_task};
+use super::{
+    Context, LIBRARY_IO, row,
+    settings::{button, summary},
+    storage_task,
+};
 
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -22,9 +26,8 @@ enum Operation {
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
-    heading(ui, tr("library_backups"));
-    label(ui, tr("backup_intro"));
-    label(ui, tr("backup_import_intro"));
+    summary(ui, tr("backup_intro"));
+    summary(ui, tr("backup_import_intro"));
     let busy = Rc::new(Cell::new(false));
     super::with_notice(ui, |ui, notice| {
         row(ui, |ui| {
@@ -35,7 +38,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, scope: NodeId) {
             ] {
                 let cx = cx.clone();
                 let busy = busy.clone();
-                action(ui, title, 145.0, move |ui| {
+                button(ui, title, move |ui| {
                     if busy.replace(true) {
                         return;
                     }

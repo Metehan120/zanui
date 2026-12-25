@@ -4,6 +4,11 @@ use super::{Context, links, slot};
 use crate::yoru_frontend::{drag_scroll, i18n::tr, markdown, theme};
 
 pub(in crate::yoru_frontend::catalog) fn mount(ui: &mut Ui, cx: &Context, raw: &str) {
+    let cx = cx.clone();
+    markdown::with_spoilers(ui, raw, move |ui, raw| draw(ui, &cx, raw));
+}
+
+fn draw(ui: &mut Ui, cx: &Context, raw: &str) {
     let Some(source) = markdown::source(raw, true) else {
         return super::styled_text_block(ui, tr("no_synopsis_available_yet"), 15.0, |text| {
             text.color(theme::muted())

@@ -355,7 +355,7 @@ impl Wizard {
                             CLEAR
                         },
                         border_width: 1.0,
-                        radius: 8,
+                        radius: theme::radius(8),
                         font_size: 12.0,
                         ..theme::button()
                     };
@@ -440,7 +440,7 @@ impl Wizard {
                 Size::Auto,
                 theme::surface().lerp(theme::accent(), 0.05),
             )
-            .radius(16)
+            .radius(theme::radius(16))
             .border(1.0, theme::border()),
         );
         let mut content = card;
@@ -838,7 +838,7 @@ fn panel(ui: &mut Ui, padding: f32, body: impl FnOnce(&mut Ui)) {
     let frame = ui.frame(
         Frame::new(Size::Fill, Size::Auto, theme::surface())
             .border(1.0, theme::border())
-            .radius(10),
+            .radius(theme::radius(10)),
     );
     ui.child_of(frame, |ui| {
         ui.stack(

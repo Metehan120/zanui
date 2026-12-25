@@ -20,6 +20,7 @@ use super::{
 use crate::yoru_frontend::{
     i18n::tr,
     jumps::{Anchor, Jump},
+    skeleton::Skeleton,
     theme,
 };
 
@@ -139,6 +140,7 @@ impl Relations {
             self.cx.jumps.borrow_mut().remove(Jump::DetailRelations);
             return;
         }
+        let no_cards = cards.is_empty();
         let anchor = self.anchor.clone();
         crate::yoru_frontend::jumps::register(
             ui,
@@ -177,7 +179,10 @@ impl Relations {
                     }
                 });
             }
-            if loading {
+            if loading && no_cards {
+                let used = grid_size(detail_hero::body_width(ui, self.has_banner.get())).1;
+                placeholder(ui, &self.cx, used.min(MAX_CARD));
+            } else if loading {
                 section_note(ui, tr("loading_story_connections"));
             }
             for (index, row) in rows.iter().enumerate() {
@@ -204,6 +209,35 @@ fn grid_size(available: f32) -> (usize, f32) {
     (columns as usize, cell * columns + gap)
 }
 
+/// A connection card without its title.
+fn placeholder(ui: &mut Ui, cx: &Context, width: f32) {
+    let mut skeleton = Skeleton::default();
+    let panel = ui.frame(home::panel(
+        Size::Px(width),
+        Size::Auto,
+        home::panel_fill(cx),
+    ));
+    ui.child_of(panel, |ui| {
+        ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .padding(12.0)
+                .gap(12.0),
+            |ui| {
+                skeleton.block(ui, Size::Px(72.0), 103.0, 10);
+                ui.stack(
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(10.0),
+                    |ui| {
+                        for percent in [25.0, 80.0, 40.0] {
+                            skeleton.block(ui, Size::Percent(percent), 10.0, 3);
+                        }
+                    },
+                );
+            },
+        );
+    });
+    skeleton.pulse(ui, panel, &cx.settings, |_| true);
+}
+
 fn card(ui: &mut Ui, cx: &Context, page: &AnimePage, kind: usize) {
     let panel = ui.frame(home::panel(Size::Fill, Size::Auto, home::panel_fill(cx)));
     if let Some(id) = media_id(page.id) {
@@ -219,7 +253,7 @@ fn card(ui: &mut Ui, cx: &Context, page: &AnimePage, kind: usize) {
             |ui| {
                 let art = poster(ui, cx, &page.image, 72.0, 103.0);
                 if let Some(mut frame) = ui.frame_mut(art) {
-                    frame.style.radius = yoru::utils::Corners::all(10.0);
+                    frame.style.radius = yoru::utils::Corners::from(theme::radius(10));
                 }
                 cards::adult_badge(ui, art, page);
                 ui.stack(

@@ -1,6 +1,7 @@
 use yoru::{
+    NodeId, Ui,
+    layout::{Align, StackLayout},
     states::SharedState,
-    Ui,
     utils::{Size, Wrap},
     widgets::Text,
 };
@@ -9,96 +10,138 @@ use zanui::backend::{
     shortcuts::{Action, Shortcuts},
 };
 
-use super::{Context, action, field_heading, preference_panel, row, summary, theme, tr};
-use crate::yoru_frontend::{
-    action_button,
-    shortcuts::{Capture, assign, capture_slot},
-};
+use super::{Context, action, button, divider, preference_panel, summary, theme, tr};
+use crate::yoru_frontend::shortcuts::{Capture, assign, capture_slot};
+
+/// The buttons of one shortcut. They are drawn again whenever its binding changes.
+#[derive(Clone)]
+struct Binding {
+    cx: Context,
+    action: Action,
+    controls: NodeId,
+}
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context) {
-    preference_panel(ui, tr("shortcuts"), tr("keyboard_shortcuts"), |ui| {
+    preference_panel(ui, "", "", |ui| {
         summary(ui, tr("click_a_binding_and_press_your_preferred"));
-        summary(ui, tr("command_means_ctrl_on_linux_windows_and"));
-        summary(ui, tr("bindings_support_command_ctrl_or_alt_with"));
-        let reset_all = action_button(tr("reset_all_shortcuts"), 210.0).build(ui);
-        let mut labels = Vec::with_capacity(Action::ALL.len());
-        for shortcut in Action::ALL {
-            field_heading(ui, action_label(shortcut));
-            row(ui, |ui| {
-                let record =
-                    action_button(&cx.settings.borrow().shortcuts.label(shortcut), 188.0).build(ui);
-                labels.push((shortcut, record));
-                let context = cx.clone();
-                record.set_on_click(ui, move |ui| {
-                    let dialog = context.modals.show(ui, None, action_label(shortcut), 240.0);
-                    let mut status = dialog.body.root;
-                    dialog.body.add(ui, |ui| {
-                        status = theme::text(tr("press_keys"))
-                            .width(Size::Fill)
-                            .height(Size::Auto)
-                            .wrap(Wrap::Word)
-                            .build(ui);
-                    });
-                    let host = context.modals.clone();
-                    ui.child_of(dialog.footer, |ui| {
-                        action(ui, tr("cancel"), 110.0, move |ui| host.cancel(ui));
-                    });
-                    let host = context.modals.clone();
-                    let settings = context.settings.clone();
-                    *capture_slot(ui, context.shortcut_capture) =
-                        Some(Capture::new(status, move |ui, binding| {
-                            match update(&settings, |bindings| {
-                                assign(bindings, shortcut, Some(binding))
-                            }) {
-                                Ok(()) => {
-                                    record
-                                        .set_text(ui, &settings.borrow().shortcuts.label(shortcut));
-                                    host.close(ui);
-                                    true
-                                }
-                                Err(error) => {
-                                    Text::set_text(ui, status, &error);
-                                    false
-                                }
-                            }
-                        }));
-                });
-                for (caption, reset) in [(tr("shortcuts_clear"), false), (tr("reset"), true)] {
-                    let context = cx.clone();
-                    action(ui, caption, 104.0, move |ui| {
-                        match update(&context.settings, |bindings| {
-                            assign(
-                                bindings,
-                                shortcut,
-                                reset.then(|| shortcut.default_binding()),
-                            )
-                        }) {
-                            Ok(()) => record
-                                .set_text(ui, &context.settings.borrow().shortcuts.label(shortcut)),
-                            Err(error) => {
-                                context.notifications.push(ui, tr("shortcut_error"), error)
-                            }
-                        }
-                    });
-                }
-            });
+        let mut bindings = Vec::with_capacity(Action::ALL.len());
+        for action in Action::ALL {
+            divider(ui);
+            ui.stack(
+                StackLayout::horizontal(Size::Fill, Size::Auto)
+                    .gap(12.0)
+                    .align(Align::Center),
+                |ui| {
+                    theme::text(action_label(action)).build(ui);
+                    let controls = ui.stack(
+                        StackLayout::horizontal(Size::Auto, Size::Auto).gap(6.0),
+                        |_| {},
+                    );
+                    let binding = Binding {
+                        cx: cx.clone(),
+                        action,
+                        controls,
+                    };
+                    binding.draw(ui);
+                    bindings.push(binding);
+                },
+            );
         }
-        let context = cx.clone();
-        reset_all.set_on_click(ui, move |ui| {
-            match update(&context.settings, |bindings| {
+        divider(ui);
+        let cx = cx.clone();
+        button(ui, tr("reset_all_shortcuts"), move |ui| {
+            match update(&cx.settings, |bindings| {
                 *bindings = Shortcuts::default();
                 Ok(())
             }) {
                 Ok(()) => {
-                    let settings = context.settings.borrow();
-                    for &(shortcut, button) in &labels {
-                        button.set_text(ui, &settings.shortcuts.label(shortcut));
+                    for binding in &bindings {
+                        binding.draw(ui);
                     }
                 }
-                Err(error) => context.notifications.push(ui, tr("shortcut_error"), error),
+                Err(error) => cx.notifications.push(ui, tr("shortcut_error"), error),
             }
         });
     });
+    summary(ui, tr("command_means_ctrl_on_linux_windows_and"));
+    summary(ui, tr("bindings_support_command_ctrl_or_alt_with"));
+}
+
+impl Binding {
+    /// Clear and Reset only show where they would change something.
+    fn draw(&self, ui: &mut Ui) {
+        let (label, bound, changed) = {
+            let settings = self.cx.settings.borrow();
+            let current = settings.shortcuts.get(self.action);
+            (
+                settings.shortcuts.label(self.action),
+                current.is_some(),
+                current != Some(&self.action.default_binding()),
+            )
+        };
+        ui.clear_children(self.controls);
+        ui.child_of(self.controls, |ui| {
+            if changed {
+                let binding = self.clone();
+                button(ui, tr("reset"), move |ui| {
+                    binding.assign(ui, Some(binding.action.default_binding()))
+                });
+            }
+            if bound {
+                let binding = self.clone();
+                button(ui, tr("shortcuts_clear"), move |ui| {
+                    binding.assign(ui, None)
+                });
+            }
+            let binding = self.clone();
+            action(ui, &label, 160.0, move |ui| binding.record(ui));
+        });
+    }
+
+    fn assign(&self, ui: &mut Ui, keys: Option<zanui::backend::shortcuts::Binding>) {
+        match update(&self.cx.settings, |bindings| {
+            assign(bindings, self.action, keys)
+        }) {
+            Ok(()) => self.draw(ui),
+            Err(error) => self.cx.notifications.push(ui, tr("shortcut_error"), error),
+        }
+    }
+
+    fn record(&self, ui: &mut Ui) {
+        let dialog = self
+            .cx
+            .modals
+            .show(ui, None, action_label(self.action), 240.0);
+        let mut status = dialog.body.root;
+        dialog.body.add(ui, |ui| {
+            status = theme::text(tr("press_keys"))
+                .width(Size::Fill)
+                .height(Size::Auto)
+                .wrap(Wrap::Word)
+                .build(ui);
+        });
+        let host = self.cx.modals.clone();
+        ui.child_of(dialog.footer, |ui| {
+            button(ui, tr("cancel"), move |ui| host.cancel(ui));
+        });
+        let binding = self.clone();
+        *capture_slot(ui, self.cx.shortcut_capture) =
+            Some(Capture::new(status, move |ui, keys| {
+                match update(&binding.cx.settings, |bindings| {
+                    assign(bindings, binding.action, Some(keys))
+                }) {
+                    Ok(()) => {
+                        binding.cx.modals.close(ui);
+                        binding.draw(ui);
+                        true
+                    }
+                    Err(error) => {
+                        Text::set_text(ui, status, &error);
+                        false
+                    }
+                }
+            }));
+    }
 }
 
 fn update(

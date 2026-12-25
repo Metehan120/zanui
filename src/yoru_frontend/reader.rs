@@ -86,7 +86,7 @@ fn auto_row(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
 
 fn toolbar(ui: &mut Ui, content: impl FnOnce(&mut Ui)) -> NodeId {
     Panel::new(Size::Fill, Size::Auto, theme::surface())
-        .radius(12)
+        .radius(theme::radius(12))
         .border(1.0, theme::border())
         .build(ui, |ui| {
             ui.stack(
@@ -457,7 +457,7 @@ impl Reader {
             let mut position = root;
             // A Panel sizes itself around its content, as the windowed toolbars do.
             fs_panel = Panel::new(Size::Auto, Size::Auto, theme::alpha(theme::surface(), 235))
-                .radius(12)
+                .radius(theme::radius(12))
                 .border(1.0, theme::border())
                 .build(ui, |ui| {
                     ui.stack(
@@ -3019,7 +3019,8 @@ impl Reader {
         let dropdown = theme::dropdown(choices.iter().map(|choice| &choice.label).cloned(), 290.0)
             .placeholder(placeholder)
             .on_change(move |ui, i| {
-                if let (Some(r), Some(choice)) = (ui.shared_state::<State>(state_id), choices.get(i))
+                if let (Some(r), Some(choice)) =
+                    (ui.shared_state::<State>(state_id), choices.get(i))
                 {
                     let reader = Self(r);
                     reader.reset_source_choice(ui);

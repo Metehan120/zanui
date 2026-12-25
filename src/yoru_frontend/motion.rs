@@ -32,7 +32,7 @@ pub(super) fn page(ui: &mut Ui, parent: NodeId, settings: &SharedState<Settings>
 }
 
 pub(super) fn cover(ui: &mut Ui, parent: NodeId, settings: &SharedState<Settings>) {
-    veil(ui, parent, settings, theme::surface(), 7, 0, COVER_FADE);
+    veil(ui, parent, settings, theme::surface(), theme::radius(7), 0, COVER_FADE);
 }
 
 fn veil(
@@ -165,7 +165,7 @@ fn transparent(color: Color) -> Color {
     Color::rgba(channel(r), channel(g), channel(b), 0)
 }
 
-fn smoothstep(t: f32) -> f32 {
+pub(super) fn smoothstep(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -207,7 +207,7 @@ pub(super) fn loading_bar(ui: &mut Ui, cx: &super::Context) {
     ui.child_of(track, |ui| {
         let mut bar = Frame::new(Size::Px(120.0), Size::Px(BAR), super::CLEAR)
             .gradient_stop(0.5, theme::alpha(theme::accent(), 204))
-            .gradient(super::CLEAR, 0.0);
+            .gradient(super::CLEAR, 90.0);
         bar.geometry.layer = 25;
         segment = Some(ui.frame(bar));
     });

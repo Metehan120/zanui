@@ -356,7 +356,7 @@ pub(super) fn open(ui: &mut Ui, cx: &Context) {
                         + 18.0;
                     let chip = ui.frame(
                         Frame::new(Size::Px(width), Size::Px(28.0), theme::background())
-                            .radius(5)
+                            .radius(theme::radius(5))
                             .border(1.0, theme::border()),
                     );
                     ui.child_of(chip, |ui| {
@@ -720,7 +720,7 @@ fn build_row(
 ) -> RowView {
     let selected = Rc::new(std::cell::Cell::new(active));
     let mut frame = Frame::new(Size::Fill, Size::Px(ROW_HEIGHT), row_fill(active))
-        .radius(7)
+        .radius(theme::radius(7))
         .border(
             1.0,
             if active {

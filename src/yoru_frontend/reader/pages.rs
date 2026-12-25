@@ -307,7 +307,7 @@ impl View {
 
     pub(super) fn frame() -> Frame {
         let mut frame = Frame::new(Size::Fill, Size::Fill, BLACK)
-            .radius(12)
+            .radius(crate::yoru_frontend::theme::radius(12))
             .border(1.0, crate::yoru_frontend::theme::border())
             .focus_on_click(true)
             .clip(true)

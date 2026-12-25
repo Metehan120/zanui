@@ -11,6 +11,7 @@ use yoru::{
 use zanui::backend::{
     anilist::ANILIST_CLIENT,
     cache::{AnimePage, MediaKind},
+    library::Entry,
 };
 
 use super::super::{
@@ -21,7 +22,8 @@ use super::super::{
 };
 use crate::yoru_frontend::{
     i18n::{self, tr},
-    people, row, theme,
+    markdown, people, row, theme,
+    workspace::card::{self, CardAction},
 };
 
 pub(in crate::yoru_frontend::catalog) fn install(
@@ -73,32 +75,78 @@ fn menu(ui: &mut Ui, cx: &Context, node: NodeId, page: &Rc<AnimePage>, anchor: A
     let (Some(id), Some(url)) = (media_id(page.id), links::anilist(page)) else {
         return;
     };
+    let (context, page) = (cx.clone(), page.clone());
+    // The menu offers what fits the title's current state, so look that up first.
+    card::lookup(ui, cx, node, id, move |ui, entry| {
+        open_menu(ui, &context, node, &page, anchor, id, url, entry);
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_menu(
+    ui: &mut Ui,
+    cx: &Context,
+    node: NodeId,
+    page: &Rc<AnimePage>,
+    anchor: Area,
+    id: u32,
+    url: String,
+    entry: Result<Option<Entry>, String>,
+) {
     #[derive(Clone, Copy)]
     enum Action {
         Preview,
+        Cast,
+        Library(CardAction),
         Navigate(Route),
         Open,
         Copy,
     }
-    let items = [
+    let library = match &entry {
+        Ok(entry) => card::actions(
+            entry.as_ref(),
+            cx.settings.borrow().default_add_mode.without_sync(),
+        ),
+        // Without a readable library there is nothing to offer for it.
+        Err(_) => Vec::new(),
+    };
+    let entry = entry.ok().flatten();
+    let anime = page.media_type != Some(MediaKind::Manga);
+    let items: Vec<_> = [
         Some((tr("preview_quick_preview"), Action::Preview)),
         Some((tr("view_details"), Action::Navigate(Route::Detail(id)))),
         (page.media_type == Some(MediaKind::Manga)).then_some((
             tr("preview_read_manga"),
             Action::Navigate(Route::Reader(id)),
         )),
-        Some((tr("studios_view_on_anilist"), Action::Open)),
-        Some((tr("copy_anilist_link"), Action::Copy)),
-    ];
+        anime.then_some((tr("meet_the_characters"), Action::Cast)),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(
+        library
+            .into_iter()
+            .map(|(label, action)| (label, Action::Library(action))),
+    )
+    .chain([
+        (tr("studios_view_on_anilist"), Action::Open),
+        (tr("copy_anilist_link"), Action::Copy),
+    ])
+    .collect();
+    let labels: Vec<_> = items.iter().map(|(label, _)| *label).collect();
     let context = cx.clone();
     let page = page.clone();
     cx.modals.choose_at(
         ui,
         node,
         anchor.pos,
-        196.0,
-        items.into_iter().flatten().map(|(label, _)| label),
-        move |ui, index| match items.into_iter().flatten().nth(index) {
+        220.0,
+        labels,
+        move |ui, index| match items.get(index).copied() {
+            Some((_, Action::Cast)) => people::open_cast(ui, &context, id),
+            Some((_, Action::Library(action))) => {
+                card::run(ui, &context, node, &page, entry.as_ref(), action);
+            }
             Some((_, Action::Preview)) => show(ui, &context, &page),
             Some((_, Action::Navigate(route))) => context.navigate(ui, route),
             Some((_, Action::Open)) => {
@@ -269,15 +317,17 @@ fn synopsis(ui: &mut Ui, page: &AnimePage) {
         .color(theme::muted())
         .selectable(false)
         .build(ui);
-    let synopsis = description(&page.description);
-    wrapped(
-        ui,
-        if synopsis.is_empty() {
-            tr("preview_no_synopsis")
-        } else {
-            &synopsis
-        },
-    );
+    markdown::with_spoilers(ui, &page.description, |ui, raw| {
+        let synopsis = description(raw);
+        wrapped(
+            ui,
+            if synopsis.is_empty() {
+                tr("preview_no_synopsis")
+            } else {
+                &synopsis
+            },
+        );
+    });
 }
 
 fn status_badge(ui: &mut Ui, status: &str) {
@@ -285,7 +335,7 @@ fn status_badge(ui: &mut Ui, status: &str) {
     let width = 18.0 + status.chars().count() as f32 * 6.5;
     let chip = ui.frame(
         Frame::new(Size::Px(width), Size::Px(25.0), theme::alpha(ink, 26))
-            .radius(6)
+            .radius(theme::radius(6))
             .border(1.0, theme::alpha(ink, 64)),
     );
     ui.child_of(chip, |ui| {

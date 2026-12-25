@@ -325,7 +325,7 @@ impl Host {
         let native = anchor.is_none() && !palette;
         let width = Size::Px(area.size.x());
         let height = Size::Px(area.size.y());
-        let radius = if menu {
+        let radius = theme::radius(if menu {
             8
         } else if page {
             24
@@ -333,7 +333,7 @@ impl Host {
             12
         } else {
             16
-        };
+        });
         let shadow = Color::rgba(0, 0, 0, 48);
         let (surface, panel) = if native {
             let modal = Modal::new(width, height)
@@ -594,7 +594,7 @@ fn danger_style(font_size: f32) -> ButtonStyle {
         text: DANGER,
         border_color: DANGER,
         border_width: 1.0,
-        radius: theme::CONTROL_RADIUS,
+        radius: theme::control_radius(),
         font_size,
         ..ButtonStyle::default()
     }

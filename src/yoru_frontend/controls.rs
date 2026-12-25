@@ -8,7 +8,10 @@ use yoru::{
     NodeId, TaskId, Ui,
     raw_elements::frame::Frame,
     utils::{Color, Cursor, Ease, Font, Icon, Size},
-    widgets::{Button as NativeButton, ButtonHandle as NativeHandle, ButtonStyle},
+    widgets::{
+        Button as NativeButton, ButtonHandle as NativeHandle, ButtonStyle, Toggle, ToggleHandle,
+        ToggleStyle,
+    },
 };
 use zanui::backend::settings::MotionPreference;
 
@@ -21,6 +24,10 @@ thread_local! {
 
 pub(super) fn set_motion(preference: MotionPreference) {
     REDUCED.set(preference == MotionPreference::Reduced);
+}
+
+pub(super) fn reduced_motion() -> bool {
+    REDUCED.get()
 }
 
 pub(super) struct Button {
@@ -90,6 +97,24 @@ impl Button {
         }
         handle
     }
+}
+
+/// An on/off switch.
+pub(super) fn switch(ui: &mut Ui, on: bool) -> ToggleHandle {
+    let toggle = Toggle::new().on(on).style(ToggleStyle {
+        off: theme::border().lerp(theme::muted(), 0.4),
+        on: theme::accent(),
+        width: 40.0,
+        height: 22.0,
+        knob_size: 16.0,
+        ..ToggleStyle::default()
+    });
+    if REDUCED.get() {
+        toggle
+    } else {
+        toggle.animated(Duration::from_millis(130))
+    }
+    .build(ui)
 }
 
 /// A 38 px action with an icon before its label, as wide as the label needs.

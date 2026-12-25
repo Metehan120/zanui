@@ -19,6 +19,7 @@ pub(super) use account::{
 };
 mod backups;
 mod library;
+pub(super) use library::{ProgressStep, card};
 mod palette;
 mod settings;
 mod statistics;
@@ -27,15 +28,40 @@ pub(super) mod sync;
 const PAGE_TOP: f32 = 26.0;
 const PAGE_GAP: f32 = 12.0;
 
+/// Saves the settings that differ and applies them. False if none do.
+pub(super) fn save_settings(
+    cx: &Context,
+    before: &zanui::backend::settings::Settings,
+    after: &zanui::backend::settings::Settings,
+) -> Result<bool, String> {
+    settings::commit(cx, before, after)
+}
+
 pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
+    if let &Route::ManualDetail(id) = route {
+        return mount_in(ui, cx, parent, |ui, cx, area| {
+            library::mount_manual_title(ui, cx, area, id);
+        });
+    }
+    if *route == Route::Settings {
+        return settings::mount(ui, cx, parent);
+    }
     let mount_page: fn(&mut Ui, &Context, ScrollAreaHandle) = match route {
         Route::Library => |ui, cx, area| library::mount(ui, cx, area, library::Shelf::Catalog),
         Route::ManualLibrary => |ui, cx, area| library::mount(ui, cx, area, library::Shelf::Manual),
         Route::Statistics => statistics::mount,
-        Route::Settings => settings::mount,
         Route::Account => account::mount,
         _ => return,
     };
+    mount_in(ui, cx, parent, mount_page);
+}
+
+fn mount_in(
+    ui: &mut Ui,
+    cx: &Context,
+    parent: NodeId,
+    mount_page: impl FnOnce(&mut Ui, &Context, ScrollAreaHandle),
+) {
     ui.child_of(parent, |ui| {
         let inset = page_inset(ui.window_size().x());
         let area = ScrollArea::new(Size::Fill, Size::Fill)

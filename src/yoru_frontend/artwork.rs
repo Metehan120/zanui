@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
-    io::Cursor,
+    io::{Cursor, ErrorKind, Read},
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -13,9 +14,12 @@ use yoru::{
     states::SharedState,
     utils::{Area, Bounds, Fit, Size, Vec2},
 };
-use zanui::backend::{cache::image::IMAGE_CACHE, settings::Settings};
+use zanui::{
+    backend::{cache::image::IMAGE_CACHE, settings::Settings},
+    persistence::open_regular_import,
+};
 
-use super::{motion, theme};
+use super::{artwork_accent, i18n::tr, motion, theme};
 
 // Artwork residency budget, separate from Yoru's shared, growing GPU atlas.
 const BUDGET: usize = 96 * 1024 * 1024;
@@ -24,9 +28,18 @@ const JOB_LIMIT: usize = 4;
 const MAX_EDGE: u32 = 1024;
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
+/// The largest image a reader can import.
+pub(super) const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone)]
+enum Source {
+    Web(String),
+    File(PathBuf),
+}
+
 struct Entry {
     node: NodeId,
-    url: String,
+    source: Source,
     clips: Vec<NodeId>,
     logical_edge: f32,
     position: Position,
@@ -100,14 +113,39 @@ impl Artwork {
         height: f32,
         clips: &[NodeId],
     ) -> NodeId {
-        let node =
-            ui.frame(Frame::new(Size::Px(width), Size::Px(height), theme::surface()).radius(7));
-        if url.is_empty() {
+        let source = (!url.is_empty()).then(|| Source::Web(url.into()));
+        self.mount(ui, source, width, height, clips)
+    }
+
+    pub(super) fn add_file(
+        &mut self,
+        ui: &mut Ui,
+        path: PathBuf,
+        width: f32,
+        height: f32,
+        clips: &[NodeId],
+    ) -> NodeId {
+        self.mount(ui, Some(Source::File(path)), width, height, clips)
+    }
+
+    fn mount(
+        &mut self,
+        ui: &mut Ui,
+        source: Option<Source>,
+        width: f32,
+        height: f32,
+        clips: &[NodeId],
+    ) -> NodeId {
+        let node = ui.frame(
+            Frame::new(Size::Px(width), Size::Px(height), theme::surface())
+                .radius(theme::radius(7)),
+        );
+        let Some(source) = source else {
             return node;
-        }
+        };
         self.entries.push(Entry {
             node,
-            url: url.into(),
+            source,
             clips: clips.to_vec(),
             logical_edge: width.max(height),
             position: Position::default(),
@@ -297,14 +335,14 @@ impl Artwork {
             }
             entry.loading = true;
             self.in_flight += 1;
-            let (node, url, target) = (
+            let (node, source, target) = (
                 entry.node,
-                entry.url.clone(),
+                entry.source.clone(),
                 entry.target(ui.scale_factor()),
             );
             let mailbox = mailbox.clone();
             self.runtime.spawn(async move {
-                let result = load(url, target).await;
+                let result = load(source, target).await;
                 let _ = mailbox.send((node, result));
             });
         }
@@ -390,7 +428,17 @@ fn overlaps(clip: Bounds, image: Bounds) -> bool {
     size.x() > 0.0 && size.y() > 0.0
 }
 
-async fn load(url: String, target: u32) -> Option<Pixels> {
+async fn load(source: Source, target: u32) -> Option<Pixels> {
+    let url = match source {
+        Source::Web(url) => url,
+        Source::File(path) => {
+            return tokio::task::spawn_blocking(move || {
+                decode(read_file(&path, MAX_FILE_BYTES).ok()??, target)
+            })
+            .await
+            .ok()?;
+        }
+    };
     let bytes = tokio::time::timeout(Duration::from_secs(20), async {
         // Both frontends use the same disk cache; an expired but usable local
         // copy is enough for browsing. Only download on a cache miss.
@@ -401,9 +449,35 @@ async fn load(url: String, target: u32) -> Option<Pixels> {
     })
     .await
     .ok()??;
-    tokio::task::spawn_blocking(move || decode(bytes, target))
-        .await
-        .ok()?
+    tokio::task::spawn_blocking(move || {
+        let pixels = decode(bytes, target)?;
+        artwork_accent::record(url, &pixels.0);
+        Some(pixels)
+    })
+    .await
+    .ok()?
+}
+
+/// Reads a regular file of at most `limit` bytes. `None` stands for a file that does not exist.
+pub(super) fn read_file(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    let file = match open_regular_import(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > limit {
+        return Err(tr("manual_file_too_large").into());
+    }
+    Ok(Some(bytes))
+}
+
+/// Whether the image can be shown.
+pub(super) fn is_readable(bytes: &[u8]) -> bool {
+    decode(bytes.to_vec(), 1).is_some()
 }
 
 fn decode(bytes: Vec<u8>, target: u32) -> Option<Pixels> {

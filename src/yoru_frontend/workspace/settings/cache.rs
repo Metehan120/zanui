@@ -4,11 +4,8 @@ use std::{
 };
 
 use yoru::{
-    NodeId, Ui,
-    layout::{Align, StackLayout},
-    raw_elements::frame::Frame,
-    utils::Size,
-    widgets::{ScrollAreaHandle, Slider, SliderStyle, Text},
+    NodeId, Ui, layout::StackLayout, raw_elements::frame::Frame, utils::Size,
+    widgets::ScrollAreaHandle,
 };
 use zanui::backend::{
     cache::{ANIME_PAGE_CACHE, ClearScope, storage::APP_STORAGE},
@@ -18,7 +15,7 @@ use zanui::backend::{
     },
 };
 
-use super::{Context, action, field_heading, row, summary};
+use super::{Context, FIELD_WIDTH, Range, button, divider, row, setting_row, slider, summary};
 use crate::yoru_frontend::{catalog::styled_text_block, i18n::tr, modal, theme};
 
 const MIB: f64 = 1024.0 * 1024.0;
@@ -64,10 +61,10 @@ struct Section {
 
 pub(super) fn controls(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
     let root = ui.stack(
-        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(12.0),
         |_| {},
     );
-    let draft = normalize_cache_size_gib(cx.settings.borrow().cache_size_gib);
+    let draft = saved_limit(cx);
     let section = Section {
         cx: cx.clone(),
         area,
@@ -76,6 +73,11 @@ pub(super) fn controls(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle) {
         draft: Rc::new(Cell::new(draft)),
     };
     section.draw(ui);
+    section.inspect(ui);
+}
+
+fn saved_limit(cx: &Context) -> f64 {
+    normalize_cache_size_gib(cx.settings.borrow().cache_size_gib)
 }
 
 impl Section {
@@ -87,83 +89,84 @@ impl Section {
     fn draw(&self, ui: &mut Ui) {
         ui.clear_children(self.root);
         ui.child_of(self.root, |ui| {
-            summary(ui, tr("keep_frequently_used_artwork_and_anime_data"));
-            field_heading(ui, tr("maximum_cached_data_size"));
-            self.limit(ui);
-            small(ui, tr("cache_size_limit_hint"));
             let usage = self.state.borrow().usage;
             match usage {
                 Some(usage) => show_usage(ui, usage),
-                None => {
-                    small(ui, tr("check_storage_usage_when_you_need_it"));
-                }
+                None => small(ui, tr("cache_checking")),
             }
             self.buttons(ui);
-            small(ui, tr("cache_note"));
+            let status = self.state.borrow().status.clone();
+            if !status.is_empty() {
+                small(ui, &status);
+            }
             styled_text_block(
                 ui,
                 tr("your_library_notes_scores_and_favorites_will"),
                 12.0,
                 |text| text.color(theme::accent()),
             );
-            if self.state.borrow().details {
-                small(ui, tr("cache_details"));
-            }
+            divider(ui);
+            self.limit(ui);
+            divider(ui);
             let section = self.clone();
-            action(ui, tr("refresh_storage_details"), 190.0, move |ui| {
+            button(ui, tr("refresh_storage_details"), move |ui| {
                 let shown = !section.state.borrow().details;
                 section.state.borrow_mut().details = shown;
                 section.draw(ui);
             });
-            let status = self.state.borrow().status.clone();
-            if !status.is_empty() {
-                small(ui, &status);
+            if self.state.borrow().details {
+                small(ui, tr("cache_note"));
+                small(ui, tr("cache_details"));
             }
         });
     }
 
-    /// The size slider with its value, Apply and Default.
+    /// The size slider. Lowering the limit can drop cached data, so it waits for Apply.
     fn limit(&self, ui: &mut Ui) {
-        let span = INFINITE_CACHE_SIZE_GIB - MIN_CACHE_SIZE_GIB;
-        let position = |gib: f64| ((gib - MIN_CACHE_SIZE_GIB) / span) as f32;
-        let current = self.draft.get();
-        ui.stack(
-            StackLayout::horizontal(Size::Fill, Size::Auto)
-                .gap(12.0)
-                .align(Align::Center),
+        fn span() -> f64 {
+            INFINITE_CACHE_SIZE_GIB - MIN_CACHE_SIZE_GIB
+        }
+        setting_row(
+            ui,
+            tr("maximum_cached_data_size"),
+            tr("cache_size_limit_hint"),
             |ui| {
-                let value = theme::text(&describe(current))
-                    .font_size(13.0)
-                    .width(Size::Px(96.0))
-                    .selectable(false)
-                    .build(ui);
-                let draft = self.draft.clone();
-                let slider = Slider::new(260.0)
-                    .value(position(current))
-                    .style(SliderStyle {
-                        track: theme::border(),
-                        fill: theme::accent(),
-                        knob: theme::foreground(),
-                        ..SliderStyle::default()
-                    })
-                    .on_change(move |ui, fraction| {
-                        let gib = MIN_CACHE_SIZE_GIB + f64::from(fraction) * span;
-                        let gib = normalize_cache_size_gib((gib / 0.25).round() * 0.25);
+                let apply = Rc::new(Cell::new(None));
+                let (draft, target, cx) = (self.draft.clone(), apply.clone(), self.cx.clone());
+                let changed = move |gib| gib != saved_limit(&cx);
+                let differs = changed(self.draft.get());
+                slider(
+                    ui,
+                    Range {
+                        // Squared, as most limits are at the small end.
+                        fraction: |gib: f64| ((gib - MIN_CACHE_SIZE_GIB) / span()).sqrt() as f32,
+                        value: |fraction| {
+                            let fraction = f64::from(fraction);
+                            let gib = MIN_CACHE_SIZE_GIB + fraction * fraction * span();
+                            normalize_cache_size_gib((gib / 0.25).round() * 0.25)
+                        },
+                        describe,
+                        default: DEFAULT_CACHE_SIZE_GIB as f64,
+                    },
+                    self.draft.get(),
+                    move |ui, gib| {
                         draft.set(gib);
-                        // Only the value changes while dragging, so the slider is not rebuilt under the pointer.
-                        Text::set_text(ui, value, &describe(gib));
-                    })
-                    .build(ui);
-                let _ = slider;
+                        if let Some(apply) = target.get()
+                            && let Some(mut slot) = ui.stack_mut(apply)
+                        {
+                            slot.visible = changed(gib);
+                        }
+                    },
+                );
                 let section = self.clone();
-                action(ui, tr("apply_cache_limit"), 150.0, move |ui| {
-                    section.apply(ui)
-                });
-                let section = self.clone();
-                action(ui, tr("default_5_gib"), 110.0, move |ui| {
-                    section.draft.set(DEFAULT_CACHE_SIZE_GIB as f64);
-                    section.draw(ui);
-                });
+                apply.set(Some(ui.stack(
+                    StackLayout::vertical(Size::Fill, Size::Auto).visible(differs),
+                    |ui| {
+                        modal::primary(tr("apply_cache_limit"), FIELD_WIDTH)
+                            .on_click(move |ui| section.apply(ui))
+                            .build(ui);
+                    },
+                )));
             },
         );
     }
@@ -197,6 +200,7 @@ impl Section {
                     Ok(()) => {
                         section.cx.settings.borrow_mut().cache_size_gib = gib;
                         section.say(ui, tr("cache_limit_set").replace("{limit}", &describe(gib)));
+                        section.inspect(ui);
                     }
                     Err(error) => section.say(ui, error),
                 }
@@ -206,10 +210,6 @@ impl Section {
 
     fn buttons(&self, ui: &mut Ui) {
         row(ui, |ui| {
-            let section = self.clone();
-            action(ui, tr("inspect_cache_usage"), 168.0, move |ui| {
-                section.inspect(ui)
-            });
             for (caption, scope, description) in [
                 (
                     tr("clear_images"),
@@ -224,7 +224,7 @@ impl Section {
                 (tr("clear_all_cache"), ClearScope::All, tr("cache_all_desc")),
             ] {
                 let section = self.clone();
-                action(ui, caption, 132.0, move |ui| {
+                button(ui, caption, move |ui| {
                     if !section.state.borrow().busy {
                         section.confirm(ui, scope, description);
                     }
@@ -237,7 +237,6 @@ impl Section {
         if std::mem::replace(&mut self.state.borrow_mut().busy, true) {
             return;
         }
-        self.say(ui, tr("cache_checking"));
         let section = self.clone();
         self.cx.task(
             ui,
@@ -263,7 +262,6 @@ impl Section {
                 {
                     let mut state = section.state.borrow_mut();
                     state.busy = false;
-                    state.status.clear();
                     match result {
                         Ok(found) => state.usage = Some(found),
                         Err(error) => state.status = error,
@@ -296,7 +294,7 @@ impl Section {
                     })
                     .build(ui);
                 let host = section.cx.modals.clone();
-                action(ui, tr("cancel"), 88.0, move |ui| host.close(ui));
+                button(ui, tr("cancel"), move |ui| host.close(ui));
             });
         });
     }
@@ -328,6 +326,7 @@ impl Section {
                         |()| tr("cache_cleared").replace("{what}", description),
                     ),
                 );
+                section.inspect(ui);
             },
         );
     }
@@ -342,7 +341,7 @@ fn show_usage(ui: &mut Ui, usage: Usage) {
             )
             .font_size(18.0)
             .bold()
-            .width(Size::Px(150.0))
+            .width(Size::Auto)
             .selectable(false)
             .build(ui);
             let detail = match (usage.file, usage.limit) {
