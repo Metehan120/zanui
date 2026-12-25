@@ -1706,5 +1706,7 @@
   "sync_help_excluded": "Eşitleme dışındaki başlıklar",
   "sync_help_excluded_about": "Yüklenmez ve güncellenmez. Bunu başlığı düzenlerken seçebilirsiniz.",
   "sync_help_favorites": "Favoriler",
-  "sync_help_favorites_about": "Bu cihazda kalır."
+  "sync_help_favorites_about": "Bu cihazda kalır.",
+  "shelf_fades": "Raf kenarlarını soldur",
+  "shelf_fades_hint": "Ana sayfa raflarının kenarlarındaki kartları soldurur."
 }

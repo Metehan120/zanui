@@ -42,6 +42,12 @@ impl Metrics {
     }
 }
 
+/// The edge fades are painted in the page's color, which glass has none of.
+pub(in crate::yoru_frontend::catalog) fn fades(cx: &Context) -> bool {
+    let settings = cx.settings.borrow();
+    settings.look.shelf_fades && !settings.glass_home_page
+}
+
 impl Rail {
     /// The viewport is exclusively horizontal. Leave vertical wheel routing to
     /// the parent and let Yoru handle trackpads, Shift-wheel and thumb dragging.

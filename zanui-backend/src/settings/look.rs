@@ -127,6 +127,8 @@ pub struct Look {
     /// An installed font family. Empty for the system's.
     pub font: String,
     pub poster_size: PosterSize,
+    /// Cards fade out at the edges of a Home shelf. Only without glass pages.
+    pub shelf_fades: bool,
     pub sidebar: SidebarMode,
     #[serde(deserialize_with = "known_pages")]
     pub hidden_pages: BTreeSet<Page>,
@@ -168,6 +170,7 @@ mod tests {
             corners: CornerStyle::Round,
             font: "DejaVu Serif".into(),
             poster_size: PosterSize::Large,
+            shelf_fades: true,
             sidebar: SidebarMode::Hover,
             hidden_pages: [Page::Studios, Page::Statistics].into(),
             start_page: Page::Library,

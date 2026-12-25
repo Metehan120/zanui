@@ -1706,5 +1706,7 @@
   "sync_help_excluded": "同期対象外の作品",
   "sync_help_excluded_about": "送信も更新もされません。作品の編集画面で設定できます。",
   "sync_help_favorites": "お気に入り",
-  "sync_help_favorites_about": "この端末にのみ保存されます。"
+  "sync_help_favorites_about": "この端末にのみ保存されます。",
+  "shelf_fades": "棚の端をぼかす",
+  "shelf_fades_hint": "ホームの棚の両端でカードを徐々に薄くします。"
 }

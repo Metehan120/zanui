@@ -530,7 +530,7 @@ impl Shelf {
             },
         );
         space(ui, page::GAP);
-        let fades = !cx.settings.borrow().glass_home_page;
+        let fades = super::feed::rail::fades(cx);
         let rail = Rail::mount(
             ui,
             cx,

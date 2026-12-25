@@ -1706,5 +1706,7 @@
   "sync_help_excluded": "Excluded titles",
   "sync_help_excluded_about": "Aren’t uploaded or updated. Exclude one while editing it.",
   "sync_help_favorites": "Favorites",
-  "sync_help_favorites_about": "Stay on this device."
+  "sync_help_favorites_about": "Stay on this device.",
+  "shelf_fades": "Fade shelf edges",
+  "shelf_fades_hint": "Fade out cards at the sides of Home’s shelves."
 }

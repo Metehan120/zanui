@@ -576,7 +576,19 @@ fn mount_panes(
                             );
                             (spotlight, tint)
                         });
-                    details.follow(&glass);
+                    let (solid, fades) = Dependent::mount(ui, !initial.glass_home_page, |ui| {
+                        divider(ui);
+                        switch_row(
+                            ui,
+                            tr("shelf_fades"),
+                            tr("shelf_fades_hint"),
+                            initial.look.shelf_fades,
+                        )
+                    });
+                    glass.set_on_change(move |ui, on| {
+                        details.show(ui, on);
+                        solid.show(ui, !on);
+                    });
                     divider(ui);
                     let cx = cx.clone();
                     setting_row(ui, tr("home_layout"), tr("home_layout_hint"), |ui| {
@@ -584,7 +596,7 @@ fn mount_panes(
                             crate::yoru_frontend::catalog::home_layout::open(ui, &cx)
                         })
                     });
-                    (glass, spotlight, tint, corners, posters, artwork)
+                    (glass, spotlight, tint, fades, corners, posters, artwork)
                 });
                 let reader = preference_panel(ui, "", tr("reader_full_title"), |ui| {
                     let backdrop = setting_row(
@@ -642,7 +654,15 @@ fn mount_panes(
             });
             let (
                 (language, theme_choice, motion, scale, picked_accent),
-                (glass, spotlight_background, accent_tint, corners, posters, artwork_accent),
+                (
+                    glass,
+                    spotlight_background,
+                    accent_tint,
+                    shelf_fades,
+                    corners,
+                    posters,
+                    artwork_accent,
+                ),
                 (custom, palette),
                 (sidebar_mode, start_page),
                 (backdrop, click_pages, page_number),
@@ -877,6 +897,7 @@ fn mount_panes(
                         accent,
                         custom_accent,
                         artwork_accent: artwork_accent.is_on(),
+                        shelf_fades: shelf_fades.is_on(),
                         corners: selected(
                             &corners,
                             CornerStyle::ALL.iter().copied(),
@@ -1440,6 +1461,7 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         corners,
         font,
         poster_size,
+        shelf_fades,
         sidebar,
         hidden_pages,
         start_page,

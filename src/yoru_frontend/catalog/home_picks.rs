@@ -239,7 +239,7 @@ impl Picks {
     }
 
     fn rail(&self, ui: &mut Ui) -> Rail {
-        let fades = !self.cx.settings.borrow().glass_home_page;
+        let fades = super::feed::rail::fades(&self.cx);
         Rail::mount(
             ui,
             &self.cx,
