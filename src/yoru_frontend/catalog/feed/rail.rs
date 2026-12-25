@@ -10,9 +10,9 @@ use yoru::{
 };
 
 use super::super::{Context, cards};
-use crate::yoru_frontend::{CLEAR, drag_scroll, theme};
+use crate::yoru_frontend::{CLEAR, drag_scroll, page, theme};
 
-pub(in crate::yoru_frontend::catalog) const POSTER_GAP: f32 = 12.0;
+pub(in crate::yoru_frontend::catalog) const POSTER_GAP: f32 = page::GAP;
 const PLACEHOLDERS: usize = 8;
 const END_THRESHOLD: f32 = 48.0;
 const BAR_PROXIMITY: f32 = 8.0;

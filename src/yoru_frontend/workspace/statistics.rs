@@ -81,16 +81,20 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: super::ScrollAreaHandle) {
                                             summary(ui, &data, shelf, language, layout);
                                         },
                                     );
-                                    ui.on_update(dashboard, move |ui, node| {
-                                        let next = DashboardLayout::new(page_width(ui));
-                                        if next != layout {
-                                            layout = next;
-                                            ui.clear_children(node);
-                                            ui.child_of(node, |ui| {
-                                                summary(ui, &data, shelf, language, layout)
-                                            });
-                                        }
-                                    });
+                                    crate::yoru_frontend::page::watch(
+                                        ui,
+                                        dashboard,
+                                        move |ui, node| {
+                                            let next = DashboardLayout::new(page_width(ui));
+                                            if next != layout {
+                                                layout = next;
+                                                ui.clear_children(node);
+                                                ui.child_of(node, |ui| {
+                                                    summary(ui, &data, shelf, language, layout)
+                                                });
+                                            }
+                                        },
+                                    );
                                 }
                                 Err(error) => panel(ui, |ui| muted(ui, &error)),
                             }
@@ -284,10 +288,13 @@ fn summary(
         },
     );
     if total == 0 {
-        panel(ui, |ui| {
-            heading(ui, tr("your_story_is_still_unwritten"));
-            muted(ui, tr("add_anime_or_manga_and_record_episodes"));
-        });
+        crate::yoru_frontend::page::empty(
+            ui,
+            yoru::utils::Icon::Heart,
+            tr("your_story_is_still_unwritten"),
+            tr("add_anime_or_manga_and_record_episodes"),
+            |_| {},
+        );
         return;
     }
     muted(
@@ -552,8 +559,8 @@ mod tests {
 
     #[test]
     fn dashboard_uses_egui_column_thresholds() {
-        assert_eq!(DashboardLayout::new(383.0).metrics, 1);
-        assert_eq!(DashboardLayout::new(384.0).metrics, 2);
+        assert_eq!(DashboardLayout::new(385.0).metrics, 1);
+        assert_eq!(DashboardLayout::new(386.0).metrics, 2);
         assert_eq!(DashboardLayout::new(759.0).metrics, 3);
         assert_eq!(DashboardLayout::new(759.0).charts, 1);
         assert_eq!(DashboardLayout::new(760.0).charts, 2);

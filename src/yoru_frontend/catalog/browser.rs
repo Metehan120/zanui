@@ -11,7 +11,7 @@ use anilist_moe::{
 };
 use yoru::{
     NodeId, Ui,
-    layout::{GridLayout, StackLayout},
+    layout::{Align, GridLayout, StackLayout},
     states::SharedState,
     utils::{Icon, Size, Vec2},
     widgets::{DropdownHandle, ScrollArea},
@@ -20,12 +20,13 @@ use zanui::backend::{cache::MediaKind, settings::Settings};
 
 use crate::yoru_frontend::controls::Button;
 
-use super::{
-    Context, PageTarget, Route, action, feed, heading,
-    home::{panel, space},
-    label, replace, slot, wrapped,
+use super::{Context, PageTarget, Route, action, feed, label, replace, slot, wrapped};
+use crate::yoru_frontend::{
+    chrome::page_inset,
+    jumps::{self, Jump},
+    modal::{self, Dialog},
+    page,
 };
-use crate::yoru_frontend::{chrome::page_inset, modal};
 
 mod history;
 mod presets;
@@ -35,27 +36,6 @@ pub(in crate::yoru_frontend) use history::{clear_history, recent_searches, resto
 thread_local! {
     /// Width of one filter cell, set before the form is built.
     static CELL_WIDTH: Cell<f32> = const { Cell::new(148.0) };
-    /// The Search page's filters stay folded away until asked for, as in the egui frontend.
-    static FILTERS_OPEN: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Filter columns and cell width, from the same breakpoints as the egui search form.
-fn filter_layout(window: f32) -> (usize, f32) {
-    let available =
-        window - crate::yoru_frontend::rail_width(window) - 2.0 * page_inset(window) - 34.0;
-    let columns = if available >= 860.0 {
-        4
-    } else if available >= 620.0 {
-        3
-    } else if available >= 380.0 {
-        2
-    } else {
-        1
-    };
-    (
-        columns,
-        ((available - 12.0 * (columns - 1) as f32) / columns as f32).max(1.0),
-    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -191,7 +171,6 @@ struct BrowserState {
     year_input: String,
     applied: Criteria,
     recent: Vec<Criteria>,
-    restore_requested: bool,
 }
 
 impl BrowserState {
@@ -203,7 +182,6 @@ impl BrowserState {
                 .map_or_else(String::new, |year| year.to_string()),
             applied: criteria,
             recent: Vec::new(),
-            restore_requested: false,
         }
     }
 }
@@ -288,9 +266,13 @@ struct Browser {
     mode: Mode,
     state: SharedState<BrowserState>,
     scroll: NodeId,
-    form: NodeId,
+    bar: NodeId,
+    chips: NodeId,
+    /// The button that opens the filters.
+    toggle: Rc<Cell<Option<NodeId>>>,
+    /// The filters while they are open, and the place in them for messages.
+    popup: Rc<RefCell<Option<(Dialog, NodeId)>>>,
     validation: NodeId,
-    results_header: NodeId,
     results: NodeId,
     loading: Rc<RefCell<Rc<Cell<bool>>>>,
 }
@@ -300,20 +282,33 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
     let allowed = cx.settings.borrow().enable_hentai;
     {
         let mut state = state.borrow_mut();
-        state.restore_requested = false;
         state.draft.normalize_adult(allowed);
         state.applied.normalize_adult(allowed);
     }
+    ui.stack(StackLayout::vertical(Size::Fill, Size::Fill), |ui| {
+        mount_page(ui, cx, mode, state)
+    });
+}
+
+fn mount_page(ui: &mut Ui, cx: &Context, mode: Mode, state: SharedState<BrowserState>) {
+    let head = page::head(ui);
+    let mut parts = None;
+    ui.child_of(head, |ui| {
+        parts = Some((slot(ui), super::optional_slot(ui)))
+    });
+    let (bar, chips) = parts.expect("browser head mounted");
+    let inset = page_inset(ui.window_size().x());
     let scroll = ScrollArea::new(Size::Fill, Size::Fill)
-        .gap(12.0)
+        .gap(page::GAP)
         .padding(yoru::layout::Padding {
-            top: 28.0,
-            bottom: 24.0,
-            left: page_inset(ui.window_size().x()),
-            right: page_inset(ui.window_size().x()),
+            top: page::GAP,
+            bottom: page::BOTTOM,
+            left: inset,
+            right: inset,
         })
         .scroll_bar(true)
         .build(ui, |_| {});
+    page::follow_inset(ui, scroll.content);
     crate::yoru_frontend::drag_scroll::vertical(scroll.root);
     scroll.add(ui, |ui| {
         let view = Browser {
@@ -321,32 +316,52 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
             mode,
             state,
             scroll: scroll.root,
-            form: slot(ui),
+            bar,
+            chips,
+            toggle: Rc::default(),
+            popup: Rc::default(),
             validation: super::optional_slot(ui),
-            results_header: slot(ui),
             results: slot(ui),
             loading: Rc::default(),
         };
+        let opened = view.clone();
+        let jump = match mode {
+            Mode::Discover => Jump::DiscoverFilters,
+            Mode::Search => Jump::SearchFilters,
+        };
+        // The context has the jumps, so they must not keep it.
+        let (state, loading) = (opened.state, opened.loading);
+        let (toggle, popup) = (opened.toggle, opened.popup);
+        jumps::register(ui, &view.context, jump, scroll.root, move |ui, cx| {
+            let view = Browser {
+                context: cx.clone(),
+                mode,
+                state: state.clone(),
+                scroll: opened.scroll,
+                bar,
+                chips,
+                toggle: toggle.clone(),
+                popup: popup.clone(),
+                validation: opened.validation,
+                results: opened.results,
+                loading: loading.clone(),
+            };
+            // The button may not have its place yet.
+            crate::yoru_frontend::motion::after_layout(ui, view.scroll, move |ui, _| {
+                view.open_filters(ui)
+            });
+        });
         view.build_form(ui);
         if parse_year(&view.state.borrow().year_input).is_none() {
             view.invalid_year(ui);
         }
         view.load(ui, false);
         let form = view.clone();
-        let layout = Cell::new(filter_layout(ui.window_size().x()));
+        let last = Cell::new(ui.window_size().x());
         ui.on_update(scroll.root, move |ui, _| {
-            let restore = std::mem::take(&mut form.state.borrow_mut().restore_requested);
-            let next = filter_layout(ui.window_size().x());
-            let (columns, width) = layout.get();
-            let resized = next.0 != columns || (next.1 - width).abs() > 6.0;
+            let width = ui.window_size().x();
+            let resized = last.replace(width) != width;
             if resized {
-                layout.set(next);
-            }
-            if restore {
-                super::hide_slot(ui, form.validation);
-                ui.set_scroll(form.scroll, Vec2::ZERO);
-            }
-            if restore || resized {
                 form.build_form(ui);
             }
         });
@@ -365,27 +380,10 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, mode: Mode) {
 impl Browser {
     fn load(&self, ui: &mut Ui, refresh: bool) {
         let criteria = self.state.borrow().applied.clone();
-        replace(ui, self.results_header, |ui| {
-            if self.mode == Mode::Discover {
-                let chart = DISCOVER_ORDERS
-                    .iter()
-                    .find(|(_, order)| *order == criteria.order)
-                    .map_or(tr("browse_heading_fallback"), |(key, _)| tr(key));
-                heading(
-                    ui,
-                    &format!(
-                        "{chart} {}",
-                        if criteria.kind == MediaKind::Manga {
-                            tr("media_manga")
-                        } else {
-                            tr("media_anime")
-                        }
-                    ),
-                );
-            } else {
-                heading(ui, tr("browse_search_results"));
-            }
-        });
+        if self.mode == Mode::Search {
+            self.top_bar(ui, &criteria);
+        }
+        self.show_chips(ui, &criteria);
         let loading = feed::mount(
             ui,
             &self.context,
@@ -401,22 +399,91 @@ impl Browser {
         super::show_slot(ui, self.validation, |ui| label(ui, tr("browse_year_hint")));
     }
 
-    fn submit(&self, ui: &mut Ui) {
-        let parsed = parse_year(&self.state.borrow().year_input);
-        let Some(year) = parsed else {
-            self.invalid_year(ui);
-            return;
-        };
-        let conflicts = {
-            let state = self.state.borrow();
-            state.draft.order == Order::Upcoming && state.draft.status.is_some()
-        };
-        if conflicts {
-            super::show_slot(ui, self.validation, |ui| {
-                wrapped(ui, tr("browse_upcoming_conflict"));
-            });
+    /// The title to search for is typed in the top bar.
+    fn read_search(&self) {
+        if self.mode == Mode::Search
+            && let Some(bar) = &self.context.navigation.borrow().topbar
+        {
+            self.state.borrow_mut().draft.query = bar.search.text().trim().to_owned();
+        }
+    }
+
+    /// What is wrong with the filters as they are set.
+    fn problem(&self) -> Option<&'static str> {
+        let state = self.state.borrow();
+        if parse_year(&state.year_input).is_none() {
+            Some(tr("browse_year_hint"))
+        } else if state.draft.order == Order::Upcoming && state.draft.status.is_some() {
+            Some(tr("browse_upcoming_conflict"))
+        } else {
+            None
+        }
+    }
+
+    /// Searches with the filters of the popover and closes it, unless something is wrong.
+    fn apply(&self, ui: &mut Ui) {
+        if let Some(problem) = self.problem() {
+            let notice = self.popup.borrow().as_ref().map(|(_, notice)| *notice);
+            if let Some(notice) = notice {
+                replace(ui, notice, |ui| wrapped(ui, problem));
+            }
             return;
         }
+        self.read_search();
+        self.close_filters(ui);
+        self.submit(ui);
+    }
+
+    fn close_filters(&self, ui: &mut Ui) {
+        if self.popup.borrow_mut().take().is_some() {
+            self.context.modals.close(ui);
+        }
+    }
+
+    fn open_filters(&self, ui: &mut Ui) {
+        let Some(anchor) = self
+            .toggle
+            .get()
+            .and_then(|id| ui.frame_mut(id))
+            .map(|frame| frame.geometry.area())
+        else {
+            return;
+        };
+        let (draft, year_input) = {
+            let state = self.state.borrow();
+            (state.draft.clone(), state.year_input.clone())
+        };
+        let window = ui.window_size();
+        let size = Vec2::new(
+            (window.x() - 32.0).min(560.0),
+            (window.y() - 32.0).min(560.0),
+        );
+        let dialog = self.context.modals.popover(ui, anchor, tr("filters"), size);
+        let columns = if dialog.field_width >= 400.0 { 2 } else { 1 };
+        CELL_WIDTH.set((dialog.field_width - 12.0 * (columns - 1) as f32) / columns as f32);
+        let mut notice = dialog.footer;
+        ui.child_of(dialog.footer, |ui| notice = slot(ui));
+        self.popup.replace(Some((dialog.clone(), notice)));
+        let adult_allowed = self.context.settings.borrow().enable_hentai;
+        dialog.body.add(ui, |ui| {
+            self.filters(ui, &draft, &year_input, columns, adult_allowed)
+        });
+        ui.child_of(dialog.footer, |ui| self.filter_actions(ui));
+    }
+
+    /// Forgets what was set in the popover but not applied.
+    fn discard(&self) {
+        let mut state = self.state.borrow_mut();
+        let applied = state.applied.clone();
+        state.set_draft(applied);
+    }
+
+    fn submit(&self, ui: &mut Ui) {
+        if let Some(problem) = self.problem() {
+            super::show_slot(ui, self.validation, |ui| wrapped(ui, problem));
+            return;
+        }
+        let year = parse_year(&self.state.borrow().year_input).flatten();
         let allowed = self.context.settings.borrow().enable_hentai;
         {
             let mut state = self.state.borrow_mut();
@@ -437,82 +504,146 @@ impl Browser {
     }
 
     fn build_form(&self, ui: &mut Ui) {
-        let (draft, year_input) = {
-            let state = self.state.borrow();
-            (state.draft.clone(), state.year_input.clone())
-        };
+        let draft = self.state.borrow().draft.clone();
         self.mount_media(ui, draft.kind);
-        let adult_allowed = self.context.settings.borrow().enable_hentai;
-        let (columns, cell) = filter_layout(ui.window_size().x());
-        CELL_WIDTH.set(cell);
-        replace(ui, self.form, |ui| {
-            use crate::yoru_frontend::jumps::{Jump, Sections};
-            // `form` is the viewport's first child; its own stack uses an 8 px gap.
-            let mut sections = Sections::new(self.scroll, 8.0, 28.0 - 12.0);
-            if self.mode == Mode::Discover {
-                sections.track(self.discover_hero(ui, &draft));
-                sections.track(space(ui, 10.0));
+        self.top_bar(ui, &draft);
+    }
+
+    /// The title, what to look for, and the button that shows the filters below it.
+    fn top_bar(&self, ui: &mut Ui, draft: &Criteria) {
+        let window = ui.window_size().x();
+        let width = window - crate::yoru_frontend::rail_width(window) - 2.0 * page_inset(window);
+        let wide = width >= 860.0;
+        let toggle = |ui: &mut Ui| {
+            let view = self.clone();
+            let button = Button::new(tr("filters"), 100.0, 34.0)
+                .icon(Icon::ChevronDown)
+                .style(theme::button())
+                .on_click(move |ui| view.open_filters(ui))
+                .build(ui);
+            self.toggle.set(Some(button.root));
+        };
+        let line = || {
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .align(Align::Center)
+                .gap(8.0)
+        };
+        replace(ui, self.bar, |ui| {
+            if self.mode == Mode::Search {
+                let query = draft.query.trim();
+                let about = if query.is_empty() {
+                    tr("browse_find_favorite_heading").to_owned()
+                } else {
+                    tr("results_for_search").replace("{search}", query)
+                };
+                ui.stack(line(), |ui| {
+                    page::title(ui, tr("search"), &about);
+                    toggle(ui);
+                });
+                return;
             }
-            sections.mark(
-                ui,
-                &self.context,
-                if self.mode == Mode::Discover {
-                    Jump::DiscoverFilters
-                } else {
-                    Jump::SearchFilters
-                },
-            );
-            filter_panel(ui, 16.0, theme::alpha(theme::surface(), 100), |ui| {
-                let search_mode = self.mode == Mode::Search;
-                if search_mode {
-                    theme::text(tr("browse_find_favorite_heading"))
-                        .font_size(18.0)
-                        .bold()
+            let chart = DISCOVER_ORDERS
+                .iter()
+                .find(|(_, order)| *order == draft.order)
+                .map_or(tr("browse_heading_fallback"), |(key, _)| tr(key));
+            let media = if draft.kind == MediaKind::Manga {
+                tr("media_manga")
+            } else {
+                tr("media_anime")
+            };
+            let about = discover_about(draft.order, draft.kind);
+            let orders = |ui: &mut Ui| {
+                let each = ((width - 108.0) / DISCOVER_ORDERS.len() as f32 - 8.0).clamp(56.0, 90.0);
+                for &(key, order) in DISCOVER_ORDERS {
+                    let active = draft.order == order;
+                    let view = self.clone();
+                    Button::new(tr(key), each, 34.0)
+                        .style(theme::segment(active))
+                        .on_click(move |ui| {
+                            if !active {
+                                view.discard();
+                                {
+                                    let mut state = view.state.borrow_mut();
+                                    state.draft.order = order;
+                                    state.draft.sort = None;
+                                    state.draft.status = None;
+                                }
+                                view.build_form(ui);
+                                view.submit(ui);
+                            }
+                        })
                         .build(ui);
-                    super::row(ui, |ui| {
-                        let state = self.state.clone();
-                        let view = self.clone();
-                        let input = theme::input(
-                            (cell * columns as f32 + 12.0 * (columns - 1) as f32 - 108.0)
-                                .max(120.0),
-                        )
-                        .placeholder(tr("browse_search_placeholder"))
-                        .on_change(move |_, text| state.borrow_mut().draft.query = text.to_owned())
-                        .on_submit(move |ui, _| view.submit(ui))
-                        .build(ui);
-                        input.set_text(ui, &draft.query);
-                        let view = self.clone();
-                        modal::primary(tr("search"), 100.0)
-                            .on_click(move |ui| view.submit(ui))
-                            .build(ui);
-                    });
-                    let toggle = Button::new(tr("filters"), 100.0, 32.0)
-                        .icon(filters_icon(FILTERS_OPEN.get()))
-                        .style(theme::segment(FILTERS_OPEN.get()))
-                        .build(ui);
-                    let body = ui.stack(
-                        StackLayout::vertical(Size::Fill, Size::Auto)
-                            .gap(10.0)
-                            .visible(FILTERS_OPEN.get()),
-                        |_| {},
-                    );
-                    toggle.set_on_click(ui, move |ui| {
-                        let open = !FILTERS_OPEN.get();
-                        FILTERS_OPEN.set(open);
-                        toggle.set_icon(ui, filters_icon(open));
-                        toggle.set_style(ui, theme::segment(open));
-                        if let Some(mut stack) = ui.stack_mut(body) {
-                            stack.visible = open;
-                        }
-                    });
-                    ui.child_of(body, |ui| {
-                        self.filters(ui, &draft, &year_input, columns, adult_allowed)
-                    });
-                } else {
-                    self.filters(ui, &draft, &year_input, columns, adult_allowed);
+                }
+                toggle(ui);
+            };
+            ui.stack(line(), |ui| {
+                page::title(ui, &format!("{chart} {media}"), about);
+                if wide {
+                    orders(ui);
                 }
             });
+            if !wide {
+                ui.stack(line(), orders);
+            }
         });
+    }
+
+    /// The filters that the results were asked for with, each of which can be taken back.
+    fn show_chips(&self, ui: &mut Ui, applied: &Criteria) {
+        fn name<T: PartialEq>(table: &[(&'static str, T)], value: &T) -> Option<String> {
+            let (key, _) = table.iter().find(|(_, other)| other == value)?;
+            Some(tr(key).to_owned())
+        }
+        let mut chips: Vec<(Option<String>, fn(&mut Criteria))> = Vec::new();
+        if applied.sort.is_some() {
+            chips.push((name(SORTS, &applied.sort), |c| c.sort = None));
+        }
+        if let Some(genre) = applied.genre {
+            chips.push((Some(genre_name(genre).to_string()), |c| c.genre = None));
+        }
+        if applied.format.is_some() {
+            let format = name(formats(applied.kind), &applied.format);
+            chips.push((format, |c| c.format = None));
+        }
+        if applied.season.is_some() {
+            chips.push((name(SEASONS, &applied.season), |c| c.season = None));
+        }
+        if applied.status.is_some() {
+            chips.push((name(STATUSES, &applied.status), |c| c.status = None));
+        }
+        if let Some(year) = applied.year {
+            chips.push((Some(year.to_string()), |c| c.year = None));
+        }
+        if applied.minimum_score > 0 {
+            let score = format!("≥ {}%", applied.minimum_score);
+            chips.push((Some(score), |c| c.minimum_score = 0));
+        }
+        if !applied.tag.trim().is_empty() {
+            chips.push((Some(applied.tag.trim().to_owned()), |c| c.tag.clear()));
+        }
+        if chips.is_empty() {
+            return super::hide_slot(ui, self.chips);
+        }
+        let window = ui.window_size().x();
+        let width = window - crate::yoru_frontend::rail_width(window) - 2.0 * page_inset(window);
+        let chips = chips
+            .into_iter()
+            .map(|(name, clear)| {
+                let view = self.clone();
+                let undo: Box<dyn FnMut(&mut Ui)> = Box::new(move |ui| {
+                    {
+                        let mut state = view.state.borrow_mut();
+                        let mut criteria = state.applied.clone();
+                        clear(&mut criteria);
+                        state.set_draft(criteria);
+                    }
+                    view.build_form(ui);
+                    view.submit(ui);
+                });
+                (name.unwrap_or_else(|| tr("filters").to_owned()), undo)
+            })
+            .collect();
+        super::show_slot(ui, self.chips, |ui| page::chips(ui, width, chips));
     }
 
     fn mount_media(&self, ui: &mut Ui, selected: MediaKind) {
@@ -521,6 +652,9 @@ impl Browser {
             let view = self.clone();
             bar.set_media(ui, &nav, Some(selected), false, move |ui, kind| {
                 if let Some(kind) = kind {
+                    if view.mode == Mode::Discover {
+                        view.discard();
+                    }
                     view.state.borrow_mut().draft.set_media(kind);
                     view.build_form(ui);
                     view.submit(ui);
@@ -639,83 +773,45 @@ impl Browser {
                         })
                         .build(ui);
                 }
-                ui.grid(
-                    GridLayout::new(Size::Fill, Size::Auto)
-                        .min_cell(126.0)
-                        .gap(8.0),
-                    |ui| {
-                        if self.mode == Mode::Discover {
-                            let view = self.clone();
-                            modal::primary(tr("browse_apply_filters"), 126.0)
-                                .on_click(move |ui| view.submit(ui))
-                                .build(ui);
-                        }
-                        let view = self.clone();
-                        action(ui, tr("reset_filters"), 126.0, move |ui| {
-                            let query = view.state.borrow().draft.query.clone();
-                            let mut fresh = Criteria::for_mode(view.mode);
-                            fresh.query = query;
-                            view.state.borrow_mut().set_draft(fresh);
-                            view.build_form(ui);
-                            view.submit(ui);
-                        });
-                        if self.mode == Mode::Search {
-                            let view = self.clone();
-                            action(ui, tr("clear_all"), 126.0, move |ui| {
-                                view.state
-                                    .borrow_mut()
-                                    .set_draft(Criteria::for_mode(view.mode));
-                                view.build_form(ui);
-                                view.submit(ui);
-                            });
-                        }
-                        let view = self.clone();
-                        action(ui, tr("discover_saved_filters"), 126.0, move |ui| {
-                            view.saved_filters(ui)
-                        });
-                    },
-                );
             }
         }
     }
 
-    fn discover_hero(&self, ui: &mut Ui, draft: &Criteria) -> NodeId {
-        let (title, subtitle) = discover_copy(draft.order, draft.kind);
-        filter_panel(
-            ui,
-            28.0,
-            theme::alpha(theme::surface().lerp(theme::accent(), 0.035), 120),
+    fn filter_actions(&self, ui: &mut Ui) {
+        ui.grid(
+            GridLayout::new(Size::Fill, Size::Auto)
+                .min_cell(112.0)
+                .gap(8.0),
             |ui| {
-                theme::text(title)
-                    .font_size(32.0)
-                    .selectable(false)
+                let view = self.clone();
+                modal::primary(tr("browse_apply_filters"), 112.0)
+                    .on_click(move |ui| view.apply(ui))
                     .build(ui);
-                label(ui, subtitle);
-                space(ui, 9.0);
-                super::row(ui, |ui| {
-                    for &(key, order) in DISCOVER_ORDERS {
-                        let name = tr(key);
-                        let active = draft.order == order;
-                        let view = self.clone();
-                        Button::new(name, 90.0, 34.0)
-                            .style(theme::segment(active))
-                            .on_click(move |ui| {
-                                if !active {
-                                    {
-                                        let mut state = view.state.borrow_mut();
-                                        state.draft.order = order;
-                                        state.draft.sort = None;
-                                        state.draft.status = None;
-                                    }
-                                    view.build_form(ui);
-                                    view.submit(ui);
-                                }
-                            })
-                            .build(ui);
-                    }
+                let view = self.clone();
+                action(ui, tr("reset_filters"), 112.0, move |ui| {
+                    let mut fresh = Criteria::for_mode(view.mode);
+                    fresh.query = view.state.borrow().draft.query.clone();
+                    view.start_over(ui, fresh);
+                });
+                if self.mode == Mode::Search {
+                    let view = self.clone();
+                    action(ui, tr("clear_all"), 112.0, move |ui| {
+                        view.start_over(ui, Criteria::for_mode(view.mode));
+                    });
+                }
+                let view = self.clone();
+                action(ui, tr("discover_saved_filters"), 112.0, move |ui| {
+                    view.saved_filters(ui)
                 });
             },
-        )
+        );
+    }
+
+    fn start_over(&self, ui: &mut Ui, criteria: Criteria) {
+        self.state.borrow_mut().set_draft(criteria);
+        self.close_filters(ui);
+        self.build_form(ui);
+        self.submit(ui);
     }
 
     fn select<T: Copy + PartialEq + 'static>(
@@ -738,6 +834,9 @@ impl Browser {
                 .map(|(label, value)| (label.as_str(), *value)),
             selected,
         );
+        if let Some((dialog, _)) = &*self.popup.borrow() {
+            dialog.track_dropdown(&handle);
+        }
         let state = self.state.clone();
         handle.set_on_change(move |_, index| {
             if let Some((_, value)) = options.get(index) {
@@ -765,7 +864,7 @@ impl Browser {
                 let input = theme::input(width)
                     .placeholder(placeholder)
                     .on_change(move |_, text| apply(&mut state.borrow_mut(), text.to_owned()))
-                    .on_submit(move |ui, _| view.submit(ui))
+                    .on_submit(move |ui, _| view.apply(ui))
                     .build(ui);
                 input.set_text(ui, value);
             },
@@ -814,48 +913,15 @@ fn parse_year(input: &str) -> Option<Option<i32>> {
         .map(Some)
 }
 
-fn filter_panel(
-    ui: &mut Ui,
-    inset: f32,
-    fill: yoru::utils::Color,
-    content: impl FnOnce(&mut Ui),
-) -> NodeId {
-    let root = ui.frame(panel(Size::Fill, Size::Auto, fill));
-    ui.child_of(root, |ui| {
-        ui.stack(
-            StackLayout::vertical(Size::Fill, Size::Auto)
-                .padding(inset)
-                .gap(10.0),
-            content,
-        );
-    });
-    root
-}
-
-fn discover_copy(order: Order, kind: MediaKind) -> (&'static str, &'static str) {
+fn discover_about(order: Order, kind: MediaKind) -> &'static str {
     match order {
-        Order::Trending => (
-            tr("in_the_conversation"),
-            if kind == MediaKind::Manga {
-                tr("the_manga_everyone_is_talking_about_find")
-            } else {
-                tr("the_anime_everyone_is_talking_about_find")
-            },
-        ),
-        Order::Popular => (
-            tr("worth_the_obsession"),
-            tr("big_worlds_unforgettable_characters_explore_the_all"),
-        ),
-        Order::TopRated => (
-            tr("stories_that_stay_with_you"),
-            tr("browse_top_rated_blurb"),
-        ),
-        Order::Upcoming => (
-            tr("on_the_horizon"),
-            tr("home_your_next_obsession_is_on_its_way"),
-        ),
-        Order::Newest => (tr("browse_fresh_arrivals"), tr("browse_newest_blurb")),
-        Order::Relevance => (tr("discover"), tr("find_your_next_favorite")),
+        Order::Trending if kind == MediaKind::Manga => tr("the_manga_everyone_is_talking_about"),
+        Order::Trending => tr("the_anime_everyone_is_talking_about"),
+        Order::Popular => tr("big_worlds_unforgettable_characters_explore_the_all"),
+        Order::TopRated => tr("browse_top_rated_blurb"),
+        Order::Upcoming => tr("home_your_next_obsession_is_on_its_way"),
+        Order::Newest => tr("browse_newest_blurb"),
+        Order::Relevance => tr("find_your_next_favorite"),
     }
 }
 
@@ -918,14 +984,6 @@ fn labelled<T: Copy>(
     table: &'static [(&'static str, T)],
 ) -> impl Iterator<Item = (&'static str, T)> {
     table.iter().map(|&(key, value)| (tr(key), value))
-}
-
-fn filters_icon(open: bool) -> Icon {
-    if open {
-        Icon::ChevronDown
-    } else {
-        Icon::ChevronRight
-    }
 }
 
 fn formats(kind: MediaKind) -> &'static [(&'static str, Option<MediaFormat>)] {

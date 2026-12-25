@@ -1534,7 +1534,6 @@
   "popup_hint": "↑ ↓ Select · Tab Fill · Enter Search",
   "popup_no_recent": "No recent searches yet.",
   "popup_filters_only": "Filters only",
-  "popup_restore_hint": "Restore a draft, then press Search to apply it.",
   "suggest_cached": "Cached titles",
   "suggest_correction": "Did you mean? · Cached title",
   "suggest_online": "AniList suggestions",
@@ -1693,5 +1692,7 @@
   "reader_find_chapter": "Find a chapter…",
   "reader_find_chapter_hint": "{count} chapters. Type a number or name, then press Enter.",
   "reader_go_to_page": "Go to page…",
-  "reader_keys": "← → page · Shift+← → chapter · Space next · ↑ ↓ scroll · H controls · F11 fullscreen · Esc back"
+  "reader_keys": "← → page · Shift+← → chapter · Space next · ↑ ↓ scroll · H controls · F11 fullscreen · Esc back",
+  "artwork_kind_portrait": "Portrait",
+  "accent_custom": "Your own color"
 }

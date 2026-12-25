@@ -10,7 +10,7 @@ use yoru::{
     NodeId, Ui,
     layout::{Align, GridLayout, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Cursor, Font, Size, TextAlign},
+    utils::{Cursor, Font, Icon, Size, TextAlign},
     widgets::{Text, TextInputHandle},
 };
 use zanui::backend::{
@@ -22,21 +22,23 @@ use zanui::backend::{
 use super::{
     CARD_GAP, Screen, Shelf, Skeleton, caption, columns_for, count, edit_button, editor,
     entry_title, indicator, manual::Artwork, optional_total, page_width, panel, progress_unit,
-    recorded, search::TitleQuery, status_color, status_label, surface,
+    recorded, search::TitleQuery, status_color, status_label,
 };
 use crate::yoru_frontend::{
     Context, Route, action,
     catalog::styled_text_block,
     controls::Button,
-    drag_scroll, heading,
+    drag_scroll,
     i18n::tr,
     jumps::Jump,
-    label, modal, motion, row, theme,
+    label, modal, motion, page, row, theme,
     workspace::{LIBRARY_IO, input, storage_task},
 };
 
 const PAGE_SIZE: usize = 12;
 const TABLE_MIN: f32 = 780.0;
+/// From this width the filters are beside the title.
+const ONE_ROW: f32 = 860.0;
 
 #[derive(Default)]
 pub(super) struct Filters {
@@ -65,6 +67,8 @@ enum View {
     Grid,
     List,
 }
+
+const VIEWS: [(View, &str); 2] = [(View::Grid, "grid"), (View::List, "list")];
 
 #[derive(Clone, Copy, Default)]
 enum Sort {
@@ -105,6 +109,8 @@ pub(super) struct Results {
     tabs: NodeId,
     tools: NodeId,
     query: TextInputHandle,
+    /// Below the title of the page.
+    count: NodeId,
     pub(super) notice: NodeId,
     entries: RefCell<Vec<Entry>>,
     language: TitleLanguage,
@@ -135,38 +141,79 @@ enum Tab {
 impl Screen {
     pub(super) fn list(&self, ui: &mut Ui, library: Library, notice: &str) {
         let language = self.cx.settings.borrow().title_language;
-        self.show(ui, |ui| {
-            if self.shelf == Shelf::Manual {
-                let screen = self.clone();
-                let title = tr("add_manually");
-                modal::primary(title, button_width(ui, title))
-                    .on_click(move |ui| screen.create(ui))
-                    .build(ui);
-            }
-            let status = editor::status_slot(ui);
-            if !notice.is_empty() {
-                editor::message(ui, status, notice);
-            }
-            let width = page_width(ui);
-            let mut toolbar = None;
-            surface(ui, Size::Auto, 16.0, |ui| {
-                let tabs = editor::status_slot(ui);
-                let query = theme::input(search_width(width))
+        let width = page_width(ui);
+        let mut toolbar = None;
+        let head = |ui: &mut Ui| {
+            let mut tools = None;
+            let mut line = None;
+            let mut filters = |ui: &mut Ui| {
+                let query = theme::input(self.search_width(ui, width))
                     .placeholder(tr("search_your_library_by_title"))
                     .build(ui);
                 query.set_text(ui, &self.filters.borrow().query);
-                toolbar = Some((tabs, query, editor::status_slot(ui)));
+                let slot = ui.stack(
+                    StackLayout::horizontal(Size::Auto, Size::Auto).gap(8.0),
+                    |_| {},
+                );
+                tools = Some((query, slot));
+            };
+            let bar = |ui: &mut Ui, body: &mut dyn FnMut(&mut Ui)| {
+                ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Auto)
+                        .align(Align::Center)
+                        .gap(8.0),
+                    body,
+                );
+            };
+            bar(ui, &mut |ui| {
+                line = Some(self.page_title(ui));
+                if width >= ONE_ROW {
+                    filters(ui);
+                }
+                if self.shelf == Shelf::Manual {
+                    let screen = self.clone();
+                    let title = tr("add_manually");
+                    modal::primary(title, button_width(ui, title))
+                        .on_click(move |ui| screen.create(ui))
+                        .build(ui);
+                }
             });
-            let (tabs, query, tools) = toolbar.unwrap();
-            let results = Rc::new(Results {
-                root: ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Auto).gap(10.0),
+            if width < ONE_ROW {
+                bar(ui, &mut filters);
+            }
+            let (query, tools) = tools.expect("library filters mounted");
+            toolbar = Some((
+                editor::status_slot(ui),
+                query,
+                tools,
+                line.expect("library title mounted"),
+            ));
+        };
+        let mut body = None;
+        self.show(ui, head, |ui, status| {
+            if !notice.is_empty() {
+                editor::message(ui, status, notice);
+            }
+            body = Some((
+                status,
+                ui.stack(
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(page::GAP),
                     |_| {},
                 ),
+            ));
+        });
+        let (Some((tabs, query, tools, count)), Some((notice, root))) = (toolbar, body) else {
+            return;
+        };
+        let scope = self.area.content;
+        ui.child_of(scope, |ui| {
+            let results = Rc::new(Results {
+                root,
                 tabs,
                 tools,
                 query,
-                notice: status,
+                count,
+                notice,
                 entries: RefCell::default(),
                 language,
                 saving: Cell::default(),
@@ -190,11 +237,20 @@ impl Screen {
             self.results(ui, &results);
             let screen = self.clone();
             let mut last_width = width;
-            ui.on_update(results.root, move |ui: &mut _, _| {
+            crate::yoru_frontend::page::watch(ui, results.root, move |ui: &mut _, _| {
                 let width = page_width(ui);
                 if width != last_width {
+                    let moved = (width >= ONE_ROW) != (last_width >= ONE_ROW);
                     last_width = width;
-                    results.query.set_width(ui, search_width(width));
+                    if moved {
+                        // The search box goes to another row.
+                        let screen = screen.clone();
+                        return motion::after_layout(ui, screen.area.root, move |ui, _| {
+                            screen.load(ui)
+                        });
+                    }
+                    let search = screen.search_width(ui, width);
+                    results.query.set_width(ui, search);
                     screen.tabs(ui, &results, width);
                     screen.tools(ui, &results, width);
                     screen.results(ui, &results);
@@ -270,7 +326,7 @@ impl Screen {
         };
         let mut width = page_width(ui);
         draw(ui, width);
-        ui.on_update(root, move |ui: &mut _, _| {
+        crate::yoru_frontend::page::watch(ui, root, move |ui: &mut _, _| {
             let next = page_width(ui);
             if next != width {
                 width = next;
@@ -306,12 +362,9 @@ impl Screen {
             filters.view,
         );
         drop(filters);
-        let width = search_width_limit(width);
-        let switches = [(View::Grid, tr("grid")), (View::List, tr("list"))];
-        let clear_title = tr("clear_filters");
-        let clear_width = button_width(ui, clear_title).min(width);
+        let sort_width = sort_width(width);
+        let switches = VIEWS.map(|(view, label)| (view, tr(label)));
         let view_widths = switches.map(|(_, label)| button_width(ui, label));
-        let compact = width < 200.0 + view_widths.iter().sum::<f32>() + clear_width + 24.0;
         let sorting = |ui: &mut Ui| {
             let dropdown = theme::dropdown(
                 [
@@ -322,7 +375,7 @@ impl Screen {
                     tr("most_volumes_read"),
                     tr("favorites_only"),
                 ],
-                width.min(200.0),
+                sort_width,
             )
             .selected(sort)
             .build(ui);
@@ -338,7 +391,7 @@ impl Screen {
                 screen.filter_changed(ui, &list);
             });
         };
-        let layout_and_reset = |ui: &mut Ui| {
+        let layout = |ui: &mut Ui| {
             for ((choice, name), width) in switches.into_iter().zip(view_widths) {
                 let screen = self.clone();
                 let results = results.clone();
@@ -355,35 +408,81 @@ impl Screen {
                         .build(ui);
                 }
             }
-            let screen = self.clone();
-            let results = results.clone();
-            action(ui, clear_title, clear_width, move |ui| {
-                screen.reset(ui, &results)
-            });
         };
         ui.clear_children(results.tools);
         ui.child_of(results.tools, |ui| {
-            ui.stack(
-                StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
-                |ui| {
-                    if compact {
-                        sorting(ui);
-                        row(ui, layout_and_reset);
-                    } else {
-                        row(ui, |ui| {
-                            sorting(ui);
-                            layout_and_reset(ui);
-                        });
-                    }
-                },
-            );
+            sorting(ui);
+            layout(ui);
         });
+    }
+
+    /// What the sort and view buttons leave for the search box, up to a readable length.
+    fn search_width(&self, ui: &mut Ui, width: f32) -> f32 {
+        if width >= ONE_ROW {
+            return (width * 0.24).clamp(200.0, 320.0);
+        }
+        let views: f32 = VIEWS
+            .iter()
+            .map(|(_, label)| button_width(ui, tr(label)) + 8.0)
+            .sum();
+        (width - sort_width(width) - views - 8.0).clamp(90.0, 520.0)
+    }
+
+    /// The filters that are set, each of which can be taken back.
+    fn chips(&self, ui: &mut Ui, results: &Rc<Results>) {
+        let mut chips: Vec<(String, fn(&mut Filters))> = Vec::new();
+        {
+            let filters = self.filters.borrow();
+            let query = filters.query.trim();
+            if !query.is_empty() {
+                let short: String = query.chars().take(24).collect();
+                chips.push((format!("“{short}”"), |filters| filters.query.clear()));
+            }
+            if let Some(kind) = filters.kind {
+                let name = match kind {
+                    MediaKind::Anime => tr("anime"),
+                    MediaKind::Manga => tr("manga"),
+                };
+                chips.push((name.into(), |filters| filters.kind = None));
+            }
+            if let Some(status) = filters.status {
+                let name = status_label(status, filters.kind);
+                chips.push((name.into(), |filters| filters.status = None));
+            }
+            if filters.favorites {
+                chips.push((tr("favorites_only").into(), |filters| {
+                    filters.favorites = false
+                }));
+            }
+        }
+        if chips.is_empty() {
+            return;
+        }
+        let chips = chips
+            .into_iter()
+            .map(|(name, clear)| {
+                let screen = self.clone();
+                let results = results.clone();
+                let undo: Box<dyn FnMut(&mut Ui)> = Box::new(move |ui| {
+                    clear(&mut screen.filters.borrow_mut());
+                    screen.changed(ui, &results);
+                });
+                (name, undo)
+            })
+            .collect();
+        page::chips(ui, page_width(ui), chips);
     }
 
     fn reset(&self, ui: &mut Ui, results: &Rc<Results>) {
         self.filters.borrow_mut().clear();
+        self.changed(ui, results);
+    }
+
+    /// Shows filters that were changed from elsewhere than their own controls.
+    fn changed(&self, ui: &mut Ui, results: &Rc<Results>) {
         self.mount_media(ui, results);
-        results.query.set_text(ui, "");
+        let query = self.filters.borrow().query.clone();
+        results.query.set_text(ui, &query);
         self.tools(ui, results, page_width(ui));
         self.filter_changed(ui, results);
     }
@@ -404,39 +503,54 @@ impl Screen {
             (matching, filters.page, filters.view)
         };
         let width = page_width(ui);
+        if !entries.is_empty() {
+            let count = tr("lib_titles_of")
+                .replace("{shown}", &matching.len().to_string())
+                .replace("{total}", &entries.len().to_string());
+            page::set_about(ui, results.count, &count);
+        }
         ui.clear_children(results.root);
         ui.child_of(results.root, |ui| {
             if matching.is_empty() {
-                panel(ui, |ui| {
-                    if entries.is_empty() {
-                        heading(ui, tr("a_new_collection_starts_here"));
-                        body_caption(
-                            ui,
-                            if self.shelf == Shelf::Manual {
-                                tr("manual_library_description")
-                            } else {
-                                tr("open_an_anime_or_manga_and_add")
-                            },
-                        );
+                if entries.is_empty() {
+                    let (icon, about) = if self.shelf == Shelf::Manual {
+                        (Icon::Plus, tr("manual_library_description"))
                     } else {
-                        heading(ui, tr("no_titles_match_these_filters"));
-                        body_caption(ui, tr("try_another_title_media_kind_or_status"));
+                        (Icon::Heart, tr("open_an_anime_or_manga_and_add"))
+                    };
+                    page::empty(ui, icon, tr("a_new_collection_starts_here"), about, |ui| {
                         let screen = self.clone();
-                        let results = results.clone();
-                        let title = tr("reset_filters");
+                        let title = if self.shelf == Shelf::Manual {
+                            tr("add_manually")
+                        } else {
+                            tr("explore_the_catalog")
+                        };
                         modal::primary(title, button_width(ui, title))
-                            .on_click(move |ui| screen.reset(ui, &results))
+                            .on_click(move |ui| match screen.shelf {
+                                Shelf::Manual => screen.create(ui),
+                                Shelf::Catalog => screen.cx.navigate(ui, Route::Discover),
+                            })
                             .build(ui);
-                    }
-                });
+                    });
+                } else {
+                    page::empty(
+                        ui,
+                        Icon::Search,
+                        tr("no_titles_match_these_filters"),
+                        tr("try_another_title_media_kind_or_status"),
+                        |ui| {
+                            let screen = self.clone();
+                            let results = results.clone();
+                            let title = tr("reset_filters");
+                            modal::primary(title, button_width(ui, title))
+                                .on_click(move |ui| screen.reset(ui, &results))
+                                .build(ui);
+                        },
+                    );
+                }
                 return;
             }
-            caption(
-                ui,
-                &tr("lib_titles_of")
-                    .replace("{shown}", &matching.len().to_string())
-                    .replace("{total}", &entries.len().to_string()),
-            );
+            self.chips(ui, results);
             let shown = ((page + 1) * PAGE_SIZE).min(matching.len());
             let page_entries = matching.into_iter().take(shown);
             match view {
@@ -940,7 +1054,6 @@ fn tab_rows<F: FnMut(&mut Ui) + 'static>(
                 )
             }),
     );
-    let width = search_width_limit(width);
     let tabs: Vec<_> = tabs
         .into_iter()
         .map(|(tab, label)| {
@@ -1019,11 +1132,8 @@ fn segment(label: &str, width: f32, selected: bool) -> Button {
     Button::new(label, width, 32.0).style(theme::segment(selected))
 }
 
-fn search_width_limit(width: f32) -> f32 {
-    (width - 32.0).max(1.0)
-}
-fn search_width(width: f32) -> f32 {
-    search_width_limit(width).min(520.0)
+fn sort_width(width: f32) -> f32 {
+    (width * 0.3).clamp(110.0, 200.0)
 }
 
 fn body_caption(ui: &mut Ui, text: &str) {
@@ -1174,12 +1284,12 @@ mod tests {
 
     #[test]
     fn poster_grid_caps_columns_at_six() {
-        assert_eq!(columns_for(473.0, 230.0, 6), 1);
-        assert_eq!(columns_for(474.0, 230.0, 6), 2);
+        assert_eq!(columns_for(475.0, 230.0, 6), 1);
+        assert_eq!(columns_for(476.0, 230.0, 6), 2);
         assert_eq!(columns_for(2400.0, 230.0, 6), 6);
     }
 }
 
 fn grid_cover_width(width: f32, columns: usize) -> f32 {
-    ((width - CARD_GAP * (columns - 1) as f32) / columns as f32 - 24.0).max(1.0)
+    ((width - CARD_GAP * (columns - 1) as f32) / columns as f32 - 2.0 * page::GAP).max(1.0)
 }

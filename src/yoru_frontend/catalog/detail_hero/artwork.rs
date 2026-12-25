@@ -18,6 +18,7 @@ use super::super::{
 pub(super) enum Kind {
     Poster,
     Banner,
+    Portrait,
 }
 
 impl Kind {
@@ -25,6 +26,7 @@ impl Kind {
         match self {
             Self::Poster => tr("artwork_kind_poster"),
             Self::Banner => tr("artwork_kind_banner"),
+            Self::Portrait => tr("artwork_kind_portrait"),
         }
     }
 
@@ -32,6 +34,7 @@ impl Kind {
         match self {
             Self::Poster => "poster",
             Self::Banner => "banner",
+            Self::Portrait => "portrait",
         }
     }
 
@@ -42,6 +45,7 @@ impl Kind {
         image_url(match self {
             Self::Poster => &page.image,
             Self::Banner => page.banner.as_ref()?,
+            Self::Portrait => return None,
         })
     }
 
@@ -49,8 +53,20 @@ impl Kind {
         let Some(url) = self.url(page) else {
             return;
         };
-        let url = url.to_owned();
         let filename = format!("anilist-{}-{}", page.id, self.suffix());
+        self.install_url(ui, cx, node, url, filename);
+    }
+
+    /// Lets the image be enlarged, copied and saved.
+    pub(super) fn install_url(
+        self,
+        ui: &mut Ui,
+        cx: &Context,
+        node: NodeId,
+        url: &str,
+        filename: String,
+    ) {
+        let url = url.to_owned();
         if let Some(mut frame) = ui.frame_mut(node) {
             // Don't swallow input the artwork doesn't handle on the detail page.
             frame.block_under = false;
@@ -114,7 +130,7 @@ impl Kind {
     fn preview(self, ui: &mut Ui, cx: &Context, url: &str, filename: &str) {
         let window = ui.window_size();
         let (dialog, height) = match self {
-            Self::Poster => {
+            Self::Poster | Self::Portrait => {
                 let height = window.y() * 0.88;
                 (cx.modals.show(ui, None, self.title(), height), height)
             }
@@ -130,7 +146,9 @@ impl Kind {
             context.clips.clear();
             let context = context.clipped_to(dialog.body.root);
             let art_height = match self {
-                Self::Poster => (dialog.field_width * 1.42).min(height - 150.0).max(1.0),
+                Self::Poster | Self::Portrait => {
+                    (dialog.field_width * 1.42).min(height - 150.0).max(1.0)
+                }
                 Self::Banner => (dialog.field_width / 4.75).min(height - 150.0).max(1.0),
             };
             let art = context.artwork(ui, url, dialog.field_width, art_height);

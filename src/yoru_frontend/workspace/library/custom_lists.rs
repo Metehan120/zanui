@@ -6,13 +6,12 @@ use zanui::backend::library::{CustomList, Entry, Library};
 
 use super::{
     Screen as LibraryScreen, Shelf, caption, editor, entry_title, panel, search::TitleQuery,
-    surface,
 };
 use crate::yoru_frontend::{
     Route, action,
     catalog::{styled_text_block, wrapped},
     modal::{self, Dialog},
-    row, theme,
+    page, row, theme,
     workspace::{FIELD_WIDTH, LIBRARY_IO, storage_task},
 };
 
@@ -54,7 +53,13 @@ pub(super) fn open(ui: &mut Ui, parent: &LibraryScreen) {
 
 impl Screen {
     fn load(&self, ui: &mut Ui) {
-        self.parent.show(ui, |ui| wrapped(ui, tr("cl_opening")));
+        self.parent.show(
+            ui,
+            |ui| {
+                self.parent.page_title(ui);
+            },
+            |ui, _| wrapped(ui, tr("cl_opening")),
+        );
         let screen = self.clone();
         let shelf = self.parent.shelf;
         storage_task(
@@ -65,14 +70,20 @@ impl Screen {
             move || shelf.load(),
             move |ui, result| match result {
                 Ok(library) => screen.show(ui, library, ""),
-                Err(error) => screen.parent.show(ui, |ui| {
-                    wrapped(ui, &error);
-                    row(ui, |ui| {
-                        screen.back_button(ui);
-                        let screen = screen.clone();
-                        action(ui, tr("retry"), 82.0, move |ui| screen.load(ui));
-                    });
-                }),
+                Err(error) => screen.parent.show(
+                    ui,
+                    |ui| {
+                        screen.parent.page_title(ui);
+                    },
+                    |ui, _| {
+                        wrapped(ui, &error);
+                        row(ui, |ui| {
+                            screen.back_button(ui);
+                            let screen = screen.clone();
+                            action(ui, tr("retry"), 82.0, move |ui| screen.load(ui));
+                        });
+                    },
+                ),
             },
         );
     }
@@ -99,13 +110,17 @@ impl Screen {
                     view.selected.map(|_| 0)
                 })
         };
-        self.parent.show(ui, |ui| {
-            surface(ui, yoru::utils::Size::Auto, 16.0, |ui| {
-                let view = self.view.clone();
-                self.parent
-                    .list_tabs(ui, &library, move || view.borrow().saving);
+        let shown = library.clone();
+        let head = |ui: &mut Ui| {
+            self.parent.page_title(ui);
+            let view = self.view.clone();
+            self.parent
+                .list_tabs(ui, &shown, move || view.borrow().saving);
+        };
+        self.parent.show(ui, head, |ui, _| {
+            styled_text_block(ui, tr("collection_my_lists"), page::HEADING, |text| {
+                text.bold()
             });
-            styled_text_block(ui, tr("collection_my_lists"), 21.0, |text| text.bold());
             caption(ui, tr("cl_organize"));
             let screen = self.clone();
             action(ui, tr("new_list"), 94.0, move |ui| {

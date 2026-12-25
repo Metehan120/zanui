@@ -12,11 +12,14 @@ use super::{
     Context, PageTarget, Update, action, cards, hide_slot, label, optional_slot, replace,
     show_slot, wrapped,
 };
-use crate::yoru_frontend::CLEAR;
+use crate::yoru_frontend::{CLEAR, page};
 
 pub(super) mod rail;
 
-use rail::{POSTER_GAP, Rail};
+use rail::Rail;
+
+/// Between the recommendations on a title's page.
+const DETAIL_GAP: f32 = 12.0;
 
 const PREFETCH_DISTANCE: f32 = 320.0;
 const PLACEHOLDER_ROWS: usize = 3;
@@ -60,7 +63,7 @@ pub(super) fn mount(
         let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
         let summary = optional_slot(ui);
         let (cx, surface) = if matches!(target, PageTarget::Recommendations { .. }) {
-            let rail = Rail::mount(ui, cx, 0.0, POSTER_GAP, false);
+            let rail = Rail::mount(ui, cx, 0.0, DETAIL_GAP, false);
             (rail.context(cx), Surface::Rail(rail))
         } else {
             let grid = ui.grid(
@@ -293,8 +296,13 @@ impl Feed {
                 if matches!(self.surface, Surface::Rail(_)) {
                     label(ui, tr("no_recommendations_available_for_this_title_yet"));
                 } else {
-                    super::heading(ui, tr("no_matches_this_time"));
-                    label(ui, tr("try_another_title_or_loosen_your_filters"));
+                    page::empty(
+                        ui,
+                        yoru::utils::Icon::Search,
+                        tr("no_matches_this_time"),
+                        tr("try_another_title_or_loosen_your_filters"),
+                        |_| {},
+                    );
                 }
             });
         }

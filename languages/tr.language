@@ -1534,7 +1534,6 @@
   "popup_hint": "↑ ↓ Seç · Tab Doldur · Enter Ara",
   "popup_no_recent": "Henüz son arama yok.",
   "popup_filters_only": "Yalnızca filtreler",
-  "popup_restore_hint": "Bir taslağı geri yükleyin, ardından uygulamak için Ara’ya basın.",
   "suggest_cached": "Önbellekteki başlıklar",
   "suggest_correction": "Bunu mu demek istediniz? · Önbellekteki başlık",
   "suggest_online": "AniList önerileri",
@@ -1693,5 +1692,7 @@
   "reader_find_chapter": "Bölüm bul…",
   "reader_find_chapter_hint": "{count} bölüm. Numara veya ad yaz, sonra Enter’a bas.",
   "reader_go_to_page": "Sayfaya git…",
-  "reader_keys": "← → sayfa · Shift+← → bölüm · Boşluk ileri · ↑ ↓ kaydır · H denetimler · F11 tam ekran · Esc geri"
+  "reader_keys": "← → sayfa · Shift+← → bölüm · Boşluk ileri · ↑ ↓ kaydır · H denetimler · F11 tam ekran · Esc geri",
+  "artwork_kind_portrait": "Portre",
+  "accent_custom": "Kendi rengin"
 }

@@ -452,6 +452,20 @@ pub(super) fn section(
     });
 }
 
+/// Lets the portrait of a character be enlarged, copied and saved.
+pub(in crate::yoru_frontend) fn portrait(
+    ui: &mut Ui,
+    cx: &Context,
+    node: NodeId,
+    url: &str,
+    id: u32,
+) {
+    if url.starts_with("https://") {
+        let name = format!("anilist-character-{id}");
+        artwork::Kind::Portrait.install_url(ui, cx, node, url, name);
+    }
+}
+
 pub(super) fn divider(ui: &mut Ui) {
     ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
 }

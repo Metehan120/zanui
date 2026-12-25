@@ -50,6 +50,8 @@ choice! {
         Orange => "orange",
         Yellow => "yellow",
         Green => "green",
+        /// `Look::custom_accent`.
+        Custom => "custom",
     }
 }
 
@@ -116,6 +118,9 @@ const MAX_FONT_NAME: usize = 128;
 #[serde(default)]
 pub struct Look {
     pub accent: Accent,
+    /// The color picked for `Accent::Custom`, kept while a preset is used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_accent: Option<[u8; 3]>,
     /// Pages of a title take their accent from its poster.
     pub artwork_accent: bool,
     pub corners: CornerStyle,
@@ -157,7 +162,8 @@ mod tests {
     #[test]
     fn look_survives_saving_and_ignores_names_it_does_not_know() {
         let look = Look {
-            accent: Accent::Purple,
+            accent: Accent::Custom,
+            custom_accent: Some([40, 10, 120]),
             artwork_accent: true,
             corners: CornerStyle::Round,
             font: "DejaVu Serif".into(),

@@ -68,7 +68,7 @@ pub(super) struct Dialog {
     pub(super) leading: Option<NodeId>,
     pub(super) field_width: f32,
     pub(super) busy: Rc<Cell<bool>>,
-    dropdown: Rc<RefCell<Option<DropdownHandle>>>,
+    dropdowns: Rc<RefCell<Vec<DropdownHandle>>>,
 }
 
 #[derive(Clone)]
@@ -97,7 +97,7 @@ impl Surface {
 
 impl Dialog {
     pub(super) fn track_dropdown(&self, dropdown: &DropdownHandle) {
-        *self.dropdown.borrow_mut() = Some(dropdown.clone());
+        self.dropdowns.borrow_mut().push(dropdown.clone());
     }
 }
 
@@ -132,10 +132,10 @@ impl Host {
         let can_close = self.active.borrow().as_ref().is_some_and(|dialog| {
             !dialog.busy.get()
                 && !dialog
-                    .dropdown
+                    .dropdowns
                     .borrow()
-                    .as_ref()
-                    .is_some_and(DropdownHandle::is_open)
+                    .iter()
+                    .any(DropdownHandle::is_open)
         });
         if can_close {
             self.close(ui);
@@ -148,7 +148,7 @@ impl Host {
         }
         let dialog = self.active.borrow_mut().take();
         if let Some(dialog) = dialog {
-            if let Some(dropdown) = dialog.dropdown.borrow_mut().take() {
+            for dropdown in dialog.dropdowns.take() {
                 dropdown.close(ui);
             }
             if let Some(layout) = dialog.layout {
@@ -458,7 +458,7 @@ impl Host {
                             })
                         .max(1.0),
                         busy: Rc::default(),
-                        dropdown: Rc::default(),
+                        dropdowns: Rc::default(),
                     });
                 },
             );

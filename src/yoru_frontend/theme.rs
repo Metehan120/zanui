@@ -30,15 +30,15 @@ pub(super) fn resolve(settings: &Settings, system_light: bool) -> ThemePalette {
         return settings.theme_palette;
     }
     let mut palette = builtin(settings.theme_mode, system_light);
-    if let Some(color) = accent_color(settings.look.accent) {
+    if let Some(color) = accent_color(settings.look.accent, settings.look.custom_accent) {
         palette.accent = readable(color, &palette);
         palette.logo = color;
     }
     palette
 }
 
-/// The color of a preset. `None` for the theme's own.
-pub(super) fn accent_color(accent: Accent) -> Option<[u8; 4]> {
+/// The color of a preset, or the one picked. `None` for the theme's own.
+pub(super) fn accent_color(accent: Accent, custom: Option<[u8; 3]>) -> Option<[u8; 4]> {
     let [r, g, b] = match accent {
         Accent::Theme => return None,
         Accent::Blue => [110, 178, 255],
@@ -48,6 +48,7 @@ pub(super) fn accent_color(accent: Accent) -> Option<[u8; 4]> {
         Accent::Orange => [255, 164, 97],
         Accent::Yellow => [240, 208, 95],
         Accent::Green => [137, 214, 112],
+        Accent::Custom => custom?,
     };
     Some([r, g, b, 255])
 }
@@ -441,6 +442,7 @@ mod tests {
                     ..Settings::default()
                 };
                 settings.look.accent = accent;
+                settings.look.custom_accent = Some([40, 10, 120]);
                 let palette = resolve(&settings, false);
                 assert_eq!(palette == plain, accent == Accent::Theme, "{accent:?}");
                 for behind in [palette.background, palette.surface] {

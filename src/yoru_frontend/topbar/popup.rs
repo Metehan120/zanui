@@ -7,15 +7,15 @@ use std::{
 use yoru::{
     NodeId, Ui,
     input::{ElementState, Key, KeyEvent, NamedKey},
-    layout::{Align, StackLayout},
+    layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Cursor, Size, Vec2},
-    widgets::TextInputHandle,
+    utils::{Area, Cursor, Icon, Size, Vec2},
+    widgets::{ButtonStyle, TextInputHandle},
 };
 
 use super::suggest::{Draft, Lookup, Source};
-use super::{Context, Route, button, muted, theme};
-use crate::yoru_frontend::{catalog::browser, modal};
+use super::{Button, Context, Route, muted, theme};
+use crate::yoru_frontend::{CLEAR, catalog::browser, modal};
 
 #[derive(Clone, Default)]
 pub(super) struct Popup(Rc<RefCell<State>>);
@@ -27,7 +27,7 @@ struct State {
     completed: Option<String>,
     recent_for: Option<String>,
     selected: Option<usize>,
-    rendered: Option<(NodeId, Vec2, Content)>,
+    rendered: Option<(NodeId, Area, Content)>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -206,8 +206,13 @@ impl Popup {
         let Some(anchor) = ui.frame_mut(field.root).map(|frame| frame.geometry.area()) else {
             return;
         };
-        const WIDTH: f32 = 350.0;
-        let width = WIDTH.min(ui.window_size().x() - 16.0).max(1.0);
+        // As wide as the field, but no less than what titles need.
+        let width = anchor
+            .size
+            .x()
+            .max(350.0)
+            .min(ui.window_size().x() - 16.0)
+            .max(1.0);
         let position = Vec2::new(
             anchor
                 .pos
@@ -216,10 +221,11 @@ impl Popup {
                 .max(8.0),
             anchor.end().y() + 5.0,
         );
+        let place = Area::new(position, Vec2::new(width, 0.0));
         if state
             .rendered
             .as_ref()
-            .is_some_and(|(_, at, old)| *at == position && *old == content)
+            .is_some_and(|(_, at, old)| *at == place && *old == content)
         {
             return;
         }
@@ -230,6 +236,11 @@ impl Popup {
                 .at(position)
                 .radius(theme::radius(10))
                 .border(1.0, theme::border())
+                .shadow(
+                    Vec2::new(0.0, 6.0),
+                    20.0,
+                    yoru::utils::Color::rgba(0, 0, 0, 48),
+                )
                 .block_input(true);
             // Above page content, below modal dialogs and the native dropdown.
             frame.geometry.layer = 90;
@@ -238,71 +249,63 @@ impl Popup {
             ui.child_of(node, |ui| {
                 ui.stack(
                     StackLayout::vertical(Size::Fill, Size::Auto)
-                        .padding(9.0)
-                        .gap(4.0),
+                        .padding(8.0)
+                        .gap(2.0),
                     |ui| {
                         self.rows(ui, cx, &field, &content);
                     },
                 );
             });
         });
-        state.rendered = panel.map(|node| (node, position, content));
+        state.rendered = panel.map(|node| (node, place, content));
     }
 
     fn rows(&self, ui: &mut Ui, cx: &Context, field: &TextInputHandle, content: &Content) {
         match content {
             Content::Suggestions(source, rows, selected) => {
-                caption(ui, source.heading());
+                heading(ui, source.heading(), |_| {});
                 for (index, title) in rows.iter().enumerate() {
                     let popup = self.clone();
                     let choice = title.clone();
-                    row(ui, title, None, *selected == Some(index), move |ui| {
-                        popup.complete(ui, &choice)
-                    });
+                    let look = (Icon::Search, *selected == Some(index));
+                    row(ui, look, title, "", move |ui| popup.complete(ui, &choice));
                 }
-                caption(ui, tr("popup_hint"));
+                heading(ui, tr("popup_hint"), |_| {});
             }
             Content::Recent(recent) => {
-                ui.stack(
-                    StackLayout::horizontal(Size::Fill, Size::Auto).align(Align::Center),
-                    |ui| {
-                        caption(ui, tr("recent_searches"));
-                        if !recent.is_empty() {
-                            let cx = cx.clone();
-                            let field = field.clone();
-                            button(tr("clear"), 62.0)
-                                .on_click(move |ui| {
-                                    browser::clear_history(&cx);
-                                    field.focus(ui);
-                                })
-                                .build(ui);
-                        }
-                    },
-                );
                 if recent.is_empty() {
-                    caption(ui, tr("popup_no_recent"));
-                } else {
-                    for criteria in recent {
-                        let cx = cx.clone();
-                        let field = field.clone();
-                        let restore = criteria.clone();
-                        let title = criteria.history_query();
-                        row(
-                            ui,
-                            if title.is_empty() {
-                                tr("popup_filters_only")
-                            } else {
-                                title
-                            },
-                            Some(&criteria.history_summary()),
-                            false,
-                            move |ui| {
-                                field.set_text(ui, restore.history_query());
-                                browser::restore_search(ui, &cx, restore.clone());
-                            },
-                        );
-                    }
-                    caption(ui, tr("popup_restore_hint"));
+                    return heading(ui, tr("popup_no_recent"), |_| {});
+                }
+                heading(ui, tr("recent_searches"), |ui| {
+                    let cx = cx.clone();
+                    let field = field.clone();
+                    Button::new(tr("clear"), 56.0, 24.0)
+                        .style(ButtonStyle {
+                            background: CLEAR,
+                            border_width: 0.0,
+                            text: theme::accent(),
+                            font_size: 12.0,
+                            ..theme::button()
+                        })
+                        .on_click(move |ui| {
+                            browser::clear_history(&cx);
+                            field.focus(ui);
+                        })
+                        .build(ui);
+                });
+                for criteria in recent {
+                    let cx = cx.clone();
+                    let field = field.clone();
+                    let again = criteria.clone();
+                    let title = match criteria.history_query() {
+                        "" => tr("popup_filters_only"),
+                        title => title,
+                    };
+                    let look = (Icon::History, false);
+                    row(ui, look, title, &criteria.history_summary(), move |ui| {
+                        field.set_text(ui, again.history_query());
+                        browser::restore_search(ui, &cx, again.clone());
+                    });
                 }
             }
         }
@@ -336,53 +339,82 @@ fn draft(cx: &Context, input: &str) -> Draft {
     }
 }
 
-fn caption(ui: &mut Ui, text: &str) {
-    theme::text(text)
-        .font_size(12.0)
-        .color(muted())
-        .width(Size::Fill)
-        .selectable(false)
-        .build(ui);
+/// A small line, in line with the icons of the rows, and what goes to the right of it.
+fn heading(ui: &mut Ui, text: &str, end: impl FnOnce(&mut Ui)) {
+    ui.stack(
+        StackLayout::horizontal(Size::Fill, Size::Px(28.0))
+            .align(Align::Center)
+            .padding(Padding::symmetric(8.0, 0.0)),
+        |ui| {
+            theme::text(text)
+                .font_size(12.0)
+                .color(muted())
+                .width(Size::Fill)
+                .max_lines(1)
+                .ellipsis()
+                .selectable(false)
+                .build(ui);
+            end(ui);
+        },
+    );
 }
 
+/// `look` is the icon and whether the row is highlighted. `about` goes to the right of the title,
+/// and what is after its first part below it.
 fn row(
     ui: &mut Ui,
+    (icon, selected): (Icon, bool),
     title: &str,
-    summary: Option<&str>,
-    selected: bool,
+    about: &str,
     mut click: impl FnMut(&mut Ui) + 'static,
 ) {
-    let color = if selected {
-        theme::alpha(theme::app_accent(), 46)
+    let (color, hover) = if selected {
+        let color = theme::alpha(theme::app_accent(), 46);
+        (color, color)
     } else {
-        theme::surface()
+        (CLEAR, theme::alpha(theme::app_accent(), 24))
     };
-    let mut frame = Frame::new(Size::Fill, Size::Auto, color).radius(theme::radius(5));
+    let mut frame = Frame::new(Size::Fill, Size::Auto, color).radius(theme::radius(6));
+    frame.set_on_hover(move |_, (mut style, _)| style.color = hover);
+    frame.set_on_leave(move |_, (mut style, _)| style.color = color);
     frame.set_on_click(move |ui, _| click(ui));
     let node = ui.frame(frame);
     ui.change_cursor(node, Cursor::Click);
+    let small = |text: &str, width| {
+        theme::text(text)
+            .width(width)
+            .font_size(11.0)
+            .color(muted())
+            .max_lines(1)
+            .ellipsis()
+            .selectable(false)
+    };
+    let (kind, filters) = about.split_once(" · ").unwrap_or((about, ""));
     ui.child_of(node, |ui| {
         ui.stack(
-            StackLayout::vertical(Size::Fill, Size::Auto)
-                .padding(5.0)
-                .gap(2.0),
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .align(Align::Center)
+                .padding(Padding::symmetric(8.0, 7.0))
+                .gap(10.0),
             |ui| {
-                theme::text(title)
-                    .width(Size::Fill)
-                    .font_size(14.0)
-                    .max_lines(1)
-                    .ellipsis()
-                    .selectable(false)
-                    .build(ui);
-                if let Some(summary) = summary {
-                    theme::text(summary)
-                        .width(Size::Fill)
-                        .font_size(11.0)
-                        .color(muted())
-                        .max_lines(2)
-                        .ellipsis()
-                        .selectable(false)
-                        .build(ui);
+                theme::icon(icon, 14.0, muted()).build(ui);
+                ui.stack(
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(1.0),
+                    |ui| {
+                        theme::text(title)
+                            .width(Size::Fill)
+                            .font_size(14.0)
+                            .max_lines(1)
+                            .ellipsis()
+                            .selectable(false)
+                            .build(ui);
+                        if !filters.is_empty() {
+                            small(filters, Size::Fill).build(ui);
+                        }
+                    },
+                );
+                if !kind.is_empty() {
+                    small(kind, Size::Auto).build(ui);
                 }
             },
         );

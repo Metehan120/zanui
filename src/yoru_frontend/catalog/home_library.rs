@@ -24,8 +24,9 @@ use zanui::backend::{
 use super::{Context, Route, Update, cache_first, label, poster, replace, slot};
 use crate::yoru_frontend::{
     CLEAR,
+    controls::ButtonHandle,
     jumps::{self, Anchor, Jump},
-    theme,
+    page, theme,
     workspace::{ProgressStep, card, completed, submit_library},
 };
 
@@ -34,12 +35,15 @@ use progress::{Edit, Outcome, Release, Snapshot, Undo};
 
 use super::{
     feed::rail::Rail,
-    home::{eyebrow, home_width, open_on_click, panel, panel_fill, space},
+    home::{
+        SLOT_GAP, arrows, eyebrow, follow, home_width, open_on_click, panel, panel_fill,
+        section_title, space,
+    },
 };
 
-pub(super) const SPACE_ABOVE: f32 = 24.0;
+pub(super) const SPACE_ABOVE: f32 = page::SECTION - SLOT_GAP;
 const BATCH: usize = 10;
-const GAP: f32 = 14.0;
+const GAP: f32 = page::GAP;
 const CARD_HEIGHT: f32 = 196.0;
 const RECENT_AIRING: u64 = 7 * 86_400;
 type Metadata = BTreeMap<u32, WatchingMetadata>;
@@ -61,6 +65,7 @@ struct View {
     queue: NodeId,
     cards: NodeId,
     ranking: NodeId,
+    arrows: Option<[ButtonHandle; 2]>,
     state: Rc<RefCell<State>>,
 }
 
@@ -139,61 +144,41 @@ pub(super) fn mount(
                 },
             );
         }
-        sections.track(ui.stack(
-            StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
-            |ui| {
-                ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Auto).gap(6.0),
-                    |ui| {
-                        if has_continue {
-                            eyebrow(
-                                ui,
-                                if manga {
-                                    tr("continue_reading_heading")
-                                } else {
-                                    tr("continue_watching_heading")
-                                },
-                            );
-                            theme::text(if manga {
-                                tr("continue_reading")
+        let mut arrows = None;
+        sections.track(
+            ui.stack(
+                StackLayout::horizontal(Size::Fill, Size::Auto)
+                    .align(Align::Center)
+                    .gap(8.0),
+                |ui| {
+                    ui.stack(
+                        StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
+                        |ui| {
+                            if !has_continue {
+                                return;
+                            }
+                            let (title, about) = if manga {
+                                (tr("continue_reading"), tr("continue_reading_subtitle"))
                             } else {
-                                tr("continue_watching_title")
-                            })
-                            .font_size(23.0)
-                            .bold()
-                            .selectable(false)
-                            .build(ui);
-                            label(
-                                ui,
-                                if manga {
-                                    tr("continue_reading_subtitle")
-                                } else {
-                                    tr("continue_watching_subtitle")
-                                },
-                            );
-                        }
-                    },
-                );
-                toggle = Some(super::super::action_button(tr("up_next"), 90.0).build(ui));
-            },
-        ));
-        if has_continue && !manga {
-            sections.block(ui, 0.0, |ui| {
-                ui.stack(
-                    StackLayout::horizontal(Size::Fill, Size::Auto)
-                        .gap(10.0)
-                        .align(Align::Center),
-                    |ui| {
-                        theme::text(tr("sort_by"))
-                            .font_size(11.0)
-                            .color(theme::muted())
-                            .width(Size::Auto)
-                            .selectable(false)
-                            .build(ui);
+                                (
+                                    tr("continue_watching_title"),
+                                    tr("continue_watching_subtitle"),
+                                )
+                            };
+                            section_title(ui, title, Size::Fill);
+                            theme::text(about)
+                                .color(theme::muted())
+                                .max_lines(1)
+                                .ellipsis()
+                                .selectable(false)
+                                .build(ui);
+                        },
+                    );
+                    if has_continue && !manga {
                         picker = Some(
                             theme::dropdown(
                                 ContinueWatchingSort::ALL.map(ContinueWatchingSort::label),
-                                190.0,
+                                180.0,
                             )
                             .selected(
                                 ContinueWatchingSort::ALL
@@ -203,14 +188,15 @@ pub(super) fn mount(
                             )
                             .build(ui),
                         );
-                    },
-                )
-            });
-        }
+                    }
+                    toggle = Some(super::super::action_button(tr("up_next"), 90.0).build(ui));
+                    if has_continue {
+                        arrows = Some(self::arrows(ui));
+                    }
+                },
+            ),
+        );
         let ranking = sections.track(slot(ui));
-        if has_continue {
-            sections.track(space(ui, 4.0));
-        }
         let cards = sections.track(slot(ui));
         let queue = slot(ui);
         let view = View {
@@ -219,6 +205,7 @@ pub(super) fn mount(
             queue,
             cards,
             ranking,
+            arrows,
             state,
         };
         if let Some(picker) = picker {
@@ -257,6 +244,7 @@ pub(super) fn mount(
                     queue,
                     cards,
                     ranking,
+                    arrows,
                     state,
                 };
                 view.set_queue_open(ui, true);
@@ -347,8 +335,14 @@ impl View {
             rail.restore(ui, offset);
             let state = self.state.clone();
             let mut pixels = width;
+            let mut arrows = self
+                .arrows
+                .map(|arrows| follow(ui, &self.cx, &rail, arrows, width + GAP));
 
             ui.on_update(scroll.root, move |ui, _| {
+                if let Some(arrows) = &mut arrows {
+                    arrows(ui, true);
+                }
                 let Some(g) = rail.metrics(ui) else {
                     return;
                 };
@@ -377,7 +371,6 @@ impl View {
                     rail.settle(ui);
                 }
             });
-            space(ui, 14.0);
         });
     }
 
@@ -1159,8 +1152,8 @@ mod tests {
     fn card_width_respects_home_breakpoints_and_maximum() {
         assert_eq!(card_width(300.0), 300.0);
         assert_eq!(card_width(730.0), 520.0);
-        assert_eq!(card_width(734.0), 360.0);
-        assert_eq!(card_width(1108.0), 360.0);
+        assert_eq!(card_width(736.0), 360.0);
+        assert_eq!(card_width(1112.0), 360.0);
         assert_eq!(card_width(1800.0), 520.0);
     }
 

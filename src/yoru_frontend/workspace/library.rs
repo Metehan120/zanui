@@ -8,7 +8,7 @@ mod search;
 
 pub(super) use manual::mount as mount_manual_title;
 
-use crate::yoru_frontend::{action_button, i18n::tr, skeleton::Skeleton};
+use crate::yoru_frontend::{action_button, i18n::tr, page, skeleton::Skeleton};
 
 use crate::yoru_frontend::controls::{Button, detail_action};
 
@@ -91,15 +91,18 @@ impl Shelf {
 #[derive(Clone)]
 struct Screen {
     cx: Context,
+    /// Stays above the scrolling `area`. The page of a single title has none.
+    head: Option<NodeId>,
     area: ScrollAreaHandle,
     shelf: Shelf,
     filters: Rc<RefCell<collection::Filters>>,
     loading: Rc<Cell<bool>>,
 }
 
-pub(super) fn mount(ui: &mut Ui, cx: &Context, area: ScrollAreaHandle, shelf: Shelf) {
+pub(super) fn mount(ui: &mut Ui, cx: &Context, head: NodeId, area: ScrollAreaHandle, shelf: Shelf) {
     let screen = Screen {
         cx: cx.clone(),
+        head: Some(head),
         area,
         shelf,
         filters: Default::default(),
@@ -195,7 +198,8 @@ fn mount_sync(ui: &mut Ui, screen: &Screen) {
 }
 
 impl Screen {
-    fn show(&self, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    /// `head` fills the top of the page and `body` the rest, below a place for messages.
+    fn show(&self, ui: &mut Ui, head: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui, NodeId)) {
         {
             let nav = self.cx.navigation.borrow();
             if let Some(bar) = &nav.topbar {
@@ -204,24 +208,44 @@ impl Screen {
         }
         self.area.clear(ui);
         self.area.scroll_to(ui, Vec2::ZERO);
+        if let Some(node) = self.head {
+            ui.clear_children(node);
+            ui.child_of(node, head);
+        }
         self.area.add(ui, |ui| {
-            let (title, subtitle) = match self.shelf {
-                Shelf::Catalog => (
-                    tr("my_collection"),
-                    tr("your_stories_at_your_own_pace_pick"),
-                ),
-                Shelf::Manual => (self.shelf.title(), tr("manual_library_description")),
-            };
-            page_header(ui, title, subtitle);
-            body(ui);
+            let status = editor::status_slot(ui);
+            body(ui, status);
         });
+    }
+
+    fn page_title(&self, ui: &mut Ui) -> NodeId {
+        let (title, about) = match self.shelf {
+            Shelf::Catalog => (
+                tr("my_collection"),
+                tr("your_stories_at_your_own_pace_pick"),
+            ),
+            Shelf::Manual => (self.shelf.title(), tr("manual_library_description")),
+        };
+        page::title(ui, title, about)
     }
 
     fn load(&self, ui: &mut Ui) {
         if self.loading.replace(true) {
             return;
         }
-        self.show(ui, |ui| collection::placeholders(ui, &self.cx));
+        self.show(
+            ui,
+            |ui| {
+                self.page_title(ui);
+                // The filters take this place once the titles are there.
+                ui.frame(Frame::new(
+                    Size::Fill,
+                    Size::Px(32.0),
+                    crate::yoru_frontend::CLEAR,
+                ));
+            },
+            |ui, _| collection::placeholders(ui, &self.cx),
+        );
         let shelf = self.shelf;
         let screen = self.clone();
         storage_task(
@@ -243,7 +267,7 @@ impl Screen {
                 self.list(ui, library, "");
                 let shelf = self.shelf;
                 if shelf == Shelf::Catalog {
-                    let area = self.area;
+                    let (head, area) = (self.head, self.area);
                     let filters = Rc::downgrade(&self.filters);
                     let loading = self.loading.clone();
                     crate::yoru_frontend::jumps::register(
@@ -255,6 +279,7 @@ impl Screen {
                             if let Some(filters) = filters.upgrade() {
                                 Screen {
                                     cx: cx.clone(),
+                                    head,
                                     area,
                                     shelf,
                                     filters,
@@ -266,12 +291,18 @@ impl Screen {
                     );
                 }
             }
-            Err(error) => self.show(ui, |ui| {
-                label(ui, &error);
-                label(ui, tr("lib_no_changes"));
-                let screen = self.clone();
-                action(ui, tr("retry"), 90.0, move |ui| screen.load(ui));
-            }),
+            Err(error) => self.show(
+                ui,
+                |ui| {
+                    self.page_title(ui);
+                },
+                |ui, _| {
+                    page::empty(ui, Icon::Info, &error, tr("lib_no_changes"), |ui| {
+                        let screen = self.clone();
+                        action(ui, tr("retry"), 90.0, move |ui| screen.load(ui));
+                    });
+                },
+            ),
         }
     }
 
@@ -351,16 +382,7 @@ impl Screen {
 }
 
 pub(super) fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
-    use crate::yoru_frontend::catalog::styled_text_block;
-    ui.stack(
-        StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
-        |ui| {
-            styled_text_block(ui, title, 30.0, |text| text.bold().selectable(false));
-            styled_text_block(ui, subtitle, 14.0, |text| {
-                text.color(theme::muted()).selectable(false)
-            });
-        },
-    );
+    page::title(ui, title, subtitle);
 }
 
 pub(super) fn page_width(ui: &Ui) -> f32 {
@@ -371,14 +393,14 @@ pub(super) fn page_width(ui: &Ui) -> f32 {
     .max(1.0)
 }
 
-pub(super) const CARD_GAP: f32 = 14.0;
+pub(super) const CARD_GAP: f32 = page::GAP;
 
 pub(super) fn columns_for(width: f32, min: f32, max: usize) -> usize {
     (((width + CARD_GAP) / (min + CARD_GAP)) as usize).clamp(1, max)
 }
 
 pub(super) fn panel(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
-    surface(ui, Size::Auto, 12.0, body);
+    surface(ui, Size::Auto, page::GAP, body);
 }
 
 pub(super) fn surface(ui: &mut Ui, height: Size, padding: f32, body: impl FnOnce(&mut Ui)) {

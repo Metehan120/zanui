@@ -65,12 +65,7 @@ pub(in crate::yoru_frontend::catalog) fn copy(ui: &mut Ui, notice: NodeId, url: 
     replace(ui, notice, |ui| wrapped(ui, &message));
 }
 
-pub(in crate::yoru_frontend::catalog) fn open(
-    ui: &mut Ui,
-    cx: &Context,
-    notice: NodeId,
-    url: String,
-) {
+pub(in crate::yoru_frontend) fn open(ui: &mut Ui, cx: &Context, notice: NodeId, url: String) {
     open_reporting(ui, cx, notice, url, move |ui, message| {
         replace(ui, notice, |ui| {
             if let Some(message) = message {

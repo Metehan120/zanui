@@ -14,7 +14,7 @@ use zanui::backend::{
     settings::TitleLanguage,
 };
 
-use super::{Context, Route, action, heading, label, row};
+use super::{Context, Route, action, label, row};
 
 pub(super) mod browser;
 mod cards;
@@ -27,6 +27,8 @@ pub(super) mod home_layout;
 mod home_library;
 mod home_picks;
 
+pub(super) use detail::links::open as open_link;
+pub(super) use detail_hero::portrait;
 pub(super) use home::HomeState;
 pub(super) use home_picks::has_home_picks;
 

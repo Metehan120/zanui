@@ -148,10 +148,6 @@ pub(super) struct ButtonHandle {
 }
 
 impl ButtonHandle {
-    pub(super) fn set_icon(self, ui: &mut Ui, icon: Icon) {
-        self.native.set_icon(ui, icon);
-    }
-
     pub(super) fn set_text(self, ui: &mut Ui, text: &str) {
         self.native.set_text(ui, text);
     }

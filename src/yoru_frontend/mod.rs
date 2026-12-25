@@ -14,6 +14,7 @@ mod markdown;
 mod modal;
 mod motion;
 mod notifications;
+mod page;
 mod people;
 mod reader;
 mod shortcuts;
@@ -323,7 +324,7 @@ impl Context {
             Route::Home | Route::Discover | Route::Search | Route::Detail(_) => {
                 catalog::mount(ui, &cx, page, &route);
             }
-            Route::Calendar => calendar::mount(ui, &cx, page),
+            Route::Calendar => calendar::mount(ui, &cx, page, true),
             Route::Characters | Route::Studios | Route::Studio(_) => {
                 people::mount(ui, &cx, page, &route)
             }
@@ -760,7 +761,7 @@ fn label(ui: &mut Ui, text: &str) {
 }
 
 fn heading(ui: &mut Ui, text: &str) {
-    theme::text(text).font_size(24.0).bold().build(ui);
+    theme::text(text).font_size(page::HEADING).bold().build(ui);
 }
 
 fn row(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {

@@ -597,10 +597,6 @@ fn control(text: &str, width: f32) -> Button {
     Button::new(text, width, CONTROL_HEIGHT).style(theme::button())
 }
 
-fn button(text: &str, width: f32) -> Button {
-    control(text, width)
-}
-
 fn history_enabled(nav: &Navigation, forward: bool) -> bool {
     if forward {
         nav.cursor + 1 < nav.history.len()

@@ -2,12 +2,12 @@
 
 use super::{Context, Route, action, column, heading, label, row};
 use crate::yoru_frontend::i18n::tr;
-use crate::yoru_frontend::{chrome::page_inset, theme};
+use crate::yoru_frontend::{chrome::page_inset, page, theme};
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::{runtime::Handle, sync::oneshot};
 use yoru::{
     NodeId, Ui,
-    layout::Padding,
+    layout::{Padding, StackLayout},
     utils::{Size, Vec2},
     widgets::{ScrollArea, ScrollAreaHandle, TextInputHandle},
 };
@@ -25,8 +25,8 @@ mod settings;
 mod statistics;
 pub(super) mod sync;
 
-const PAGE_TOP: f32 = 26.0;
-const PAGE_GAP: f32 = 12.0;
+const PAGE_TOP: f32 = page::TOP;
+const PAGE_GAP: f32 = page::GAP;
 
 /// Saves the settings that differ and applies them. False if none do.
 pub(super) use settings::backdrop_label;
@@ -48,9 +48,22 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
     if *route == Route::Settings {
         return settings::mount(ui, cx, parent);
     }
+    let shelf = match route {
+        Route::Library => Some(library::Shelf::Catalog),
+        Route::ManualLibrary => Some(library::Shelf::Manual),
+        _ => None,
+    };
+    if let Some(shelf) = shelf {
+        return ui.child_of(parent, |ui| {
+            ui.stack(StackLayout::vertical(Size::Fill, Size::Fill), |ui| {
+                let head = page::head(ui);
+                // An empty status and its gap come first.
+                let area = scroll_area(ui, 4.0);
+                library::mount(ui, &cx.clipped_to(area.root), head, area, shelf);
+            });
+        });
+    }
     let mount_page: fn(&mut Ui, &Context, ScrollAreaHandle) = match route {
-        Route::Library => |ui, cx, area| library::mount(ui, cx, area, library::Shelf::Catalog),
-        Route::ManualLibrary => |ui, cx, area| library::mount(ui, cx, area, library::Shelf::Manual),
         Route::Statistics => statistics::mount,
         Route::Account => account::mount,
         _ => return,
@@ -65,20 +78,26 @@ fn mount_in(
     mount_page: impl FnOnce(&mut Ui, &Context, ScrollAreaHandle),
 ) {
     ui.child_of(parent, |ui| {
-        let inset = page_inset(ui.window_size().x());
-        let area = ScrollArea::new(Size::Fill, Size::Fill)
-            .padding(Padding {
-                top: PAGE_TOP,
-                bottom: 24.0,
-                left: inset,
-                right: inset,
-            })
-            .gap(PAGE_GAP)
-            .scroll_bar(true)
-            .build(ui, |_| {});
-        crate::yoru_frontend::drag_scroll::vertical(area.root);
+        let area = scroll_area(ui, PAGE_TOP);
         mount_page(ui, &cx.clipped_to(area.root), area);
     });
+}
+
+fn scroll_area(ui: &mut Ui, top: f32) -> ScrollAreaHandle {
+    let inset = page_inset(ui.window_size().x());
+    let area = ScrollArea::new(Size::Fill, Size::Fill)
+        .padding(Padding {
+            top,
+            bottom: page::BOTTOM,
+            left: inset,
+            right: inset,
+        })
+        .gap(PAGE_GAP)
+        .scroll_bar(true)
+        .build(ui, |_| {});
+    page::follow_inset(ui, area.content);
+    crate::yoru_frontend::drag_scroll::vertical(area.root);
+    area
 }
 
 /// Mounts the library action inside a detail page. The controls and their result
@@ -97,7 +116,7 @@ fn screen(ui: &mut Ui, area: ScrollAreaHandle, title: &str, content: impl FnOnce
     area.clear(ui);
     area.scroll_to(ui, Vec2::ZERO);
     area.add(ui, |ui| {
-        heading(ui, title);
+        page::title(ui, title, "");
         content(ui);
     });
 }

@@ -1534,7 +1534,6 @@
   "popup_hint": "↑ ↓ 選択 · Tab 補完 · Enter 検索",
   "popup_no_recent": "最近の検索はまだありません。",
   "popup_filters_only": "フィルターのみ",
-  "popup_restore_hint": "下書きを復元して、「検索」を押すと適用されます。",
   "suggest_cached": "キャッシュ済みの作品",
   "suggest_correction": "もしかして · キャッシュ済みの作品",
   "suggest_online": "AniList のおすすめ",
@@ -1693,5 +1692,7 @@
   "reader_find_chapter": "章を検索…",
   "reader_find_chapter_hint": "全{count}章。番号または名前を入力して Enter を押してください。",
   "reader_go_to_page": "ページへ移動…",
-  "reader_keys": "← → ページ · Shift+← → 章 · Space 次へ · ↑ ↓ スクロール · H 操作 · F11 全画面 · Esc 戻る"
+  "reader_keys": "← → ページ · Shift+← → 章 · Space 次へ · ↑ ↓ スクロール · H 操作 · F11 全画面 · Esc 戻る",
+  "artwork_kind_portrait": "ポートレート",
+  "accent_custom": "好きな色"
 }

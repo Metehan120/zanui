@@ -17,12 +17,14 @@ use yoru::{
 use zanui::backend::settings::{MotionPreference, Page, SidebarMode};
 
 use super::{
-    CLEAR, Context, Route, chrome, controls, i18n::tr, label, modal, motion, quiet, theme,
+    CLEAR, Context, Route, chrome, controls, i18n::tr, label, modal, motion, page, quiet, theme,
     workspace,
 };
 
 const NARROW: f32 = 72.0;
 const NARROW_INSET: f32 = 13.0;
+/// The height of a line of words in the narrow sidebar.
+const WORD: f32 = 16.0;
 /// Over everything on a page, and under the top bar's popup and the dialogs.
 const LAYER: u16 = 82;
 const WIDEN: Duration = Duration::from_millis(150);
@@ -117,22 +119,20 @@ fn build_full(ui: &mut Ui, cx: &Context, width: f32, groups: &Groups) {
                 add_tab(ui, cx, route, chrome::TabShape::Full { width });
             };
             ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
-            ScrollArea::new(Size::Fill, Size::Fill)
-                .gap(4.0)
-                .build(ui, |ui| {
-                    for (index, (title, routes)) in groups.iter().enumerate() {
-                        if routes.is_empty() {
-                            continue;
-                        }
-                        if index > 0 {
-                            ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
-                        }
-                        quiet(ui, tr(title));
-                        for &route in routes {
-                            tab(ui, route, width);
-                        }
+            page_list(ui, true, |ui| {
+                for (index, (title, routes)) in groups.iter().enumerate() {
+                    if routes.is_empty() {
+                        continue;
                     }
-                });
+                    if index > 0 {
+                        ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
+                    }
+                    quiet(ui, tr(title));
+                    for &route in routes {
+                        tab(ui, route, width);
+                    }
+                }
+            });
             ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
             tab(ui, Route::Settings, width);
             ui.stack(
@@ -162,6 +162,8 @@ fn build_narrow(ui: &mut Ui, cx: &Context, full: f32, groups: &Groups, mode: Sid
     };
     let mut rows = Vec::new();
     let mut words = Vec::new();
+    let mut lines = Vec::new();
+    let mut spacer = None;
     let mut logo = None;
     ui.child_of(panel, |ui| {
         ui.stack(
@@ -184,24 +186,23 @@ fn build_narrow(ui: &mut Ui, cx: &Context, full: f32, groups: &Groups, mode: Sid
                     }),
                     |ui| logo = Some(chrome::logo(ui)),
                 );
-                ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
-                ScrollArea::new(Size::Fill, Size::Fill)
-                    .gap(4.0)
-                    .scroll_bar(false)
-                    .build(ui, |ui| {
-                        for (index, (title, routes)) in groups.iter().enumerate() {
-                            if routes.is_empty() {
-                                continue;
-                            }
-                            if index > 0 {
-                                ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
-                            }
-                            words.push(word(ui, tr(title)));
-                            for &route in routes {
-                                rows.push(add_tab(ui, cx, route, shape));
-                            }
+                spacer = Some(ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR)));
+                page_list(ui, false, |ui| {
+                    for (index, (title, routes)) in groups.iter().enumerate() {
+                        if routes.is_empty() {
+                            continue;
                         }
-                    });
+                        if index > 0 {
+                            ui.frame(Frame::new(Size::Fill, Size::Px(12.0), CLEAR));
+                        }
+                        let [line, text] = word(ui, tr(title));
+                        lines.push(line);
+                        words.push(text);
+                        for &route in routes {
+                            rows.push(add_tab(ui, cx, route, shape));
+                        }
+                    }
+                });
                 ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
                 rows.push(chrome::notification_button(
                     ui,
@@ -211,9 +212,30 @@ fn build_narrow(ui: &mut Ui, cx: &Context, full: f32, groups: &Groups, mode: Sid
                 ));
                 rows.push(add_tab(ui, cx, Route::Settings, shape));
                 rows.push(add_tab(ui, cx, Route::Account, shape));
-                words.push(word(ui, tr("data_artwork_by_anilist")));
+                let [line, text] = word(ui, tr("data_artwork_by_anilist"));
+                lines.push(line);
+                words.push(text);
             },
         );
+    });
+    let spacer = spacer.expect("sidebar spacer mounted");
+    // Without room for everything, the icons matter more than the words between them.
+    let needed = full_height(groups);
+    let mut last = None;
+    page::watch(ui, panel, move |ui, panel| {
+        let Some(height) = ui.frame_mut(panel).map(|panel| panel.geometry.size.y()) else {
+            return;
+        };
+        let tight = mode == SidebarMode::Icons || height < needed;
+        if height <= 0.0 || last.replace(tight) == Some(tight) {
+            return;
+        }
+        let sized = lines.iter().map(|&line| (line, WORD));
+        for (node, height) in sized.chain([(spacer, 12.0)]) {
+            if let Some(mut frame) = ui.frame_mut(node) {
+                frame.geometry.height = Size::Px(if tight { 0.0 } else { height });
+            }
+        }
     });
     let rail = Rail {
         panel,
@@ -231,15 +253,68 @@ fn build_narrow(ui: &mut Ui, cx: &Context, full: f32, groups: &Groups, mode: Sid
     }
 }
 
-/// A line of text that only shows in the wide sidebar, but always takes its room.
-fn word(ui: &mut Ui, text: &str) -> NodeId {
-    let line = ui.frame(Frame::new(Size::Fill, Size::Px(16.0), CLEAR));
+/// The height at which the narrow sidebar shows everything without scrolling.
+fn full_height(groups: &Groups) -> f32 {
+    const ROW: f32 = 39.0;
+    let shown: Vec<_> = groups.iter().map(|(_, routes)| routes.len()).collect();
+    let titles = shown.iter().filter(|&&count| count > 0).count() as f32;
+    let pages = shown.iter().sum::<usize>() as f32;
+    let list = titles * (WORD + 4.0) + pages * (ROW + 4.0) + (titles - 1.0).max(0.0) * 16.0 - 4.0;
+    // The logo, the space under it, the line, three rows and the credit, 8 apart.
+    32.0 + 48.0 + 12.0 + list + 1.0 + 3.0 * ROW + WORD + 7.0 * 8.0
+}
+
+/// The scrolling part of the sidebar. Rows fade out at an edge that hides more of them.
+fn page_list(ui: &mut Ui, scroll_bar: bool, build: impl FnOnce(&mut Ui)) {
+    const FADE: f32 = 36.0;
+    let root = ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR).clip(true));
+    let mut nodes = None;
+    ui.child_of(root, |ui| {
+        let list = ScrollArea::new(Size::Fill, Size::Fill)
+            .gap(4.0)
+            .scroll_bar(scroll_bar)
+            .build(ui, build);
+        // Solid at the outer edge. Yoru's 0° points up.
+        let edges = [180.0, 0.0].map(|angle| {
+            let clear = theme::alpha(theme::rail(), 0);
+            let mut edge = Frame::new(Size::Fill, Size::Px(FADE), clear).gradient(clear, angle);
+            edge.visible = false;
+            ui.frame(edge)
+        });
+        nodes = Some((list.root, edges));
+    });
+    let (list, [top, bottom]) = nodes.expect("sidebar list mounted");
+    ui.on_update(root, move |ui, _| {
+        let Some((above, end, height)) = ui.frame_mut(list).map(|list| {
+            let g = &list.geometry;
+            (g.scroll.y(), g.max_scroll().y(), g.size.y())
+        }) else {
+            return;
+        };
+        for (node, hidden, y) in [(top, above, 0.0), (bottom, end - above, height - FADE)] {
+            let opacity = ((hidden / FADE).clamp(0.0, 1.0) * 255.0) as u8;
+            let color = theme::alpha(theme::rail(), opacity);
+            let offset = Vec2::new(0.0, y);
+            if let Some(mut edge) = ui.frame_mut(node)
+                && (edge.style.color != color || edge.geometry.offset != offset)
+            {
+                edge.visible = opacity > 0;
+                edge.style.color = color;
+                edge.geometry.offset = offset;
+            }
+        }
+    });
+}
+
+/// A line of text that only shows in the wide sidebar, and the frame that keeps its room.
+fn word(ui: &mut Ui, text: &str) -> [NodeId; 2] {
+    let line = ui.frame(Frame::new(Size::Fill, Size::Px(WORD), CLEAR));
     let mut node = line;
     ui.child_of(line, |ui| {
         node = ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR).clip(true));
         ui.child_of(node, |ui| quiet(ui, text));
     });
-    node
+    [line, node]
 }
 
 struct Rail {

@@ -23,11 +23,14 @@ use zanui::backend::{
 };
 
 use super::{Context, Update, cache_first, cards, label, media_id, replace, slot};
-use crate::yoru_frontend::{controls::Button, theme};
+use crate::yoru_frontend::{
+    controls::{Button, ButtonHandle},
+    page, theme,
+};
 
 use super::{
     feed::rail::{POSTER_GAP, Rail},
-    home::{section_title, space},
+    home::{SLOT_GAP, arrows, follow, section_title, space},
 };
 
 const INTERVAL: Duration = Duration::from_secs(600);
@@ -53,16 +56,42 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, root: NodeId, library: &Library) 
         return;
     };
     replace(ui, root, |ui| {
+        let mut refresh = None;
+        let mut arrows = None;
+        let header = ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .align(Align::Center)
+                .gap(8.0),
+            |ui| {
+                ui.stack(
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
+                    |ui| {
+                        section_title(ui, tr("recommended_for_you"), Size::Fill);
+                        theme::text(tr("anime_that_match_your_favorite_genres_refreshed"))
+                            .color(theme::muted())
+                            .max_lines(1)
+                            .ellipsis()
+                            .selectable(false)
+                            .build(ui);
+                    },
+                );
+                refresh = Some(ui.stack(StackLayout::vertical(Size::Auto, Size::Auto), |_| {}));
+                arrows = Some(self::arrows(ui));
+            },
+        );
         let view = Picks {
             cx: cx.clone(),
             profile: Rc::new(profile),
             genre,
             saved: Rc::new(library.entries.iter().map(|entry| entry.media_id).collect()),
-            header: slot(ui),
+            header,
+            refresh: refresh.expect("header mounted"),
+            arrows: arrows.expect("header mounted"),
             status: slot(ui),
             results: slot(ui),
             state: Rc::default(),
         };
+        space(ui, page::SECTION - SLOT_GAP);
         view.load(ui, false);
     });
 }
@@ -74,6 +103,8 @@ struct Picks {
     genre: String,
     saved: Rc<BTreeSet<u32>>,
     header: NodeId,
+    refresh: NodeId,
+    arrows: [ButtonHandle; 2],
     status: NodeId,
     results: NodeId,
     state: Rc<RefCell<State>>,
@@ -112,7 +143,6 @@ impl Picks {
             replace(ui, self.status, |_| {});
             replace(ui, self.results, |ui| {
                 self.rail(ui).placeholders(ui, &self.cx);
-                space(ui, 30.0);
             });
         } else {
             replace(ui, self.status, |ui| {
@@ -197,24 +227,14 @@ impl Picks {
     }
 
     fn header(&self, ui: &mut Ui) {
-        replace(ui, self.header, |ui| {
-            ui.stack(
-                StackLayout::horizontal(Size::Fill, Size::Auto)
-                    .gap(10.0)
-                    .align(Align::Center),
-                |ui| {
-                    section_title(ui, tr("recommended_for_you"), Size::Auto);
-                    let refresh = Button::new(tr("refresh_picks"), 108.0, theme::ACTION_HEIGHT);
-                    if self.state.borrow().busy {
-                        refresh.disabled().build(ui);
-                    } else {
-                        let view = self.clone();
-                        refresh.on_click(move |ui| view.load(ui, true)).build(ui);
-                    }
-                },
-            );
-            label(ui, tr("anime_that_match_your_favorite_genres_refreshed"));
-            space(ui, 18.0);
+        replace(ui, self.refresh, |ui| {
+            let refresh = Button::new(tr("refresh_picks"), 108.0, theme::ACTION_HEIGHT);
+            if self.state.borrow().busy {
+                refresh.disabled().build(ui);
+            } else {
+                let view = self.clone();
+                refresh.on_click(move |ui| view.load(ui, true)).build(ui);
+            }
         });
     }
 
@@ -251,14 +271,16 @@ impl Picks {
             });
             rail.restore(ui, self.state.borrow().offset);
             let state = self.state.clone();
+            let step = cards::shelf_width() + POSTER_GAP;
+            let mut arrows = follow(ui, &self.cx, &rail, self.arrows, step);
             ui.on_update(rail.viewport.root, move |ui, _| {
+                arrows(ui, true);
                 if let Some(g) = rail.metrics(ui)
                     && g.extent > 0.0
                 {
                     state.borrow_mut().offset = g.offset;
                 }
             });
-            space(ui, 30.0);
         });
     }
 }

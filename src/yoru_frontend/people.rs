@@ -13,8 +13,8 @@ use yoru::{
     NodeId, Ui,
     layout::{Align, Axis, GridLayout, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Cursor, Size, Span, Vec2},
-    widgets::{ButtonStyle, Panel, ScrollArea, ScrollAreaHandle, Text, TextInputHandle},
+    utils::{Cursor, Icon, Size, Vec2},
+    widgets::{ButtonStyle, ScrollArea, ScrollAreaHandle, Text, TextInputHandle},
 };
 use zanui::backend::{
     cache::{AnimePage, ImageType, MediaKind},
@@ -26,14 +26,14 @@ use zanui::backend::{
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
 use super::{
-    CLEAR, Context, Route, action, heading,
+    CLEAR, Context, Route, action, action_button, heading,
     i18n::{fill, tr},
-    label, markdown, motion, row,
+    label, markdown, motion, page, row,
     skeleton::Skeleton,
 };
 
 const APPEARANCES_PER_PAGE: usize = 20;
-const GRID_GAP: f32 = 14.0;
+const GRID_GAP: f32 = page::GAP;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
 
 #[derive(Clone, Copy)]
@@ -172,6 +172,10 @@ struct Browser {
     listing: Rc<RefCell<Listing>>,
     /// Page title block above the toolbar; absent inside the cast modal.
     header: Option<NodeId>,
+    /// The search below it.
+    toolbar: Option<NodeId>,
+    /// All of the above, which a character's page hides.
+    head: Option<NodeId>,
     favorites_tab: Rc<Cell<Option<ButtonHandle>>>,
     feed: Rc<RefCell<Feed>>,
 }
@@ -225,6 +229,8 @@ pub(super) fn open_cast(ui: &mut Ui, cx: &Context, id: u32) {
         scroll,
         listing: Rc::new(RefCell::new(listing.clone())),
         header: None,
+        toolbar: None,
+        head: None,
         favorites_tab: Rc::default(),
         feed: Rc::default(),
     };
@@ -240,61 +246,54 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
     };
     ui.child_of(parent, |ui| {
         let inset = super::chrome::page_inset(ui.window_size().x());
-        ui.stack(
-            StackLayout::vertical(Size::Fill, Size::Fill)
+        ui.stack(StackLayout::vertical(Size::Fill, Size::Fill), |ui| {
+            let (whole, head) = page::head_with_frame(ui);
+            let mut header = head;
+            let mut toolbar = head;
+            ui.child_of(head, |ui| {
+                header = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
+                toolbar = ui.stack(
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(10.0),
+                    |_| {},
+                );
+            });
+            let scroll = ScrollArea::new(Size::Fill, Size::Fill)
+                .scroll_bar(true)
                 .padding(yoru::layout::Padding {
-                    top: 18.0,
-                    bottom: 0.0,
+                    top: page::GAP,
+                    bottom: page::BOTTOM,
                     left: inset,
                     right: inset,
                 })
-                .gap(14.0),
-            |ui| {
-                let header = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
-                let toolbar_frame = ui.frame(
-                    Frame::new(Size::Fill, Size::Auto, theme::surface())
-                        .radius(theme::radius(10))
-                        .border(1.0, theme::border()),
-                );
-                let mut toolbar = toolbar_frame;
-                ui.child_of(toolbar_frame, |ui| {
-                    toolbar = ui.stack(
-                        StackLayout::vertical(Size::Fill, Size::Auto)
-                            .padding(14.0)
-                            .gap(10.0),
-                        |_| {},
-                    );
-                });
-                let scroll = ScrollArea::new(Size::Fill, Size::Fill)
-                    .scroll_bar(true)
-                    .padding(8.0)
-                    .build(ui, |_| {});
-                crate::yoru_frontend::drag_scroll::vertical(scroll.root);
-                let cast = if matches!(kind, Kind::Characters) && studio.is_none() {
-                    CAST_PAGE.take()
-                } else {
-                    None
-                };
-                let listing = Listing {
-                    source: cast.map_or_else(|| Source::Search(String::new()), Source::Cast),
-                    page: 1,
-                };
-                let browser = Browser {
-                    cx: cx.clipped_to(scroll.root),
-                    kind,
-                    scroll,
-                    listing: Rc::new(RefCell::new(listing.clone())),
-                    header: Some(header),
-                    favorites_tab: Rc::default(),
-                    feed: Rc::default(),
-                };
-                browser.build_toolbar(ui, toolbar);
-                let request = studio
-                    .map(|id| Request::Studio(StudioListing::new(id)))
-                    .unwrap_or(Request::List(listing));
-                browser.load(ui, request);
-            },
-        );
+                .build(ui, |_| {});
+            page::follow_inset(ui, scroll.content);
+            crate::yoru_frontend::drag_scroll::vertical(scroll.root);
+            let cast = if matches!(kind, Kind::Characters) && studio.is_none() {
+                CAST_PAGE.take()
+            } else {
+                None
+            };
+            let listing = Listing {
+                source: cast.map_or_else(|| Source::Search(String::new()), Source::Cast),
+                page: 1,
+            };
+            let browser = Browser {
+                cx: cx.clipped_to(scroll.root),
+                kind,
+                scroll,
+                listing: Rc::new(RefCell::new(listing.clone())),
+                header: Some(header),
+                toolbar: Some(toolbar),
+                head: Some(whole),
+                favorites_tab: Rc::default(),
+                feed: Rc::default(),
+            };
+            browser.build_toolbar(ui, toolbar);
+            let request = studio
+                .map(|id| Request::Studio(StudioListing::new(id)))
+                .unwrap_or(Request::List(listing));
+            browser.load(ui, request);
+        });
     });
 }
 
@@ -302,8 +301,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
 fn input_width(ui: &Ui, tab: bool) -> f32 {
     let window = ui.window_size().x();
     let page = window - super::rail_width(window) - 2.0 * super::chrome::page_inset(window);
-    // Toolbar border and padding, three buttons, the favorites tab and the gaps around them.
-    (page - 30.0 - (78.0 + 90.0 + 72.0) - 3.0 * 8.0 - if tab { 218.0 } else { 0.0 }).max(120.0)
+    // Three buttons, the favorites tab and the gaps around them.
+    (page - (78.0 + 90.0 + 72.0) - 3.0 * 8.0 - if tab { 218.0 } else { 0.0 }).max(120.0)
 }
 
 impl Browser {
@@ -311,26 +310,14 @@ impl Browser {
         let Some(header) = self.header else { return };
         ui.clear_children(header);
         ui.child_of(header, |ui| {
-            ui.stack(
-                StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
-                |ui| {
-                    super::catalog::styled_text_block(ui, title, 30.0, |text| {
-                        text.bold().selectable(false)
-                    });
-                    if !subtitle.is_empty() {
-                        super::catalog::styled_text_block(ui, subtitle, 14.0, |text| {
-                            text.color(theme::muted()).selectable(false)
-                        });
-                    }
-                },
-            );
+            page::title(ui, title, subtitle);
         });
     }
 
-    fn list_header(&self, ui: &mut Ui, list: &Listing) {
+    fn list_title(&self, list: &Listing) -> (String, String) {
         let favorites = self.kind.favorites(&self.cx.settings.borrow()).len();
         let characters = matches!(self.kind, Kind::Characters);
-        let (title, subtitle) = match (&list.source, characters) {
+        match (&list.source, characters) {
             (Source::Cast(_), _) => (tr("characters_cast").to_owned(), String::new()),
             (Source::Search(query), true) if query.is_empty() => (
                 tr("popular_characters").to_owned(),
@@ -353,8 +340,47 @@ impl Browser {
                 .to_owned(),
                 tr("find_the_animation_studios_and_producers_behind").to_owned(),
             ),
-        };
+        }
+    }
+
+    fn list_header(&self, ui: &mut Ui, list: &Listing) {
+        let (title, subtitle) = self.list_title(list);
+        self.show_toolbar(ui, true);
         self.set_header(ui, &title, &subtitle);
+    }
+
+    /// The search is for the lists, not for the page of one character or studio.
+    fn show_toolbar(&self, ui: &mut Ui, visible: bool) {
+        if let Some(mut toolbar) = self.toolbar.and_then(|id| ui.stack_mut(id)) {
+            toolbar.visible = visible;
+        }
+        self.show_head(ui, true);
+    }
+
+    fn show_head(&self, ui: &mut Ui, visible: bool) {
+        if let Some(mut head) = self.head.and_then(|id| ui.stack_mut(id)) {
+            head.visible = visible;
+        }
+    }
+
+    /// The way back to the list, before the name if the page doesn't show it itself.
+    fn detail_header(&self, ui: &mut Ui, name: Option<(&str, &str)>) {
+        let Some(header) = self.header else { return };
+        self.show_toolbar(ui, false);
+        ui.clear_children(header);
+        ui.child_of(header, |ui| {
+            ui.stack(
+                StackLayout::horizontal(Size::Fill, Size::Auto)
+                    .align(Align::Center)
+                    .gap(12.0),
+                |ui| {
+                    self.back(ui);
+                    if let Some((name, about)) = name {
+                        page::title(ui, name, about);
+                    }
+                },
+            );
+        });
     }
 
     fn mark_favorites_tab(&self, ui: &mut Ui, favorites: bool) {
@@ -367,10 +393,12 @@ impl Browser {
         let kind = self.kind;
         let favorites = kind.favorites(&self.cx.settings.borrow()).len();
         let studios = matches!(kind, Kind::Studios);
+        let line = || {
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .align(Align::Center)
+                .gap(8.0)
+        };
         ui.child_of(toolbar, |ui| {
-            if studios {
-                theme::text(tr("find_a_studio")).bold().build(ui);
-            }
             let placeholder = if studios {
                 tr("studio_name_e_g_kyoto_animation")
             } else {
@@ -378,7 +406,7 @@ impl Browser {
             };
             let submit = self.clone();
             let mut search = None;
-            row(ui, |ui| {
+            ui.stack(line(), |ui| {
                 let field = theme::input(input_width(ui, !studios))
                     .placeholder(placeholder)
                     .on_submit(move |ui, query| submit.search(ui, query))
@@ -404,16 +432,15 @@ impl Browser {
                 }
             });
             let search = search.expect("toolbar row builds the search field");
-            let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
             let (field, last) = (search.clone(), Cell::new(0.0_f32));
-            ui.on_update(watcher, move |ui, _| {
+            crate::yoru_frontend::page::watch(ui, toolbar, move |ui, _| {
                 let width = input_width(ui, !studios);
                 if (width - last.replace(width)).abs() > 0.5 {
                     field.set_width(ui, width);
                 }
             });
             if studios {
-                row(ui, |ui| {
+                ui.stack(line(), |ui| {
                     theme::text(tr("text_try"))
                         .width(Size::Auto)
                         .selectable(false)
@@ -496,13 +523,16 @@ impl Browser {
             *self.listing.borrow_mut() = list.clone();
             self.list_header(ui, list);
             self.mark_favorites_tab(ui, matches!(list.source, Source::Favorites));
+        } else {
+            self.detail_header(ui, None);
+            self.show_head(ui, !matches!(request, Request::Character(_)));
         }
         let (favorites, include_adult) = self.fetch_args(&request);
         let scope = self.screen(ui, |ui| {
-            placeholders(ui, &self.cx, self.kind, &request);
-            if !matches!(&request, Request::List(_)) {
+            if matches!(&request, Request::Character(_)) {
                 self.back(ui);
             }
+            placeholders(ui, &self.cx, self.kind, &request);
         });
         *self.feed.borrow_mut() = Feed {
             scope: Some(scope),
@@ -541,7 +571,7 @@ impl Browser {
                             action(ui, tr("retry"), 82.0, move |ui| {
                                 retry.load(ui, failed.clone())
                             });
-                            if !matches!(&request, Request::List(_)) {
+                            if matches!(&request, Request::Character(_)) {
                                 browser.back(ui);
                             }
                         });
@@ -676,10 +706,25 @@ impl Browser {
 
     fn back(&self, ui: &mut Ui) {
         let browser = self.clone();
-        action(ui, tr("back"), 140.0, move |ui| {
-            let list = browser.listing.borrow().clone();
-            browser.load(ui, Request::List(list));
-        });
+        let (title, _) = self.list_title(&self.listing.borrow());
+        let width = ui
+            .text_width(&title, 13.0, yoru::utils::Font::Default)
+            .unwrap_or(8.0 * title.chars().count() as f32)
+            .ceil();
+        Button::new(&title, width + 52.0, theme::ACTION_HEIGHT)
+            .icon(Icon::ArrowLeft)
+            .style(
+                if self.head.is_some() && matches!(self.kind, Kind::Studios) {
+                    theme::button()
+                } else {
+                    theme::segment(false)
+                },
+            )
+            .on_click(move |ui| {
+                let list = browser.listing.borrow().clone();
+                browser.load(ui, Request::List(list));
+            })
+            .build(ui);
     }
 
     fn list_heading(&self, ui: &mut Ui, list: &Listing, empty: bool) {
@@ -708,9 +753,24 @@ impl Browser {
                 tr("try_a_shorter_name_check_the_spelling"),
             ),
         };
-        panel(ui, Axis::Vertical, |ui| {
-            theme::text(title).font_size(20.0).bold().build(ui);
-            label(ui, message);
+        let icon = if matches!(list.source, Source::Favorites) {
+            Icon::Heart
+        } else {
+            Icon::Search
+        };
+        page::empty(ui, icon, title, message, |ui| {
+            let browser = self.clone();
+            let all = Listing {
+                source: Source::Search(String::new()),
+                page: 1,
+            };
+            let name = match self.kind {
+                Kind::Characters => tr("popular_characters"),
+                Kind::Studios => tr("popular_studios"),
+            };
+            action(ui, name, 170.0, move |ui| {
+                browser.load(ui, Request::List(all.clone()))
+            });
         });
     }
 
@@ -807,28 +867,72 @@ impl Browser {
     }
 
     fn character(&self, ui: &mut Ui, character: Rc<Character>) {
-        self.set_header(
-            ui,
-            &character.name,
-            if character.native_name != character.name {
-                &character.native_name
-            } else {
-                ""
+        self.show_head(ui, false);
+        self.back(ui);
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto).gap(page::SECTION - 8.0),
+            |ui| {
+                self.character_hero(ui, &character);
+                self.related(ui, character);
             },
         );
+    }
+
+    /// The portrait, with the name, what is known and what can be done beside it.
+    fn character_hero(&self, ui: &mut Ui, character: &Character) {
         let mut axis = hero_axis(ui);
-        let body = panel(ui, axis, |ui| {
-            self.cx.artwork(ui, character.image.trim(), 176.0, 250.0);
-            super::column(ui, |ui| {
-                detail_name(ui, &character.name);
-                if character.native_name != character.name && !character.native_name.is_empty() {
-                    label(ui, &character.native_name);
-                }
-                favorite_count(ui, character.favourites);
-                self.favorite(ui, character.id);
-            });
+        let mut size = portrait_size(ui);
+        let mut picture = None;
+        let body = ui.stack(hero_layout(axis), |ui| {
+            let image = character.image.trim();
+            let (width, height) = portrait_size(ui);
+            let portrait = self.cx.artwork(ui, image, width, height);
+            picture = Some(portrait);
+            if let Some(mut frame) = ui.frame_mut(portrait) {
+                frame.style.radius = theme::radius(10).into();
+            }
+            // Another dialog would replace the one with the cast.
+            if self.header.is_some() {
+                super::catalog::portrait(ui, &self.cx, portrait, image, character.id);
+            }
+            ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto).gap(page::GAP),
+                |ui| {
+                    ui.stack(
+                        StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+                        |ui| {
+                            super::catalog::styled_text_block(
+                                ui,
+                                &markdown::hide_spoilers(&character.name),
+                                28.0,
+                                Text::bold,
+                            );
+                            if character.native_name != character.name
+                                && !character.native_name.is_empty()
+                            {
+                                theme::text(&markdown::hide_spoilers(&character.native_name))
+                                    .font_size(15.0)
+                                    .color(theme::muted())
+                                    .build(ui);
+                            }
+                            favorite_count(ui, character.favourites);
+                        },
+                    );
+                    facts(ui, character);
+                    self.character_actions(ui, character.id);
+                    self.about(ui, &character.description);
+                },
+            );
         });
-        ui.on_update(body, move |ui, id| {
+        page::watch(ui, body, move |ui, id| {
+            let wanted = portrait_size(ui);
+            if size != wanted
+                && let Some(mut frame) = picture.and_then(|id| ui.frame_mut(id))
+            {
+                frame.geometry.width = Size::Px(wanted.0);
+                frame.geometry.height = Size::Px(wanted.1);
+                size = wanted;
+            }
             let next = hero_axis(ui);
             if axis != next
                 && let Some(mut stack) = ui.stack_mut(id)
@@ -837,75 +941,79 @@ impl Browser {
                 axis = next;
             }
         });
-        let facts = ui.frame(surface());
-        ui.child_of(facts, |ui| {
-            ui.grid(
-                GridLayout::new(Size::Fill, Size::Auto)
-                    .min_cell(110.0)
-                    .padding(14.0)
-                    .gap(12.0),
-                |ui| {
-                    for (key, value) in [
-                        (tr("preview_gender"), &character.gender),
-                        (tr("preview_age"), &character.age),
-                        (tr("preview_blood_type"), &character.blood_type),
-                    ] {
-                        let value = if value.trim().is_empty() {
-                            "—"
-                        } else {
-                            value
-                        };
-                        Text::rich([
-                            Span::new(format!("{key}: ")).color(theme::muted()),
-                            Span::new(value).bold().color(theme::foreground()),
-                        ])
-                        .font_size(13.0)
-                        .build(ui);
-                    }
-                },
-            );
-        });
-        heading(ui, tr("about"));
-        markdown::with_spoilers(ui, &character.description, biography);
-        heading(ui, tr("related_titles"));
-        if character.media.is_empty() {
-            label(ui, tr("no_related_titles_yet"));
-            return;
-        }
-        let grid = grid(ui, 186.0);
-        let shown = Rc::new(Cell::new(APPEARANCES_PER_PAGE.min(character.media.len())));
-        ui.child_of(grid, |ui| {
-            self.media_cards(ui, &character.media[..shown.get()])
-        });
-        let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
-        let browser = self.clone();
-        ui.on_update(watcher, move |ui, _| {
-            let start = shown.get();
-            if start >= character.media.len() || !browser.near_end(ui) {
-                return;
-            }
-            let end = (start + APPEARANCES_PER_PAGE).min(character.media.len());
-            shown.set(end);
-            ui.child_of(grid, |ui| {
-                browser.media_cards(ui, &character.media[start..end])
+    }
+
+    fn character_actions(&self, ui: &mut Ui, id: u32) {
+        row(ui, |ui| {
+            let cx = self.cx.clone();
+            let link = action_button(tr("view_on_anilist"), 148.0).build(ui);
+            self.favorite(ui, id);
+            let notice = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
+            link.set_on_click(ui, move |ui| {
+                let url = format!("https://anilist.co/character/{id}");
+                super::catalog::open_link(ui, &cx, notice, url);
             });
         });
+    }
+
+    fn about(&self, ui: &mut Ui, description: &str) {
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
+            |ui| {
+                page::section(ui, tr("about"), Size::Fill);
+                markdown::with_spoilers(ui, description, biography);
+            },
+        );
+    }
+
+    fn related(&self, ui: &mut Ui, character: Rc<Character>) {
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto).gap(page::GAP),
+            |ui| {
+                let total = character.media.len();
+                let title = if total == 0 {
+                    tr("related_titles").to_owned()
+                } else {
+                    format!("{}  ·  {total}", tr("related_titles"))
+                };
+                page::section(ui, &title, Size::Fill);
+                if total == 0 {
+                    label(ui, tr("no_related_titles_yet"));
+                    return;
+                }
+                let grid = grid(ui, 186.0);
+                let shown = Rc::new(Cell::new(APPEARANCES_PER_PAGE.min(total)));
+                ui.child_of(grid, |ui| {
+                    self.media_cards(ui, &character.media[..shown.get()])
+                });
+                let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
+                let browser = self.clone();
+                ui.on_update(watcher, move |ui, _| {
+                    let start = shown.get();
+                    if start >= total || !browser.near_end(ui) {
+                        return;
+                    }
+                    let end = (start + APPEARANCES_PER_PAGE).min(total);
+                    shown.set(end);
+                    ui.child_of(grid, |ui| {
+                        browser.media_cards(ui, &character.media[start..end])
+                    });
+                });
+            },
+        );
     }
 
     fn studio(&self, ui: &mut Ui, catalog: StudioCatalog, listing: StudioListing) {
         let studio = catalog.studio;
         let page = listing.page;
-        self.set_header(
-            ui,
-            &studio.name,
-            &fill(
-                tr("studios_favourites"),
-                &[
-                    studio_kind(studio.is_animation_studio),
-                    &studio.favourites.to_string(),
-                ],
-            ),
+        let about = fill(
+            tr("studios_favourites"),
+            &[
+                studio_kind(studio.is_animation_studio),
+                &studio.favourites.to_string(),
+            ],
         );
+        self.detail_header(ui, Some((&studio.name, &about)));
         heading(ui, tr("studio_main_credits"));
         ui.stack(
             StackLayout::horizontal(Size::Fill, Size::Auto)
@@ -991,7 +1099,7 @@ impl Browser {
             );
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto)
-                    .padding(if image.is_some() { 12.0 } else { 16.0 })
+                    .padding(page::GAP)
                     .gap(6.0),
                 |ui| {
                     if let Some(image) = image {
@@ -1164,7 +1272,8 @@ impl Browser {
                 .gap(10.0),
             |ui| {
                 button = Some(
-                    Button::new(favorite_action(saved), 164.0, 36.0)
+                    Button::new(favorite_action(saved), 184.0, theme::ACTION_HEIGHT)
+                        .icon(Icon::Heart)
                         .style(theme::button())
                         .build(ui),
                 );
@@ -1220,8 +1329,9 @@ fn placeholders(ui: &mut Ui, cx: &Context, kind: Kind, request: &Request) {
         block.block(ui, Size::Percent(percent), 12.0, 3);
     };
     let root = match (request, kind) {
-        (Request::Character(_), _) => panel(ui, hero_axis(ui), |ui| {
-            block.block(ui, Size::Px(176.0), 250.0, 7);
+        (Request::Character(_), _) => ui.stack(hero_layout(hero_axis(ui)), |ui| {
+            let (width, height) = portrait_size(ui);
+            block.block(ui, Size::Px(width), height, 10);
             super::column(ui, |ui| {
                 block.block(ui, Size::Percent(45.0), 24.0, 4);
                 line(block, ui, 30.0);
@@ -1236,10 +1346,11 @@ fn placeholders(ui: &mut Ui, cx: &Context, kind: Kind, request: &Request) {
             };
             let grid = grid(ui, minimum);
             for _ in 0..placeholder_count(ui, minimum) {
-                card_placeholder(ui, grid, 12.0, |ui| {
+                card_placeholder(ui, grid, page::GAP, |ui| {
                     block.block(ui, Size::Fill, 216.0, 10);
                     line(block, ui, 80.0);
                     line(block, ui, 50.0);
+                    line(block, ui, 35.0);
                 });
             }
             grid
@@ -1255,6 +1366,7 @@ fn placeholders(ui: &mut Ui, cx: &Context, kind: Kind, request: &Request) {
                             line(block, ui, 35.0);
                         });
                     });
+                    line(block, ui, 25.0);
                 });
             }
             grid
@@ -1308,6 +1420,21 @@ fn next_list(list: Listing, has_next_page: bool) -> Option<Request> {
     })
 }
 
+/// The width and height of the portrait on a character's page. Smaller in a narrow window, to leave
+/// room for the buttons beside it.
+fn portrait_size(ui: &Ui) -> (f32, f32) {
+    let width = ui.window_size().x();
+    if width - super::rail_width(width) >= 700.0 {
+        (220.0, 312.0)
+    } else {
+        (130.0, 185.0)
+    }
+}
+
+fn hero_layout(axis: Axis) -> StackLayout {
+    StackLayout::new(axis, Size::Fill, Size::Auto).gap(24.0)
+}
+
 fn hero_axis(ui: &Ui) -> Axis {
     let width = ui.window_size().x();
     if width - super::rail_width(width) >= 550.0 {
@@ -1317,26 +1444,41 @@ fn hero_axis(ui: &Ui) -> Axis {
     }
 }
 
-fn detail_name(ui: &mut Ui, title: &str) {
-    super::catalog::styled_text_block(ui, title, 26.0, Text::bold);
-}
-
-fn panel(ui: &mut Ui, axis: Axis, content: impl FnOnce(&mut Ui)) -> NodeId {
-    let mut body = None;
-    Panel::new(Size::Fill, Size::Auto, theme::surface())
-        .radius(theme::radius(12))
-        .border(1.0, theme::border())
-        .build(ui, |ui| {
-            body = Some(
+/// What is known about a character, each with a small name above it.
+fn facts(ui: &mut Ui, character: &Character) {
+    let known: Vec<_> = [
+        (tr("gender"), &character.gender),
+        (tr("age"), &character.age),
+        (tr("blood_type"), &character.blood_type),
+    ]
+    .into_iter()
+    .filter(|(_, value)| !value.trim().is_empty())
+    .collect();
+    if known.is_empty() {
+        return;
+    }
+    ui.stack(
+        StackLayout::horizontal(Size::Fill, Size::Auto).gap(28.0),
+        |ui| {
+            for (name, value) in known {
                 ui.stack(
-                    StackLayout::new(axis, Size::Fill, Size::Auto)
-                        .padding(12.0)
-                        .gap(8.0),
-                    content,
-                ),
-            );
-        });
-    body.expect("panel builds its body stack")
+                    StackLayout::vertical(Size::Auto, Size::Auto).gap(2.0),
+                    |ui| {
+                        theme::text(name)
+                            .font_size(10.0)
+                            .width(Size::Auto)
+                            .color(theme::muted())
+                            .selectable(false)
+                            .build(ui);
+                        theme::text(&markdown::hide_spoilers(value.trim()))
+                            .bold()
+                            .width(Size::Auto)
+                            .build(ui);
+                    },
+                );
+            }
+        },
+    );
 }
 
 fn favorite_count(ui: &mut Ui, count: u32) {

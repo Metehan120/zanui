@@ -36,7 +36,7 @@ impl Skeleton {
         let settings = settings.clone();
         let pulsing = Rc::new(Cell::new(false));
         // Yoru runs updates after the animations of a frame, so the next pulse follows at once.
-        ui.on_update(node, move |ui, node| {
+        crate::yoru_frontend::page::watch(ui, node, move |ui, node| {
             if pulsing.get()
                 || settings.borrow().motion == MotionPreference::Reduced
                 || !on_screen(ui)

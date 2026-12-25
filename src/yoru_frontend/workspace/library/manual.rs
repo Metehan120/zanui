@@ -107,6 +107,7 @@ pub(in crate::yoru_frontend::workspace) fn mount(
 ) {
     let screen = Screen {
         cx: cx.clone(),
+        head: None,
         area,
         shelf: Shelf::Manual,
         filters: Default::default(),
@@ -382,7 +383,7 @@ impl Page {
             }
         });
         let mut last = width(ui);
-        ui.on_update(save, move |ui, _| {
+        crate::yoru_frontend::page::watch(ui, save, move |ui, _| {
             let next = width(ui);
             if next != last {
                 last = next;

@@ -11,7 +11,7 @@ use std::{
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveTime, Utc};
 use yoru::{
     NodeId, Ui,
-    layout::{Align, GridLayout, StackLayout},
+    layout::{Align, GridLayout, Padding, StackLayout},
     raw_elements::frame::Frame,
     states::SharedState,
     utils::{Color, Cursor, Icon, Size},
@@ -26,7 +26,9 @@ use zanui::backend::{
 
 use crate::yoru_frontend::controls::Button;
 
-use super::{CLEAR, Context, Route, action, action_button, heading, label, motion, row, theme};
+use super::{
+    CLEAR, Context, Route, action, action_button, heading, label, motion, page, row, theme,
+};
 
 const DAY_WIDTH: f32 = 108.0;
 const CELL_HEIGHT: f32 = 100.0;
@@ -76,6 +78,8 @@ struct Data {
 struct Calendar {
     cx: Context,
     root: NodeId,
+    /// Whether it is a page of its own instead of a part of Home.
+    page: bool,
     selection: SharedState<Option<Selection>>,
 }
 
@@ -87,7 +91,7 @@ struct MonthView {
     data: Rc<RefCell<Data>>,
 }
 
-pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId) {
+pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, page: bool) {
     cx.calendar_selection
         .borrow_mut()
         .get_or_insert_with(|| Selection {
@@ -99,6 +103,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId) {
         Calendar {
             cx: cx.clone(),
             root,
+            page,
             selection: cx.calendar_selection.clone(),
         }
         .open(ui, false);
@@ -114,12 +119,26 @@ impl Calendar {
         // Each month/scope gets a new task scope. Old results can populate the
         // backend cache but cannot replace the newly selected month's view.
         ui.clear_children(self.root);
+        let padding = if self.page {
+            let inset = super::chrome::page_inset(ui.window_size().x());
+            Padding {
+                top: page::TOP,
+                bottom: page::BOTTOM,
+                left: inset,
+                right: inset,
+            }
+        } else {
+            PAGE_INSET.into()
+        };
         ui.child_of(self.root, |ui| {
             let area = ScrollArea::new(Size::Fill, Size::Fill)
-                .padding(PAGE_INSET)
+                .padding(padding)
                 .gap(8.0)
                 .scroll_bar(true)
                 .build(ui, |_| {});
+            if self.page {
+                page::follow_inset(ui, area.content);
+            }
             crate::yoru_frontend::drag_scroll::vertical(area.root);
             let scope = self.selection().scope;
             let view = MonthView {
@@ -261,8 +280,12 @@ impl MonthView {
             .unwrap_or_default();
         self.area.clear(ui);
         self.area.add(ui, |ui| {
-            heading(ui, tr("week_heading"));
-            label(ui, tr("calendar_subtitle"));
+            if self.calendar.page {
+                page::title(ui, tr("week_heading"), tr("calendar_subtitle"));
+            } else {
+                heading(ui, tr("week_heading"));
+                label(ui, tr("calendar_subtitle"));
+            }
             row(ui, |ui| {
                 for scope in [Scope::Library, Scope::All] {
                     let calendar = self.calendar.clone();
@@ -348,7 +371,8 @@ impl MonthView {
             .cx
             .clipped_to(self.area.root)
             .clipped_to(viewport.root);
-        let mut width = grid_width(ui);
+        let mut width = grid_width(ui, self.calendar.page);
+        let fallback = width;
         let mut grid = viewport.content;
         ui.child_of(viewport.content, |ui| {
             grid = ui.grid(
@@ -379,13 +403,13 @@ impl MonthView {
             );
         });
         let viewport_node = viewport.root;
-        ui.on_update(grid, move |ui, id| {
+        crate::yoru_frontend::page::watch(ui, grid, move |ui, id| {
             // Fit the month to the viewport the layout actually gave us.
             let measured = ui
                 .frame_mut(viewport_node)
                 .map(|frame| frame.geometry.size.x())
                 .filter(|width| *width > 0.0);
-            let next = measured.map_or_else(|| grid_width(ui), fit_width);
+            let next = measured.map_or_else(|| fallback, fit_width);
             if width != next
                 && let Some(mut grid) = ui.grid_mut(id)
             {
@@ -556,9 +580,13 @@ fn fit_width(available: f32) -> f32 {
     available.max(7.0 * DAY_WIDTH + 6.0 * CELL_GAP)
 }
 
-fn grid_width(ui: &Ui) -> f32 {
+fn grid_width(ui: &Ui, page: bool) -> f32 {
     let window = ui.window_size().x();
-    fit_width(window - super::rail_width(window) - 2.0 * PAGE_INSET - 24.0)
+    let mut sides = 2.0 * super::chrome::page_inset(window);
+    if !page {
+        sides += 2.0 * PAGE_INSET;
+    }
+    fit_width(window - super::rail_width(window) - sides)
 }
 
 fn month_weeks(first: NaiveDate, end: NaiveDate) -> u64 {

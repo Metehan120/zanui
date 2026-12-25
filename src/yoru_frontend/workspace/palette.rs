@@ -134,21 +134,36 @@ fn field(ui: &mut Ui, cx: &Context, name: &'static str, color: [u8; 4]) -> Field
 /// Applies the picked color at once, as every applied color draws the page again.
 fn pick(ui: &mut Ui, cx: &Context, anchor: Area, name: &str, field: Field) {
     let color = parse_color(&field.input.text()).unwrap_or([0, 0, 0, 255]);
+    let [r, g, b, alpha] = color;
+    pick_color(ui, cx, anchor, name, [r, g, b], move |ui, [r, g, b]| {
+        // The picker has no opacity. Keep what the field says.
+        let color = [r, g, b, alpha];
+        field.input.set_text(ui, &format_color(color));
+        set_swatch(ui, field.swatch, color);
+    });
+}
+
+/// Asks for a color beside `anchor` and gives it to `done` once it is confirmed.
+pub(super) fn pick_color(
+    ui: &mut Ui,
+    cx: &Context,
+    anchor: Area,
+    name: &str,
+    color: [u8; 3],
+    mut done: impl FnMut(&mut Ui, [u8; 3]) + 'static,
+) {
+    let [r, g, b] = color;
     let dialog = cx.modals.show(ui, Some(anchor), name, 400.0);
     let picked = Rc::new(Cell::new(color));
     let draft = picked.clone();
     dialog.body.add(ui, |ui| {
         ColorPicker::new(dialog.field_width)
-            .value(theme::rgba([color[0], color[1], color[2], 255]))
+            .value(theme::rgba([r, g, b, 255]))
             .style(ColorPickerStyle {
                 input: theme::input_style(),
                 ..ColorPickerStyle::default()
             })
-            .on_change(move |_, next| {
-                let [r, g, b] = bytes(next);
-                // The picker has no opacity. Keep what the field says.
-                draft.set([r, g, b, color[3]]);
-            })
+            .on_change(move |_, next| draft.set(bytes(next)))
             .build(ui);
     });
     ui.child_of(dialog.footer, |ui| {
@@ -157,8 +172,7 @@ fn pick(ui: &mut Ui, cx: &Context, anchor: Area, name: &str, field: Field) {
             modal::primary(tr("apply_changes"), 140.0)
                 .on_click(move |ui| {
                     host.close(ui);
-                    field.input.set_text(ui, &format_color(picked.get()));
-                    set_swatch(ui, field.swatch, picked.get());
+                    done(ui, picked.get());
                 })
                 .build(ui);
             let host = cx.modals.clone();

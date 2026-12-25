@@ -4,7 +4,7 @@ use crate::yoru_frontend::{
     catalog::styled_text_block,
     chrome, column, drag_scroll,
     i18n::tr,
-    rail_width,
+    page, rail_width,
     workspace::{LIBRARY_IO, library::Shelf, settings, storage_task, sync},
 };
 use yoru::{
@@ -16,9 +16,9 @@ use yoru::{
 };
 use zanui::backend::{cache::storage::now, community::Viewer};
 
-const GAP: f32 = 12.0;
+const GAP: f32 = page::GAP;
 const WIDE: f32 = 680.0;
-const INSET: f32 = 14.0;
+const INSET: f32 = page::GAP;
 const AVATAR: f32 = 88.0;
 const OVERLAP: f32 = 32.0;
 
@@ -47,6 +47,17 @@ pub(super) fn connected(ui: &mut Ui, screen: &Screen, profile: &super::operation
                 });
                 summary(ui, tr("signing_out_keeps_your_local_library_and"));
                 screen.forget_button(ui);
+            });
+            preference_panel(ui, "", tr("how_list_sync_works"), |ui| {
+                for line in [
+                    "sync_uploads_pending_edits_then_pulls_your",
+                    "pull_merges_both_anilist_anime_and_manga",
+                    "account_view_favorites_stay_on_this_device_and_are",
+                    "exclude_from_sync_in_an_entry_s",
+                    "removing_a_title_is_local_only_normal",
+                ] {
+                    summary(ui, tr(line));
+                }
             });
         },
     );
@@ -297,16 +308,6 @@ fn sync_card(ui: &mut Ui, screen: &Screen, owner: u32) {
                 ui.child_of(notice, |ui| summary(ui, &message));
             });
         });
-        styled_text_block(ui, tr("how_list_sync_works"), 14.0, |text| text.bold());
-        for line in [
-            "sync_uploads_pending_edits_then_pulls_your",
-            "pull_merges_both_anilist_anime_and_manga",
-            "account_view_favorites_stay_on_this_device_and_are",
-            "exclude_from_sync_in_an_entry_s",
-            "removing_a_title_is_local_only_normal",
-        ] {
-            summary(ui, tr(line));
-        }
     });
 }
 
@@ -546,7 +547,7 @@ fn banner_height(width: f32) -> f32 {
 
 fn on_width(ui: &mut Ui, scope: NodeId, mut update: impl FnMut(&mut Ui, f32) + 'static) {
     let mut last = page_width(ui);
-    ui.on_update(scope, move |ui: &mut _, _| {
+    crate::yoru_frontend::page::watch(ui, scope, move |ui: &mut _, _| {
         let width = page_width(ui);
         if width != last {
             last = width;
@@ -564,7 +565,7 @@ mod tests {
         assert!(matches!(axis(679.0), Axis::Vertical));
         assert_eq!(left_width(679.0, 0.65), Size::Fill);
         assert!(matches!(axis(680.0), Axis::Horizontal));
-        assert_eq!(left_width(812.0, 0.65), Size::Px(520.0));
+        assert_eq!(left_width(816.0, 0.65), Size::Px(520.0));
         assert_eq!(banner_height(280.0), 72.0);
         assert_eq!(banner_height(1024.0), 140.0);
     }

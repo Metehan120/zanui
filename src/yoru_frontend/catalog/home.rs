@@ -27,7 +27,7 @@ use super::{
 use crate::yoru_frontend::{
     CLEAR, calendar,
     jumps::{Anchor, Jump, Sections},
-    modal, motion, rail_width, theme, topbar,
+    modal, motion, page, rail_width, theme, topbar,
 };
 
 use super::cards::shelf_width;
@@ -37,13 +37,13 @@ const SPOTLIGHT_LIMIT: usize = 5;
 const SLIDE_INTERVAL: Duration = Duration::from_secs(8);
 const SLIDE_MOTION: Duration = Duration::from_millis(400);
 const SHELF_MOTION: Duration = Duration::from_millis(220);
-const HOME_TOP: f32 = 24.0;
-const HOME_BOTTOM: f32 = 28.0;
+/// The gap between the parts of a `slot`.
+pub(super) const SLOT_GAP: f32 = 8.0;
+/// The narrowest and widest cover in the spotlight.
+const COVER: (f32, f32) = (146.0, 180.0);
 const CALENDAR_HEIGHT: f32 = 860.0;
-const ARROW_GAP: f32 = 16.0;
 /// Enough to fill the row of a 4K window; the rest is clipped.
 const PLACEHOLDERS: usize = 20;
-const SECTION_GAP: f32 = 52.0;
 
 pub(in crate::yoru_frontend) struct HomeState {
     media: MediaKind,
@@ -151,11 +151,17 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
         }
         let artwork = (glass && artwork)
             .then(|| ui.frame(Frame::new(Size::Fill, Size::Fill, CLEAR).clip(true)));
+        let first = cx.settings.borrow().home_layout.visible().next();
         let scroll = ScrollArea::new(Size::Fill, Size::Fill)
             .padding(Padding {
-                top: HOME_TOP,
+                // The library brings its own space, also at the top.
+                top: if first == Some(HomeSection::Continue) {
+                    0.0
+                } else {
+                    page::TOP
+                },
                 right: pad,
-                bottom: HOME_BOTTOM,
+                bottom: page::BOTTOM,
                 left: pad,
             })
             .gap(0.0)
@@ -289,19 +295,14 @@ fn feed(kind: MediaKind, order: browser::Order, include_adult: bool) -> PageTarg
     PageTarget::Media(browser::Criteria::feed(kind, order, include_adult))
 }
 
-/// The library and recommendation sections stay empty without titles, so they bring part of the
-/// space around them.
+/// The library and recommendation sections stay empty without titles, so the library brings the
+/// space above it and the recommendations the space below.
 fn section_gap(above: HomeSection, below: HomeSection) -> f32 {
-    let brought = match (above, below) {
-        (HomeSection::Recommended, HomeSection::Continue) => 52.0,
-        (_, HomeSection::Continue) => home_library::SPACE_ABOVE,
-        (HomeSection::Recommended, _) => 28.0,
-        _ => 0.0,
-    };
-    if (above, below) == (HomeSection::Spotlight, HomeSection::Continue) {
-        0.0
-    } else {
-        SECTION_GAP - brought
+    match (above, below) {
+        (_, HomeSection::Continue) | (HomeSection::Recommended, _) => 0.0,
+        // An empty slot for the queue follows the cards.
+        (HomeSection::Continue, _) => page::SECTION - SLOT_GAP,
+        _ => page::SECTION,
     }
 }
 
@@ -371,7 +372,7 @@ fn load_library(
                     }
                     if let Some(node) = activity.map(|(node, _)| node).or(recommendations) {
                         replace(ui, node, |ui| {
-                            space(ui, 24.0);
+                            space(ui, home_library::SPACE_ABOVE);
                             wrapped(
                                 ui,
                                 &tr("home_library_load_failed")
@@ -386,7 +387,7 @@ fn load_library(
     reload(ui);
     let follow = reload.clone();
     let mut edits = crate::yoru_frontend::workspace::card::edits();
-    ui.on_update(request, move |ui, _| {
+    crate::yoru_frontend::page::watch(ui, request, move |ui, _| {
         if edits != crate::yoru_frontend::workspace::card::edits() {
             edits = crate::yoru_frontend::workspace::card::edits();
             follow(ui);
@@ -410,9 +411,9 @@ fn mount_calendar(ui: &mut Ui, cx: &Context, scroll: NodeId, anchor: Anchor) -> 
         }) else {
             return;
         };
-        if anchor.offset(ui).is_some_and(|top| top + HOME_TOP < end) {
+        if anchor.offset(ui).is_some_and(|top| top + page::TOP < end) {
             mounted = true;
-            calendar::mount(ui, &cx, node);
+            calendar::mount(ui, &cx, node, false);
         }
     });
     month
@@ -503,10 +504,12 @@ impl Shelf {
     ) -> Self {
         let mut arrows = None;
         ui.stack(
-            StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .align(Align::Center)
+                .gap(8.0),
             |ui| {
                 ui.stack(
-                    StackLayout::vertical(Size::Fill, Size::Auto).gap(6.0),
+                    StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
                     |ui| {
                         section_title(ui, title, Size::Fill);
                         theme::text(subtitle)
@@ -517,10 +520,7 @@ impl Shelf {
                             .build(ui);
                     },
                 );
-                arrows = Some([
-                    shelf_button(ui, Icon::ChevronLeft),
-                    shelf_button(ui, Icon::ChevronRight),
-                ]);
+                arrows = Some(self::arrows(ui));
                 let cx = cx.clone();
                 let mut view_all = view_all;
                 Button::new(tr("view_all"), 70.0, 36.0)
@@ -529,7 +529,7 @@ impl Shelf {
                     .build(ui);
             },
         );
-        space(ui, 18.0);
+        space(ui, page::GAP);
         let fades = !cx.settings.borrow().glass_home_page;
         let rail = Rail::mount(
             ui,
@@ -553,60 +553,14 @@ impl Shelf {
             offset_key,
             spotlight: None,
         };
-        let [previous, next] = arrows.expect("shelf header was mounted");
-        let movement = Rc::new(Cell::new(None));
-        for (button, direction) in [(previous, -1.0), (next, 1.0)] {
-            let settings = cx.settings.clone();
-            let movement = movement.clone();
-            let rail = rail.clone();
-            button.set_on_click(ui, move |ui| {
-                if let Some(g) = rail.metrics(ui) {
-                    let offset = g.offset;
-                    let x = page_scroll(offset, g.width, g.extent, direction);
-                    if x == offset {
-                        return;
-                    }
-                    if let Some(id) = movement.take() {
-                        ui.cancel(id);
-                    }
-                    if settings.borrow().motion == MotionPreference::Reduced {
-                        scroll.scroll_to(ui, Vec2::new(x, 0.0));
-                        return;
-                    }
-                    let movement = movement.clone();
-                    let settings = settings.clone();
-                    let mut last = offset;
-                    let task = ui.animate(scroll.root, SHELF_MOTION, Ease::Out, {
-                        let movement = movement.clone();
-                        let rail = rail.clone();
-                        move |ui, _, t| {
-                            // A wheel/drag or resized viewport takes precedence over the animation.
-                            if rail.is_panning() || (scroll.scroll(ui).x() - last).abs() > 1.0 {
-                                if let Some(id) = movement.take() {
-                                    ui.cancel(id);
-                                }
-                                return;
-                            }
-                            let t = if settings.borrow().motion == MotionPreference::Reduced {
-                                1.0
-                            } else {
-                                t
-                            };
-                            last = offset + (x - offset) * t;
-                            scroll.scroll_to(ui, Vec2::new(last, 0.0));
-                            if t >= 1.0 {
-                                if let Some(id) = movement.take() {
-                                    ui.cancel(id);
-                                }
-                            }
-                        }
-                    });
-                    movement.set(Some(task));
-                }
-            });
-        }
+        let mut arrows = follow(
+            ui,
+            cx,
+            &rail,
+            arrows.expect("shelf header was mounted"),
+            shelf_width() + POSTER_GAP,
+        );
         let current = shelf.clone();
-        let mut last = (false, false);
         ui.on_update(scroll.root, move |ui, _| {
             let metrics = rail.metrics(ui);
             if let Some(g) = metrics
@@ -615,24 +569,7 @@ impl Shelf {
             {
                 current.cx.home.borrow_mut().offsets[offset_key.0][offset_key.1] = g.offset;
             }
-            let loaded = current.loaded_at.get().is_some();
-            let state = metrics.filter(|_| loaded).map_or((false, false), |g| {
-                (g.offset > 1.0, g.offset < g.max_offset() - 1.0)
-            });
-            if state != last {
-                for (button, enabled) in [(previous, state.0), (next, state.1)] {
-                    button.set_style(ui, arrow_style(enabled));
-                    button.change_cursor(
-                        ui,
-                        if enabled {
-                            Cursor::Click
-                        } else {
-                            Cursor::Normal
-                        },
-                    );
-                }
-                last = state;
-            }
+            arrows(ui, current.loaded_at.get().is_some());
             if metrics.is_some_and(|g| g.near_end())
                 && !current.busy.get()
                 && !current.cx.modals.is_open()
@@ -834,8 +771,99 @@ fn shelf_title_visible(page: &AnimePage, adult: bool) -> bool {
     (adult || page.is_adult != Some(true)) && media_id(page.id).is_some()
 }
 
-fn page_scroll(offset: f32, viewport: f32, extent: f32, direction: f32) -> f32 {
-    let step = shelf_width() + ARROW_GAP;
+/// The two buttons that move a row of cards.
+pub(super) fn arrows(ui: &mut Ui) -> [ButtonHandle; 2] {
+    [Icon::ChevronLeft, Icon::ChevronRight].map(|icon| shelf_button(ui, icon))
+}
+
+/// Lets the arrows move this rail, `step` being a card and the gap after it. The returned
+/// function shows which way there is more, and is to be called on every update.
+pub(super) fn follow(
+    ui: &mut Ui,
+    cx: &Context,
+    rail: &Rail,
+    [previous, next]: [ButtonHandle; 2],
+    step: f32,
+) -> impl FnMut(&mut Ui, bool) + 'static {
+    let scroll = rail.viewport;
+    let movement = Rc::new(Cell::new(None));
+    for (button, direction) in [(previous, -1.0), (next, 1.0)] {
+        let settings = cx.settings.clone();
+        let movement = movement.clone();
+        let rail = rail.clone();
+        button.set_on_click(ui, move |ui| {
+            if let Some(g) = rail.metrics(ui) {
+                let offset = g.offset;
+                let x = page_scroll(offset, g.width, g.extent, step, direction);
+                if x == offset {
+                    return;
+                }
+                if let Some(id) = movement.take() {
+                    ui.cancel(id);
+                }
+                if settings.borrow().motion == MotionPreference::Reduced {
+                    scroll.scroll_to(ui, Vec2::new(x, 0.0));
+                    return;
+                }
+                let movement = movement.clone();
+                let settings = settings.clone();
+                let mut last = offset;
+                let task = ui.animate(scroll.root, SHELF_MOTION, Ease::Out, {
+                    let movement = movement.clone();
+                    let rail = rail.clone();
+                    move |ui, _, t| {
+                        // A wheel/drag or resized viewport takes precedence over the animation.
+                        if rail.is_panning() || (scroll.scroll(ui).x() - last).abs() > 1.0 {
+                            if let Some(id) = movement.take() {
+                                ui.cancel(id);
+                            }
+                            return;
+                        }
+                        let t = if settings.borrow().motion == MotionPreference::Reduced {
+                            1.0
+                        } else {
+                            t
+                        };
+                        last = offset + (x - offset) * t;
+                        scroll.scroll_to(ui, Vec2::new(last, 0.0));
+                        if t >= 1.0 {
+                            if let Some(id) = movement.take() {
+                                ui.cancel(id);
+                            }
+                        }
+                    }
+                });
+                movement.set(Some(task));
+            }
+        });
+    }
+    let rail = rail.clone();
+    let mut last = None;
+    move |ui, loaded| {
+        let state = rail
+            .metrics(ui)
+            .filter(|_| loaded)
+            .map_or((false, false), |g| {
+                (g.offset > 1.0, g.offset < g.max_offset() - 1.0)
+            });
+        if last.replace(state) == Some(state) {
+            return;
+        }
+        for (button, enabled) in [(previous, state.0), (next, state.1)] {
+            button.set_style(ui, arrow_style(enabled));
+            button.change_cursor(
+                ui,
+                if enabled {
+                    Cursor::Click
+                } else {
+                    Cursor::Normal
+                },
+            );
+        }
+    }
+}
+
+fn page_scroll(offset: f32, viewport: f32, extent: f32, step: f32, direction: f32) -> f32 {
     let cards = (viewport / step).floor().max(1.0);
     (offset + cards * step * direction).clamp(0.0, (extent - viewport).max(0.0))
 }
@@ -1018,7 +1046,7 @@ impl Spotlight {
         let Some(view) = ui.frame_mut(self.scroll).map(|frame| frame.geometry) else {
             return false;
         };
-        view.scroll.y() < hero.size.y() + HOME_TOP
+        view.scroll.y() < hero.size.y() + page::TOP
             && hero.size.y() > 0.0
             && !home
                 .pointer
@@ -1050,10 +1078,11 @@ impl Spotlight {
             replace(ui, self.root, |ui| welcome(ui, &self.cx, self.media));
             return;
         };
-        let width = (home_width(ui.window_size().x()) - 34.0).max(1.0);
-        let cover = (width * 0.20).clamp(120.0, 160.0);
+        let width = (home_width(ui.window_size().x()) - 2.0 * page::GAP).max(1.0);
+        // Until the text beside it is laid out and gives its height.
+        let cover = COVER.0;
         let wide = width >= 560.0;
-        let available = if wide { width - cover - 20.0 } else { width };
+        let available = if wide { width - COVER.1 - 20.0 } else { width };
         let copy_width = available.min(920.0);
         let direction =
             direction.filter(|_| self.cx.settings.borrow().motion != MotionPreference::Reduced);
@@ -1061,9 +1090,10 @@ impl Spotlight {
         replace(ui, self.root, |ui| {
             ui.stack(
                 StackLayout::horizontal(Size::Fill, Size::Auto)
-                    .padding(17.0)
+                    .padding(page::GAP)
                     .gap(20.0),
                 |ui| {
+                    let mut picture = None;
                     if wide {
                         let art_slot =
                             ui.frame(Frame::new(Size::Px(cover), Size::Px(cover * 1.42), CLEAR));
@@ -1074,6 +1104,7 @@ impl Spotlight {
                                 frame.style.border = 1.0;
                                 frame.style.border_color = theme::border();
                             }
+                            picture = Some((art_slot, art));
                             motion::poster_hover(ui, art, &self.cx.settings);
                             if let Some(id) = media_id(page.id) {
                                 open_on_click(ui, art, &self.cx, id);
@@ -1083,7 +1114,7 @@ impl Spotlight {
                             }
                         });
                     }
-                    ui.stack(
+                    let text = ui.stack(
                         StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
                         |ui| {
                             self.header(ui, available, state.active, state.items.len());
@@ -1102,6 +1133,26 @@ impl Spotlight {
                             });
                         },
                     );
+                    let Some((art_slot, art)) = picture else {
+                        return;
+                    };
+                    let mut last = 0.0;
+                    page::watch(ui, text, move |ui, text| {
+                        let Some(height) = ui.wanted_size(text).map(|size| size.y()) else {
+                            return;
+                        };
+                        if height < 1.0 || (height - last).abs() < 0.5 {
+                            return;
+                        }
+                        last = height;
+                        let width = (height / 1.42).clamp(COVER.0, COVER.1);
+                        for node in [art_slot, art] {
+                            if let Some(mut frame) = ui.frame_mut(node) {
+                                frame.geometry.width = Size::Px(width);
+                                frame.geometry.height = Size::Px(height);
+                            }
+                        }
+                    });
                 },
             );
         });
@@ -1220,7 +1271,7 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
         .max_lines(2)
         .selectable(false)
         .build(ui);
-    space(ui, 12.0);
+    space(ui, 8.0);
     ui.stack(
         StackLayout::horizontal(Size::Fill, Size::Px(32.0))
             .gap(20.0)
@@ -1264,7 +1315,7 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
             label(ui, &meta.join("  ·  "));
         },
     );
-    space(ui, 14.0);
+    space(ui, 10.0);
     let summary = detail::description(&page.description);
     let summary = if summary.is_empty() {
         tr("a_new_world_is_waiting_find_your")
@@ -1278,7 +1329,7 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
         .selectable(false)
         .build(ui);
     if let Some(id) = media_id(page.id) {
-        space(ui, 14.0);
+        space(ui, 10.0);
         let cx = cx.clone();
         modal::primary(
             &format!(
@@ -1298,36 +1349,30 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
 
 fn welcome(ui: &mut Ui, cx: &Context, media: MediaKind) {
     ui.stack(
-        StackLayout::vertical(Size::Fill, Size::Auto).padding(29.0),
+        StackLayout::vertical(Size::Fill, Size::Auto).padding(24.0),
         |ui| {
             eyebrow(ui, tr("welcome_to_your_next_obsession"));
             space(ui, 14.0);
             theme::text(tr("great_stories_start_here"))
-                .font_size(36.0)
+                .font_size(28.0)
+                .bold()
                 .selectable(false)
                 .build(ui);
             space(ui, 8.0);
             label(ui, tr("discover_what_s_trending_find_an_old"));
-            space(ui, 20.0);
+            space(ui, 16.0);
             let cx = cx.clone();
             modal::primary(tr("explore_the_catalog"), 162.0)
                 .on_click(move |ui| {
                     browser::open_discover(ui, &cx, media, browser::Order::Trending)
                 })
                 .build(ui);
-            space(ui, 10.0);
         },
     );
 }
 
 pub(super) fn section_title(ui: &mut Ui, text: &str, width: Size) {
-    theme::text(text)
-        .font_size(23.0)
-        .width(width)
-        .max_lines(1)
-        .ellipsis()
-        .selectable(false)
-        .build(ui);
+    page::section(ui, text, width);
 }
 
 fn spotlight_panel(cx: &Context) -> Frame {
@@ -1396,9 +1441,9 @@ mod tests {
 
     #[test]
     fn shelf_arrows_move_whole_cards_and_clamp_at_either_end() {
-        assert_eq!(page_scroll(0.0, 620.0, 2000.0, 1.0), 612.0);
-        assert_eq!(page_scroll(1300.0, 620.0, 2000.0, 1.0), 1380.0);
-        assert_eq!(page_scroll(10.0, 620.0, 2000.0, -1.0), 0.0);
-        assert_eq!(page_scroll(0.0, 620.0, 200.0, 1.0), 0.0);
+        assert_eq!(page_scroll(0.0, 620.0, 2000.0, 204.0, 1.0), 612.0);
+        assert_eq!(page_scroll(1300.0, 620.0, 2000.0, 204.0, 1.0), 1380.0);
+        assert_eq!(page_scroll(10.0, 620.0, 2000.0, 204.0, -1.0), 0.0);
+        assert_eq!(page_scroll(0.0, 620.0, 200.0, 204.0, 1.0), 0.0);
     }
 }

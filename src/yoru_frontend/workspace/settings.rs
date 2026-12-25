@@ -1,6 +1,6 @@
 use super::{
     Context, FIELD_WIDTH,
-    palette::{palette_fields, palette_focused, read_palette},
+    palette::{palette_fields, palette_focused, pick_color, read_palette},
     row,
 };
 use crate::yoru_frontend::{
@@ -432,7 +432,7 @@ fn mount_panes(
                         setting_row(ui, tr("accent_color"), tr("accent_color_hint"), |ui| {
                             // Custom colors have an accent of their own.
                             let current = (!initial.custom_theme).then_some(initial.look.accent);
-                            accent_dots(ui, current, initial.theme_mode)
+                            accent_dots(ui, cx, current, &initial)
                         });
                     divider(ui);
                     let fonts_context = cx.clone();
@@ -813,13 +813,15 @@ fn mount_panes(
             );
             let context = cx.clone();
             let mut accent = initial.look.accent;
+            let mut custom_accent = initial.look.custom_accent;
             let mut baseline = initial;
             let mut status = String::new();
             let mut failed: Option<(Settings, String)> = None;
             let watcher = empty_frame(ui);
             ui.on_update(watcher, move |ui, _| {
-                if let Some(picked) = picked_accent.take() {
+                if let Some((picked, color)) = picked_accent.take() {
                     accent = picked;
+                    custom_accent = color.or(custom_accent);
                     // Custom colors would hide it, as they would a theme.
                     if custom.is_on() {
                         custom.set_on(ui, false);
@@ -873,6 +875,7 @@ fn mount_panes(
                     ),
                     look: Look {
                         accent,
+                        custom_accent,
                         artwork_accent: artwork_accent.is_on(),
                         corners: selected(
                             &corners,
@@ -1284,14 +1287,25 @@ fn switch_row(ui: &mut Ui, title: &str, description: &str, on: bool) -> ToggleHa
 
 const DOT: f32 = 24.0;
 
-/// A color to click for each preset. Returns the last click, for the caller to take.
-fn accent_dots(ui: &mut Ui, current: Option<Accent>, mode: ThemeMode) -> Rc<Cell<Option<Accent>>> {
+/// An accent that was clicked, with its color if it is not a preset.
+type PickedAccent = (Accent, Option<[u8; 3]>);
+
+/// A color to click for each preset, and one to pick. Returns the last click, for the caller to take.
+fn accent_dots(
+    ui: &mut Ui,
+    cx: &Context,
+    current: Option<Accent>,
+    settings: &Settings,
+) -> Rc<Cell<Option<PickedAccent>>> {
     let picked = Rc::new(Cell::new(None));
     ui.stack(
-        StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
+        StackLayout::horizontal(Size::Fill, Size::Auto).gap(5.0),
         |ui| {
+            let own = settings.look.custom_accent;
             for &accent in Accent::ALL {
-                let color = theme::accent_color(accent).unwrap_or_else(|| theme::own_accent(mode));
+                let color = theme::accent_color(accent, own)
+                    .unwrap_or_else(|| theme::own_accent(settings.theme_mode));
+                let unset = accent == Accent::Custom && own.is_none();
                 let chosen = current == Some(accent);
                 let ring = if chosen { theme::foreground() } else { CLEAR };
                 let mut frame = Frame::new(Size::Px(DOT), Size::Px(DOT), CLEAR)
@@ -1304,9 +1318,27 @@ fn accent_dots(ui: &mut Ui, current: Option<Accent>, mode: ThemeMode) -> Rc<Cell
                     frame.set_on_leave(|_, (mut style, _)| style.border_color = CLEAR);
                 }
                 let picked = picked.clone();
-                frame.set_on_click(move |_, _| picked.set(Some(accent)));
+                let cx = cx.clone();
+                frame.set_on_click(move |ui, (_, geometry)| {
+                    if accent != Accent::Custom {
+                        return picked.set(Some((accent, None)));
+                    }
+                    let [r, g, b, _] = color;
+                    let picked = picked.clone();
+                    let title = tr("accent_custom");
+                    let anchor = geometry.area();
+                    pick_color(ui, &cx, anchor, title, [r, g, b], move |_, color| {
+                        picked.set(Some((accent, Some(color))));
+                    });
+                });
                 let dot = ui.frame(frame);
                 ui.child_of(dot, |ui| {
+                    if unset {
+                        theme::icon(Icon::Plus, 16.0, theme::muted())
+                            .at(Vec2::splat(4.0))
+                            .build(ui);
+                        return;
+                    }
                     let size = DOT - 8.0;
                     ui.frame(
                         Frame::new(Size::Px(size), Size::Px(size), theme::rgba(color))
@@ -1331,6 +1363,7 @@ fn accent_name(accent: Accent) -> &'static str {
         Accent::Orange => "accent_orange",
         Accent::Yellow => "accent_yellow",
         Accent::Green => "accent_green",
+        Accent::Custom => "accent_custom",
     }
 }
 
@@ -1416,6 +1449,7 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
     }
     update_look!(
         accent,
+        custom_accent,
         artwork_accent,
         corners,
         font,

@@ -224,7 +224,7 @@ impl Screen {
                     let watch = notice_text(ui);
                     let screen = self.clone();
                     let notice = notice.to_owned();
-                    ui.on_update(watch, move |ui, _| {
+                    crate::yoru_frontend::page::watch(ui, watch, move |ui, _| {
                         if let Some(current) = operation::current()
                             && !Arc::ptr_eq(&profile.viewer, &current.viewer)
                         {

@@ -2,7 +2,8 @@ use crate::yoru_frontend::i18n::tr;
 use yoru::Ui;
 
 use super::{
-    BrowserState, Context, Criteria, MediaKind, Mode, Route, SEASONS, SORTS, STATUSES, formats,
+    BrowserState, Context, Criteria, MediaKind, Mode, SEASONS, SORTS, STATUSES, formats,
+    show_search,
 };
 
 const HISTORY_LIMIT: usize = 8;
@@ -82,7 +83,8 @@ fn option_label<T: PartialEq>(
 
 pub(in crate::yoru_frontend) fn recent_searches(cx: &Context) -> Vec<Criteria> {
     let allow_adult = cx.settings.borrow().enable_hentai;
-    cx.browser.state(Mode::Search)
+    cx.browser
+        .state(Mode::Search)
         .borrow()
         .recent
         .iter()
@@ -97,19 +99,16 @@ pub(in crate::yoru_frontend) fn clear_history(cx: &Context) {
     cx.browser.state(Mode::Search).borrow_mut().recent.clear();
 }
 
+/// Searches again with the title and filters of an earlier search.
 pub(in crate::yoru_frontend) fn restore_search(ui: &mut Ui, cx: &Context, mut criteria: Criteria) {
     criteria.normalize_adult(cx.settings.borrow().enable_hentai);
-    let already_searching = cx.navigation.borrow().current() == Route::Search;
     {
         let state = cx.browser.state(Mode::Search);
         let mut state = state.borrow_mut();
         state.set_draft(criteria);
-        state.restore_requested = already_searching;
+        state.apply_search(cx.settings.borrow().enable_hentai);
     }
-    ui.blur();
-    if !already_searching {
-        cx.navigate(ui, Route::Search);
-    }
+    show_search(ui, cx);
 }
 
 #[cfg(test)]
