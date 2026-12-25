@@ -71,6 +71,10 @@ Track episodes, chapters, volumes, scores, and notes. Organize titles into custo
 
 Link image folders or CBZ/ZIP archives to chapters and resume at the page you left off. Read one page at a time or use a continuous **Webtoon** layout. Online reading uses the same reader with provider plugins you install and approve.
 
+| Reader · Light theme | Reader · Dark theme |
+| :---: | :---: |
+| ![The manga reader with its side panel in the light theme, showing a made-up manga](docs/screenshots/reader.webp) | ![The same reader page in the dark theme](docs/screenshots/reader-dark.webp) |
+
 ### Make it yours
 
 Follow your system theme, choose light or dark, or build a custom palette. Change the interface scale, reduce motion, rebind shortcuts, and switch between English, Türkçe, and 日本語 without restarting.

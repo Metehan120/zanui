@@ -103,9 +103,9 @@ main > .yours { max-width: none; margin-top: clamp(3.5rem, 8vw, 6.5rem); padding
 
 .lead { display: grid; grid-template-columns: 1fr 1.9fr; gap: 1rem clamp(1.5rem, 4vw, 4rem); margin-bottom: 2.6rem; }
 .lead p { font-size: 1.15rem; color: var(--soft); margin: 0; }
-.changes { display: grid; grid-template-columns: 1fr 1fr; gap: 2.8rem clamp(2rem, 6vw, 6rem); }
-.changes ul { margin: .7rem 0 0; padding: 0; list-style: none; }
-.changes li { padding: .6rem 0; border-top: 1px solid var(--line); color: var(--soft); text-wrap: pretty; }
+.changes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.6rem clamp(1.5rem, 4vw, 4rem); }
+.changes ul { margin: .5rem 0 0; padding: 0; list-style: none; }
+.changes li { padding: .2rem 0; color: var(--soft); text-wrap: pretty; }
 
 .build { display: grid; grid-template-columns: 1fr 1.3fr; gap: 1.5rem clamp(1.5rem, 4vw, 4rem); align-items: start; }
 .build h2 { margin-bottom: 1rem; }

@@ -10,6 +10,7 @@ const alts = {
   filters: 'Filters open over the Discover results',
   characters: 'A grid of popular characters',
   calendar: 'Airing Calendar, with a month of episodes over their artwork',
+  reader: 'The manga reader, with its controls in a panel beside the page',
   settings: 'Appearance settings, with theme, accent color and font',
 };
 let chosenTheme = null;
