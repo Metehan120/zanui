@@ -237,7 +237,7 @@ impl Screen {
             self.results(ui, &results);
             let screen = self.clone();
             let mut last_width = width;
-            crate::yoru_frontend::page::watch(ui, results.root, move |ui: &mut _, _| {
+            ui.on_update(results.root, move |ui: &mut _, _| {
                 let width = page_width(ui);
                 if width != last_width {
                     let moved = (width >= ONE_ROW) != (last_width >= ONE_ROW);
@@ -326,7 +326,7 @@ impl Screen {
         };
         let mut width = page_width(ui);
         draw(ui, width);
-        crate::yoru_frontend::page::watch(ui, root, move |ui: &mut _, _| {
+        ui.on_update(root, move |ui: &mut _, _| {
             let next = page_width(ui);
             if next != width {
                 width = next;

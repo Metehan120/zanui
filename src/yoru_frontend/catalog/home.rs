@@ -387,7 +387,7 @@ fn load_library(
     reload(ui);
     let follow = reload.clone();
     let mut edits = crate::yoru_frontend::workspace::card::edits();
-    crate::yoru_frontend::page::watch(ui, request, move |ui, _| {
+    ui.on_update(request, move |ui, _| {
         if edits != crate::yoru_frontend::workspace::card::edits() {
             edits = crate::yoru_frontend::workspace::card::edits();
             follow(ui);
@@ -1137,7 +1137,7 @@ impl Spotlight {
                         return;
                     };
                     let mut last = 0.0;
-                    page::watch(ui, text, move |ui, text| {
+                    ui.on_update(text, move |ui, text| {
                         let Some(height) = ui.wanted_size(text).map(|size| size.y()) else {
                             return;
                         };

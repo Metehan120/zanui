@@ -1,7 +1,5 @@
 //! The sizes and parts that all pages share, so that they line up with each other.
 
-use std::{cell::Cell, rc::Rc};
-
 use yoru::{
     NodeId, Ui,
     layout::{Align, Padding, StackLayout},
@@ -47,22 +45,9 @@ pub(super) fn set_about(ui: &mut Ui, line: NodeId, about: &str) {
     });
 }
 
-/// `Ui::on_update` for nodes of any kind. Yoru's own does nothing on stacks and grids.
-pub(super) fn watch(ui: &mut Ui, node: NodeId, mut update: impl FnMut(&mut Ui, NodeId) + 'static) {
-    let hook = Rc::new(Cell::new(None));
-    let own = hook.clone();
-    hook.set(Some(ui.add_on_draw(move |ui| {
-        if ui.root_of(node).is_some() {
-            update(ui, node);
-        } else if let Some(id) = own.take() {
-            ui.remove_on_draw(id);
-        }
-    })));
-}
-
 /// Keeps the sides of a page's content where the width of the window puts them.
 pub(super) fn follow_inset(ui: &mut Ui, content: NodeId) {
-    watch(ui, content, |ui, content| {
+    ui.on_update(content, |ui, content| {
         let inset = super::chrome::page_inset(ui.window_size().x());
         if let Some(mut content) = ui.stack_mut(content)
             && content.padding.left != inset

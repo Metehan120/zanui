@@ -547,7 +547,7 @@ fn banner_height(width: f32) -> f32 {
 
 fn on_width(ui: &mut Ui, scope: NodeId, mut update: impl FnMut(&mut Ui, f32) + 'static) {
     let mut last = page_width(ui);
-    crate::yoru_frontend::page::watch(ui, scope, move |ui: &mut _, _| {
+    ui.on_update(scope, move |ui: &mut _, _| {
         let width = page_width(ui);
         if width != last {
             last = width;

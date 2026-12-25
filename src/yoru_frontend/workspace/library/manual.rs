@@ -383,7 +383,7 @@ impl Page {
             }
         });
         let mut last = width(ui);
-        crate::yoru_frontend::page::watch(ui, save, move |ui, _| {
+        ui.on_update(save, move |ui, _| {
             let next = width(ui);
             if next != last {
                 last = next;

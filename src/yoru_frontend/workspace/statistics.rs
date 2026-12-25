@@ -81,20 +81,16 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, area: super::ScrollAreaHandle) {
                                             summary(ui, &data, shelf, language, layout);
                                         },
                                     );
-                                    crate::yoru_frontend::page::watch(
-                                        ui,
-                                        dashboard,
-                                        move |ui, node| {
-                                            let next = DashboardLayout::new(page_width(ui));
-                                            if next != layout {
-                                                layout = next;
-                                                ui.clear_children(node);
-                                                ui.child_of(node, |ui| {
-                                                    summary(ui, &data, shelf, language, layout)
-                                                });
-                                            }
-                                        },
-                                    );
+                                    ui.on_update(dashboard, move |ui, node| {
+                                        let next = DashboardLayout::new(page_width(ui));
+                                        if next != layout {
+                                            layout = next;
+                                            ui.clear_children(node);
+                                            ui.child_of(node, |ui| {
+                                                summary(ui, &data, shelf, language, layout)
+                                            });
+                                        }
+                                    });
                                 }
                                 Err(error) => panel(ui, |ui| muted(ui, &error)),
                             }

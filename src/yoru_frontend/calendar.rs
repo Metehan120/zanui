@@ -403,7 +403,7 @@ impl MonthView {
             );
         });
         let viewport_node = viewport.root;
-        crate::yoru_frontend::page::watch(ui, grid, move |ui, id| {
+        ui.on_update(grid, move |ui, id| {
             // Fit the month to the viewport the layout actually gave us.
             let measured = ui
                 .frame_mut(viewport_node)

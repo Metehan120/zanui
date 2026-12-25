@@ -17,7 +17,7 @@ use yoru::{
 use zanui::backend::settings::{MotionPreference, Page, SidebarMode};
 
 use super::{
-    CLEAR, Context, Route, chrome, controls, i18n::tr, label, modal, motion, page, quiet, theme,
+    CLEAR, Context, Route, chrome, controls, i18n::tr, label, modal, motion, quiet, theme,
     workspace,
 };
 
@@ -222,7 +222,7 @@ fn build_narrow(ui: &mut Ui, cx: &Context, full: f32, groups: &Groups, mode: Sid
     // Without room for everything, the icons matter more than the words between them.
     let needed = full_height(groups);
     let mut last = None;
-    page::watch(ui, panel, move |ui, panel| {
+    ui.on_update(panel, move |ui, panel| {
         let Some(height) = ui.frame_mut(panel).map(|panel| panel.geometry.size.y()) else {
             return;
         };

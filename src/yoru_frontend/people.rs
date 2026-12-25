@@ -433,7 +433,7 @@ impl Browser {
             });
             let search = search.expect("toolbar row builds the search field");
             let (field, last) = (search.clone(), Cell::new(0.0_f32));
-            crate::yoru_frontend::page::watch(ui, toolbar, move |ui, _| {
+            ui.on_update(toolbar, move |ui, _| {
                 let width = input_width(ui, !studios);
                 if (width - last.replace(width)).abs() > 0.5 {
                     field.set_width(ui, width);
@@ -924,7 +924,7 @@ impl Browser {
                 },
             );
         });
-        page::watch(ui, body, move |ui, id| {
+        ui.on_update(body, move |ui, id| {
             let wanted = portrait_size(ui);
             if size != wanted
                 && let Some(mut frame) = picture.and_then(|id| ui.frame_mut(id))
