@@ -16,7 +16,7 @@ use yoru::{
 use zanui::backend::settings::Backdrop;
 
 use super::{
-    Active, CLEAR, DirectionHint, Notes, Reader, Request, State,
+    Active, CLEAR, DirectionHint, Land, Notes, Reader, Request, State,
     side::{self, Body},
     theme, tr,
 };
@@ -382,7 +382,7 @@ impl Reader {
         frame.set_on_hover(|_, (mut style, _)| style.border_color = theme::accent());
         frame.set_on_leave(|_, (mut style, _)| style.border_color = theme::border());
         let r = self.clone();
-        frame.set_on_click(move |ui, _| r.step_chapter(ui, true, false));
+        frame.set_on_click(move |ui, _| r.step_chapter(ui, true, Land::Saved));
         let next = ui.frame(frame);
         ui.child_of(next, |ui| {
             ui.stack(
@@ -495,7 +495,7 @@ impl Reader {
             hints.push(DirectionHint {
                 tooltip: self.icon(ui, icon, "", move |r, ui| {
                     let forward = r.forward(right);
-                    r.step_chapter(ui, forward, false);
+                    r.step_chapter(ui, forward, Land::Saved);
                 }),
                 right,
                 chapter: true,

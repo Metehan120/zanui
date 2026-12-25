@@ -10,7 +10,7 @@ use yoru::{
 
 use zanui::backend::settings::{Backdrop, Look};
 
-use super::{CLEAR, DirectionHint, Fit, Reader, theme, tr};
+use super::{CLEAR, DirectionHint, Fit, Land, Reader, theme, tr};
 use crate::yoru_frontend::{
     action_button,
     controls::{Button, ButtonHandle},
@@ -256,7 +256,7 @@ impl Reader {
             hints.push(DirectionHint {
                 tooltip: self.icon(ui, icon, "", move |r, ui| {
                     let forward = r.forward(right);
-                    r.step_chapter(ui, forward, false);
+                    r.step_chapter(ui, forward, Land::Saved);
                 }),
                 right,
                 chapter: true,

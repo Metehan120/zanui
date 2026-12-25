@@ -252,6 +252,17 @@ impl Active {
     }
 }
 
+/// The page a neighbouring chapter opens on.
+#[derive(Clone, Copy)]
+enum Land {
+    /// Reading on, page by page.
+    Start,
+    /// Turning back into it.
+    End,
+    /// Where it was left, for a jump between chapters.
+    Saved,
+}
+
 #[derive(Clone)]
 struct LinkEdit {
     chapter: u32,
@@ -576,7 +587,7 @@ impl Reader {
         });
         self.hinted(ui, title, width, "", move |r, ui| {
             let forward = r.forward(right);
-            r.step_chapter(ui, forward, false)
+            r.step_chapter(ui, forward, Land::Saved)
         })
     }
 
@@ -609,7 +620,7 @@ impl Reader {
         if ui.shift() {
             // A held key must not race through chapters.
             if !event.repeat {
-                self.step_chapter(ui, forward, false);
+                self.step_chapter(ui, forward, Land::Saved);
             }
             return;
         }
@@ -649,7 +660,7 @@ impl Reader {
         if moved {
             self.tick(ui);
         } else if !event.repeat {
-            self.step_chapter(ui, true, false);
+            self.step_chapter(ui, true, Land::Start);
         }
     }
 
@@ -1700,7 +1711,7 @@ impl Reader {
             self.jump_to(ui, next);
             return;
         }
-        self.step_chapter(ui, forward, !forward);
+        self.step_chapter(ui, forward, if forward { Land::Start } else { Land::End });
     }
 
     /// While something stands in for the page, going back returns to it and there is nothing
@@ -1719,8 +1730,8 @@ impl Reader {
         true
     }
 
-    // Moves to the neighbouring chapter; `at_end` lands on its last page.
-    fn step_chapter(&self, ui: &mut Ui, forward: bool, at_end: bool) {
+    // Moves to the neighbouring chapter.
+    fn step_chapter(&self, ui: &mut Ui, forward: bool, land: Land) {
         let active = {
             let s = self.0.borrow();
             if s.source_panel {
@@ -1749,15 +1760,15 @@ impl Reader {
                     .map(|(&chapter, source)| {
                         (
                             chapter,
-                            if at_end {
-                                source.page_count.saturating_sub(1)
-                            } else {
-                                0
+                            match land {
+                                Land::Start => Some(0),
+                                Land::End => Some(source.page_count.saturating_sub(1)),
+                                Land::Saved => None,
                             },
                         )
                     });
                 if let Some((chapter, page)) = next {
-                    self.local_chapter(ui, chapter, Some(page));
+                    self.local_chapter(ui, chapter, page);
                 } else if forward {
                     let gap = {
                         let s = self.0.borrow();
@@ -1774,7 +1785,7 @@ impl Reader {
             }
             Some(Active::Online(release)) => {
                 if let Some(request) = release.adjacent(forward) {
-                    self.online_step(ui, release, request, at_end);
+                    self.online_step(ui, release, request, land);
                 }
             }
             None => {}
@@ -1783,7 +1794,7 @@ impl Reader {
 
     /// Resolves the neighbouring online chapter and opens it straight away when it
     /// only needs image hosts the open chapter was already allowed to use.
-    fn online_step(&self, ui: &mut Ui, current: Release, request: Request, at_end: bool) {
+    fn online_step(&self, ui: &mut Ui, current: Release, request: Request, land: Land) {
         let caption = request.caption();
         self.work(ui, caption, request.run(), move |r, ui, browse| {
             {
@@ -1798,7 +1809,12 @@ impl Reader {
             match browse {
                 Browse::Approve(next) if next.pages.hosts().is_subset(current.pages.hosts()) => {
                     r.0.borrow_mut().browse = next.browse_back.as_deref().cloned();
-                    let page = if at_end { next.pages.len() - 1 } else { 0 };
+                    let last = next.pages.len() - 1;
+                    let page = match land {
+                        Land::Start => 0,
+                        Land::End => last,
+                        Land::Saved => r.0.borrow().saved_page(&next),
+                    };
                     r.set_active(ui, Some(Active::Online(next)), page);
                 }
                 other => {
@@ -2133,18 +2149,19 @@ impl Reader {
                 return;
             }
             s.browse = release.browse_back.as_deref().cloned();
-            s.preferences
-                .online_positions
-                .get(&release.key)
-                .copied()
-                .unwrap_or(0)
-                .min(release.pages.len() - 1)
+            s.saved_page(&release)
         };
         self.set_active(ui, Some(Active::Online(release)), page);
     }
 }
 
 impl State {
+    /// Where an online chapter was left.
+    fn saved_page(&self, release: &Release) -> usize {
+        let saved = self.preferences.online_positions.get(&release.key);
+        saved.copied().unwrap_or(0).min(release.pages.len() - 1)
+    }
+
     fn record(&mut self, page: usize) -> Option<Save> {
         match self.active.as_ref()? {
             Active::Local { chapter, source } => {
