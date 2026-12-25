@@ -1692,5 +1692,6 @@
   "reader_source_linked": "Bağlı bölümler",
   "reader_find_chapter": "Bölüm bul…",
   "reader_find_chapter_hint": "{count} bölüm. Numara veya ad yaz, sonra Enter’a bas.",
-  "reader_go_to_page": "Sayfaya git…"
+  "reader_go_to_page": "Sayfaya git…",
+  "reader_keys": "← → sayfa · Shift+← → bölüm · Boşluk ileri · ↑ ↓ kaydır · H denetimler · F11 tam ekran · Esc geri"
 }

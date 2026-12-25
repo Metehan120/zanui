@@ -1692,5 +1692,6 @@
   "reader_source_linked": "関連付けた章",
   "reader_find_chapter": "章を検索…",
   "reader_find_chapter_hint": "全{count}章。番号または名前を入力して Enter を押してください。",
-  "reader_go_to_page": "ページへ移動…"
+  "reader_go_to_page": "ページへ移動…",
+  "reader_keys": "← → ページ · Shift+← → 章 · Space 次へ · ↑ ↓ スクロール · H 操作 · F11 全画面 · Esc 戻る"
 }

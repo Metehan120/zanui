@@ -1692,5 +1692,6 @@
   "reader_source_linked": "Linked chapters",
   "reader_find_chapter": "Find a chapter…",
   "reader_find_chapter_hint": "{count} chapters. Type a number or name, then press Enter.",
-  "reader_go_to_page": "Go to page…"
+  "reader_go_to_page": "Go to page…",
+  "reader_keys": "← → page · Shift+← → chapter · Space next · ↑ ↓ scroll · H controls · F11 fullscreen · Esc back"
 }

@@ -203,6 +203,13 @@ impl Reader {
                 );
                 body = Some((selector, page_button, slider, options));
             });
+        theme::text(tr("reader_keys"))
+            .font_size(11.0)
+            .color(theme::muted())
+            .width(Size::Fill)
+            .height(Size::Auto)
+            .selectable(false)
+            .build(ui);
         divider(ui);
         if fullscreen {
             self.button(ui, tr("exit_fullscreen"), COLUMN, Self::restore_fullscreen);
