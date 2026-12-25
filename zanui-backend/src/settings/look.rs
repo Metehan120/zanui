@@ -98,6 +98,17 @@ choice! {
     }
 }
 
+choice! {
+    /// What is around the page while the reader is fullscreen.
+    Backdrop {
+        #[default]
+        Black => "black",
+        Gray => "gray",
+        /// The theme's background.
+        Theme => "theme",
+    }
+}
+
 const MAX_FONT_NAME: usize = 128;
 
 /// How the app looks beyond the colors of its theme.
@@ -115,6 +126,15 @@ pub struct Look {
     #[serde(deserialize_with = "known_pages")]
     pub hidden_pages: BTreeSet<Page>,
     pub start_page: Page,
+    /// The reader's controls are a narrow rail of icons.
+    pub reader_compact: bool,
+    pub reader_backdrop: Backdrop,
+    /// Clicking beside the middle of a fullscreen page does not turn it.
+    pub reader_click_off: bool,
+    /// The page number stays on a fullscreen page.
+    pub reader_page_number: bool,
+    /// The fullscreen controls were explained once.
+    pub reader_tips_seen: bool,
 }
 
 impl Look {
@@ -145,6 +165,11 @@ mod tests {
             sidebar: SidebarMode::Hover,
             hidden_pages: [Page::Studios, Page::Statistics].into(),
             start_page: Page::Library,
+            reader_compact: true,
+            reader_backdrop: Backdrop::Gray,
+            reader_click_off: true,
+            reader_page_number: true,
+            reader_tips_seen: true,
         };
         let settings = Settings {
             look: look.clone(),

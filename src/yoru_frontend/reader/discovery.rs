@@ -7,7 +7,7 @@ use zanui::backend::chapters::{
     ChapterDiscovery, ChapterManga, ChapterStore, DiscoveryReport, scan_chapters,
 };
 
-use super::{Active, Reader, heading, label, row, store, theme, toolbar, tr};
+use super::{Active, Gap, Reader, heading, label, row, store, theme, toolbar, tr};
 
 impl Reader {
     pub(super) fn pick_discovery(&self, ui: &mut Ui) {
@@ -37,8 +37,10 @@ impl Reader {
                         let mut s = r.0.borrow_mut();
                         s.discovery = Some(Arc::new(scan));
                         s.discovery_conflicts = Arc::default();
+                        s.browse = None;
                         drop(s);
-                        r.panel(ui);
+                        // The preview belongs to the sources, wherever this was started.
+                        r.show_sources(ui);
                     },
                 );
             },
@@ -173,7 +175,14 @@ impl Reader {
             Ok(manga) => {
                 let (selected, removed) = {
                     let mut s = self.0.borrow_mut();
+                    let wanted = match s.gap {
+                        Some(Gap::Unlinked(chapter)) if manga.chapters.contains_key(&chapter) => {
+                            Some(chapter)
+                        }
+                        _ => None,
+                    };
                     let next = match &s.active {
+                        _ if wanted.is_some() => (wanted, false),
                         Some(Active::Local { chapter, source }) => {
                             match manga.chapters.get(chapter) {
                                 Some(current)
@@ -196,7 +205,6 @@ impl Reader {
                     self.local_chapter(ui, chapter, None);
                 } else if removed {
                     self.set_active(ui, None, 0);
-                    self.0.borrow_mut().source_panel = true;
                 }
             }
             Err(error) => {

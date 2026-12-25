@@ -14,7 +14,7 @@ mod home_layout;
 mod look;
 mod store;
 pub use home_layout::{HomeLayout, HomeSection};
-pub use look::{Accent, CornerStyle, Look, Page, PosterSize, SidebarMode};
+pub use look::{Accent, Backdrop, CornerStyle, Look, Page, PosterSize, SidebarMode};
 
 pub const DEFAULT_CACHE_SIZE_GIB: u64 = 5;
 pub const MIN_CACHE_SIZE_GIB: f64 = 0.25;

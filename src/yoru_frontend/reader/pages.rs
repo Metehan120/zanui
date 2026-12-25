@@ -274,7 +274,7 @@ impl View {
         ui.child_of(viewport, |ui| {
             // The extent covers the viewport and handles Ctrl-wheel before the scrollable
             // parent. Returning false lets Yoru route normal and horizontal scrolling.
-            let mut frame = Frame::new(Size::Px(0.0), Size::Px(0.0), BLACK);
+            let mut frame = Frame::new(Size::Px(0.0), Size::Px(0.0), Color::TRANSPARENT);
             frame.set_on_wheel(wheel);
             extent = ui.frame(frame);
         });
@@ -316,6 +316,20 @@ impl View {
             .scroll_bar(true);
         frame.escape = false;
         frame
+    }
+
+    /// Fills the window on a color of its own, or `None` for the framed look beside the panel.
+    pub(super) fn set_backdrop(&self, ui: &mut Ui, color: Option<Color>) {
+        if let Some(mut frame) = ui.frame_mut(self.viewport) {
+            let radius = if color.is_some() {
+                0
+            } else {
+                crate::yoru_frontend::theme::radius(12)
+            };
+            frame.style.radius = (radius as f32).into();
+            frame.style.border = if color.is_some() { 0.0 } else { 1.0 };
+            frame.style.color = color.unwrap_or(BLACK);
+        }
     }
 
     pub(super) fn park(&mut self, ui: &mut Ui, active: usize) {

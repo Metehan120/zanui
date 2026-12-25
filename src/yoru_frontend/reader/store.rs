@@ -30,7 +30,7 @@ use zanui::backend::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Media {
     pub(super) key: i32,
-    manual: bool,
+    pub(super) manual: bool,
 }
 
 impl Media {

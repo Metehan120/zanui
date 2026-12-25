@@ -32,9 +32,9 @@ use yoru::{
 use zanui::backend::{
     rate_limit::{DEFAULT_REQUEST_INTERVAL, MAX_REQUEST_INTERVAL, set_request_interval},
     settings::{
-        Accent, ContinueWatchingSort, CornerStyle, DefaultAddMode, Look, MotionPreference,
-        NOTIFICATION_POPUP_SECONDS, Page, PeriodicAction, PosterSize, Settings, SettingsStore,
-        SidebarMode, ThemeMode, TitleLanguage, UiLanguage,
+        Accent, Backdrop, ContinueWatchingSort, CornerStyle, DefaultAddMode, Look,
+        MotionPreference, NOTIFICATION_POPUP_SECONDS, Page, PeriodicAction, PosterSize, Settings,
+        SettingsStore, SidebarMode, ThemeMode, TitleLanguage, UiLanguage,
     },
 };
 
@@ -586,6 +586,36 @@ fn mount_panes(
                     });
                     (glass, spotlight, tint, corners, posters, artwork)
                 });
+                let reader = preference_panel(ui, "", tr("reader_full_title"), |ui| {
+                    let backdrop = setting_row(
+                        ui,
+                        tr("reader_full_backdrop"),
+                        tr("reader_full_backdrop_hint"),
+                        |ui| {
+                            dropdown(
+                                ui,
+                                Backdrop::ALL.iter().copied(),
+                                initial.look.reader_backdrop,
+                                backdrop_label,
+                            )
+                        },
+                    );
+                    divider(ui);
+                    let click = switch_row(
+                        ui,
+                        tr("reader_full_click"),
+                        tr("reader_full_click_hint"),
+                        !initial.look.reader_click_off,
+                    );
+                    divider(ui);
+                    let number = switch_row(
+                        ui,
+                        tr("reader_full_number"),
+                        tr("reader_full_number_hint"),
+                        initial.look.reader_page_number,
+                    );
+                    (backdrop, click, number)
+                });
                 let colors = preference_panel(ui, "", tr("your_palette"), |ui| {
                     let custom = switch_row(
                         ui,
@@ -608,13 +638,14 @@ fn mount_panes(
                     });
                     (custom, palette)
                 });
-                (interface, page, colors, shell)
+                (interface, page, colors, shell, reader)
             });
             let (
                 (language, theme_choice, motion, scale, picked_accent),
                 (glass, spotlight_background, accent_tint, corners, posters, artwork_accent),
                 (custom, palette),
                 (sidebar_mode, start_page),
+                (backdrop, click_pages, page_number),
             ) = appearance;
             let (title, sort, add_mode, adult) =
                 pane(ui, &mut nodes, active, Jump::Content, |ui| {
@@ -863,6 +894,13 @@ fn mount_panes(
                             Page::ALL.iter().copied(),
                             baseline.look.start_page,
                         ),
+                        reader_backdrop: selected(
+                            &backdrop,
+                            Backdrop::ALL.iter().copied(),
+                            baseline.look.reader_backdrop,
+                        ),
+                        reader_click_off: !click_pages.is_on(),
+                        reader_page_number: page_number.is_on(),
                         ..baseline.look.clone()
                     },
                     ..baseline.clone()
@@ -1181,6 +1219,14 @@ fn describe(ui: &mut Ui, title: &str, description: &str) {
 }
 
 /// A setting with its control at the right edge, or below it where the page is narrow.
+pub(in crate::yoru_frontend) fn backdrop_label(backdrop: Backdrop) -> &'static str {
+    match backdrop {
+        Backdrop::Black => tr("backdrop_black"),
+        Backdrop::Gray => tr("backdrop_gray"),
+        Backdrop::Theme => tr("backdrop_theme"),
+    }
+}
+
 fn setting_row<T>(
     ui: &mut Ui,
     title: &str,
@@ -1377,6 +1423,11 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         sidebar,
         hidden_pages,
         start_page,
+        reader_compact,
+        reader_backdrop,
+        reader_click_off,
+        reader_page_number,
+        reader_tips_seen,
     );
 }
 

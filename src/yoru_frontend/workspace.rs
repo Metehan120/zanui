@@ -29,6 +29,8 @@ const PAGE_TOP: f32 = 26.0;
 const PAGE_GAP: f32 = 12.0;
 
 /// Saves the settings that differ and applies them. False if none do.
+pub(super) use settings::backdrop_label;
+
 pub(super) fn save_settings(
     cx: &Context,
     before: &zanui::backend::settings::Settings,
