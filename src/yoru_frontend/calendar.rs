@@ -477,7 +477,8 @@ impl MonthView {
         ui.child_of(cell, |ui| {
             let overlay = ui.frame(overlay);
             let date_ink = if date == today {
-                theme::accent()
+                // The scrim stays dark in light themes, whose accent is dark too.
+                if art.is_some() { ink } else { theme::accent() }
             } else if in_month {
                 muted
             } else {

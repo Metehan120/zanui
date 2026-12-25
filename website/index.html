@@ -111,23 +111,69 @@
     </section>
 
     <section class="new" id="new" aria-labelledby="new-title">
-      <h2 id="new-title">New in 2.0</h2>
-      <div class="notes">
+      <div class="lead">
+        <h2 id="new-title">New in 2.0</h2>
+        <p>The whole interface was rebuilt on <a href="https://github.com/metehan120/yoru">Yoru</a>, a Rust framework I started for this app. Almost every page changed along the way. Your library and settings from 1.x carry over.</p>
+      </div>
+      <div class="changes">
         <div>
-          <h3>A new interface</h3>
-          <p>ZanUI now runs on <a href="https://github.com/metehan120/yoru">Yoru</a>, a Rust interface framework I started for this app. It draws straight to the GPU, with no browser engine inside.</p>
+          <h3>Reader</h3>
+          <ul>
+            <li>Controls sit in a panel beside the page, and fold down to a strip of icons</li>
+            <li>Fullscreen shows only the page until you move to an edge</li>
+            <li>Click the left or right side of the page to turn it</li>
+            <li>One Read button that continues where you left off, local or online</li>
+            <li>Local chapters and online providers share one Source window</li>
+            <li>Up to three online pages load ahead of you</li>
+            <li>When a chapter is missing, the page offers to find or link it</li>
+          </ul>
         </div>
         <div>
-          <h3>A calmer reader</h3>
-          <p>Controls moved to a panel beside the page that folds down to a strip of icons. One window now holds your local chapters and online providers.</p>
+          <h3>Library and sync</h3>
+          <ul>
+            <li>A Manual Library for titles AniList doesn’t have, with your own posters, banners and descriptions</li>
+            <li>Log an episode or chapter right from Continue Watching and Continue Reading</li>
+            <li>Logging the last episode or chapter marks a title Completed</li>
+            <li>Sync sends only the fields you edited, so a new episode count leaves your score and notes alone</li>
+          </ul>
         </div>
         <div>
-          <h3>Every page reworked</h3>
-          <p>Tighter Home and Discover pages, filters that open over the results, new character pages, and a manual library with your own posters and banners.</p>
+          <h3>Browsing</h3>
+          <ul>
+            <li>Filters open over the results, and each one in use can be removed with a click</li>
+            <li>Titles, tabs and search stay in place while you scroll</li>
+            <li>New character pages, with portrait, facts and actions together</li>
+            <li>Middle-click any title for a quick preview</li>
+            <li>Copy covers, banners and portraits as images</li>
+            <li>Drag pages and shelves with the mouse, and they keep gliding when you let go</li>
+          </ul>
         </div>
         <div>
-          <h3>More of it is adjustable</h3>
-          <p>Accent colors, fonts, corners, sidebar modes, Home layout and start page are all new settings.</p>
+          <h3>Look and layout</h3>
+          <ul>
+            <li>Eight accent colors, or any color you pick</li>
+            <li>Title pages can take their accent from the poster</li>
+            <li>Your own font, corner shape and poster size</li>
+            <li>Reorder or hide Home sections, and choose the page ZanUI starts on</li>
+            <li>A sidebar that shrinks to icons, without the pages you don’t use</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Setup and settings</h3>
+          <ul>
+            <li>A new three-step welcome that previews each choice and follows your system theme</li>
+            <li>Settings sorted into categories, and applied as you change them</li>
+            <li>Settings are saved as a plain TOML file you can read and edit</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Under the hood</h3>
+          <ul>
+            <li>Scrolling Home took about 60% less processor time per frame than the old interface <a href="https://github.com/metehan120/zanui/blob/HEAD/docs/yoru-performance.md">in my tests</a></li>
+            <li>Artwork loads as you reach it, and leaves memory when it’s no longer needed</li>
+            <li>On x86-64 Linux, ZanUI now uses rsmalloc, my own memory allocator, by default</li>
+            <li>The old egui interface is still there as an optional build</li>
+          </ul>
         </div>
       </div>
     </section>
