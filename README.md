@@ -122,6 +122,10 @@ I also develop [Yoru](https://github.com/metehan120/yoru). ZanUI gives the frame
 
 Copyright © 2026 Metehan
 
-From version 2.1, ZanUI is free software under the [GNU General Public License](LICENSE), version 3 or, at your option, any later version. It comes with no warranty. You can use, change and share it, but if you share a changed version, you have to share its source code under the same license. ZanUI 2.0 and earlier stay under the [MIT License](https://github.com/Metehan120/zanui/blob/0.2.0/LICENSE), and so does the [demo provider](zanui-backend/tests/demo-manga-provider.wat), so you can license a provider based on it as you like.
+From version 2.1, ZanUI is free software under the [GNU General Public License](LICENSE), version 3 or, at your option, any later version ([read it on the website](https://zanuiapp.moe/license.html)). It comes with no warranty. You can use, change and share it, but if you share a changed version, you have to share its source code under the same license. ZanUI 2.0 and earlier stay under the [MIT License](https://github.com/Metehan120/zanui/blob/0.2.0/LICENSE), and so does the [demo provider](zanui-backend/tests/demo-manga-provider.wat), so you can license a provider based on it as you like.
 
-The [terms of service](https://zanuiapp.moe/terms.html) cover the app and the website. See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled fonts and dependency licenses.
+The [terms of service](https://zanuiapp.moe/terms.html) cover the app and the website.
+
+### Third-party notices
+
+ZanUI uses fonts and libraries by other people, such as the Lucide icons, Adobe’s fallback font and jemalloc. They keep their own licenses. See the [third-party notices](THIRD_PARTY_NOTICES.md), also [on the website](https://zanuiapp.moe/notices.html).

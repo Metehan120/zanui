@@ -166,6 +166,9 @@ main > .themes-page { padding-top: clamp(2rem, 5vw, 3.5rem); }
 .policy .code code { overflow-wrap: normal; font-size: .85em; line-height: 1.7; }
 .nowrap { white-space: nowrap; }
 .policy .table code { overflow-wrap: normal; }
+.policy .versions { margin-bottom: 1rem; }
+.policy .versions div { grid-template-columns: 8.5rem 1fr; }
+.policy .license { margin: 0; overflow-x: auto; font: clamp(.5rem, 2.05vw, .88rem)/1.6 ui-monospace, "Cascadia Code", "Noto Sans Mono", monospace; }
 .table td:first-child:has(kbd) { white-space: nowrap; }
 
 footer { max-width: 88rem; margin: clamp(3.5rem, 8vw, 6rem) auto 0; padding: 1.6rem var(--gutter) 2.5rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 3rem; color: var(--soft); font-size: .93rem; }
