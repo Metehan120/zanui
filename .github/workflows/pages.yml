@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - 'website/**'
+      - 'docs/icons/**'
       - 'docs/screenshots/**'
       - 'docs/theme-comparison.html'
       - '.github/workflows/pages.yml'
@@ -32,7 +33,7 @@ jobs:
         run: |
           mkdir -p _site/docs
           cp -R website/. _site/
-          cp -R docs/screenshots _site/docs/
+          cp -R docs/icons docs/screenshots _site/docs/
           cp docs/theme-comparison.html _site/docs/
           sed -i 's|="../docs/|="docs/|g' _site/index.html
       - uses: actions/upload-pages-artifact@v3

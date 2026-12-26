@@ -1,4 +1,4 @@
-# ZanUI
+<h1><img src="docs/icons/zanui.svg" width="44" align="center" alt=""> ZanUI</h1>
 
 **Find your next anime or manga. Keep your place. Read without leaving the app.**
 

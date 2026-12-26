@@ -48,7 +48,7 @@ img { display: block; width: 100%; height: auto; border-radius: .75rem; border: 
 
 .top { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .8rem max(var(--gutter), calc((100vw - 88rem) / 2 + var(--gutter))); background: var(--bg); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: .6rem; color: var(--text); font-weight: 700; font-size: 1.15rem; text-decoration: none; }
-.mark { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .55rem; background: var(--pick); color: #0b1512; font-weight: 500; font-size: 1.3rem; }
+.mark { width: 2rem; height: 2rem; fill: var(--pick); }
 .top nav { display: flex; gap: clamp(.9rem, 2.4vw, 2rem); }
 .top nav a { color: var(--soft); text-decoration: none; font-size: .97rem; white-space: nowrap; }
 .top nav a:hover { color: var(--text); }
