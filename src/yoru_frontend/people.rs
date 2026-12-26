@@ -170,6 +170,7 @@ struct Browser {
     kind: Kind,
     scroll: ScrollAreaHandle,
     listing: Rc<RefCell<Listing>>,
+    visit: Rc<Visit>,
     /// Page title block above the toolbar; absent inside the cast modal.
     header: Option<NodeId>,
     /// The search below it.
@@ -178,6 +179,15 @@ struct Browser {
     head: Option<NodeId>,
     favorites_tab: Rc<Cell<Option<ButtonHandle>>>,
     feed: Rc<RefCell<Feed>>,
+}
+
+/// What the page shows, to show it again when the reader comes back from a title.
+#[derive(Default)]
+struct Visit {
+    listing: RefCell<Option<Listing>>,
+    /// The character or studio opened from the list.
+    detail: RefCell<Option<Request>>,
+    list_scroll: Cell<f32>,
 }
 
 /// The growing grid on screen and the request that appends its next page.
@@ -228,6 +238,7 @@ pub(super) fn open_cast(ui: &mut Ui, cx: &Context, id: u32) {
         kind: Kind::Characters,
         scroll,
         listing: Rc::new(RefCell::new(listing.clone())),
+        visit: Rc::default(),
         header: None,
         toolbar: None,
         head: None,
@@ -273,15 +284,19 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
             } else {
                 None
             };
+            let visit: Rc<Visit> = cx.kept();
             let listing = Listing {
                 source: cast.map_or_else(|| Source::Search(String::new()), Source::Cast),
                 page: 1,
             };
+            let listing = visit.listing.borrow().clone().unwrap_or(listing);
+            let detail = visit.detail.borrow().clone();
             let browser = Browser {
                 cx: cx.clipped_to(scroll.root),
                 kind,
                 scroll,
                 listing: Rc::new(RefCell::new(listing.clone())),
+                visit,
                 header: Some(header),
                 toolbar: Some(toolbar),
                 head: Some(whole),
@@ -289,8 +304,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
                 feed: Rc::default(),
             };
             browser.build_toolbar(ui, toolbar);
-            let request = studio
-                .map(|id| Request::Studio(StudioListing::new(id)))
+            let request = detail
+                .or_else(|| studio.map(|id| Request::Studio(StudioListing::new(id))))
                 .unwrap_or(Request::List(listing));
             browser.load(ui, request);
         });
@@ -411,6 +426,9 @@ impl Browser {
                     .placeholder(placeholder)
                     .on_submit(move |ui, query| submit.search(ui, query))
                     .build(ui);
+                if let Source::Search(query) = &self.listing.borrow().source {
+                    field.set_text(ui, query);
+                }
                 search = Some(field.clone());
                 let (page, input) = (self.clone(), field.clone());
                 action(ui, tr("search"), 78.0, move |ui| {
@@ -520,10 +538,18 @@ impl Browser {
 
     fn load(&self, ui: &mut Ui, request: Request) {
         if let Request::List(list) = &request {
+            self.visit.listing.replace(Some(list.clone()));
+            self.visit.detail.replace(None);
             *self.listing.borrow_mut() = list.clone();
             self.list_header(ui, list);
             self.mark_favorites_tab(ui, matches!(list.source, Source::Favorites));
         } else {
+            let from_list = self.visit.detail.replace(Some(request.clone())).is_none();
+            // Without a list on screen, there is no position to keep.
+            if from_list && self.feed.borrow().scope.is_some() {
+                let scroll = super::page_scroll::position(ui, self.scroll.root);
+                self.visit.list_scroll.set(scroll);
+            }
             self.detail_header(ui, None);
             self.show_head(ui, !matches!(request, Request::Character(_)));
         }
@@ -723,6 +749,10 @@ impl Browser {
             .on_click(move |ui| {
                 let list = browser.listing.borrow().clone();
                 browser.load(ui, Request::List(list));
+                let scroll = browser.visit.list_scroll.take();
+                if !browser.cx.settings.borrow().look.back_to_top {
+                    super::page_scroll::restore(ui, browser.scroll.root, scroll);
+                }
             })
             .build(ui);
     }

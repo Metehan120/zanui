@@ -1109,6 +1109,8 @@
   "sidebar_pages_choose": "Sayfaları seç",
   "start_page": "Başlangıç sayfası",
   "start_page_hint": "ZanUI'nin açıldığı sayfa.",
+  "scroll_left_off": "Sayfaları kaldığın yerden göster",
+  "scroll_left_off_hint": "Bir sayfaya geri döndüğünde. Sayfanın başından başlamak için kapat.",
   "corners": "Köşeler",
   "corners_hint": "Kartların, düğmelerin ve görsellerin biçimi.",
   "corners_sharp": "Keskin",

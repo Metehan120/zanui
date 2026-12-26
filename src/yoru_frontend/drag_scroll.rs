@@ -101,6 +101,17 @@ fn register(node: NodeId, axis: Axis, clip: Option<Clip>) {
     VIEWPORTS.with_borrow_mut(|ports| ports.push(Viewport { node, axis, clip }));
 }
 
+/// What scrolls the current page. Pages register it before anything inside them.
+pub(super) fn page(ui: &Ui) -> Option<NodeId> {
+    VIEWPORTS.with_borrow(|ports| {
+        ports
+            .iter()
+            .filter(|view| view.axis == Axis::Vertical)
+            .map(|view| view.node)
+            .find(|&node| ui.root_of(node).is_some())
+    })
+}
+
 pub(super) fn prune(ui: &Ui) {
     VIEWPORTS.with_borrow_mut(|ports| ports.retain(|view| ui.root_of(view.node).is_some()));
 }

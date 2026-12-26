@@ -133,6 +133,8 @@ pub struct Look {
     #[serde(deserialize_with = "known_pages")]
     pub hidden_pages: BTreeSet<Page>,
     pub start_page: Page,
+    /// Going back shows the top of a page instead of where it was left.
+    pub back_to_top: bool,
     /// The reader's controls are a narrow rail of icons.
     pub reader_compact: bool,
     pub reader_backdrop: Backdrop,
@@ -193,6 +195,7 @@ mod tests {
             font: "DejaVu Serif".into(),
             poster_size: PosterSize::Large,
             shelf_fades: true,
+            back_to_top: true,
             sidebar: SidebarMode::Hover,
             hidden_pages: [Page::Studios, Page::Statistics].into(),
             start_page: Page::Library,

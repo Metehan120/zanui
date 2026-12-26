@@ -537,7 +537,14 @@ fn mount_panes(
                             |page| chrome::route_label(sidebar::route(page)),
                         )
                     });
-                    (mode, start)
+                    divider(ui);
+                    let left_off = switch_row(
+                        ui,
+                        tr("scroll_left_off"),
+                        tr("scroll_left_off_hint"),
+                        !initial.look.back_to_top,
+                    );
+                    (mode, start, left_off)
                 });
                 let page = preference_panel(ui, "", tr("page_appearance"), |ui| {
                     let corners = setting_row(ui, tr("corners"), tr("corners_hint"), |ui| {
@@ -686,7 +693,7 @@ fn mount_panes(
                     artwork_accent,
                 ),
                 (custom, palette),
-                (sidebar_mode, start_page),
+                (sidebar_mode, start_page, left_off),
                 (backdrop, click_pages, page_number),
             ) = appearance;
             let (title, sort, add_mode, adult) =
@@ -961,6 +968,7 @@ fn mount_panes(
                         custom_accent,
                         artwork_accent: artwork_accent.is_on(),
                         shelf_fades: shelf_fades.is_on(),
+                        back_to_top: !left_off.is_on(),
                         corners: selected(
                             &corners,
                             CornerStyle::ALL.iter().copied(),
@@ -1557,6 +1565,7 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         sidebar,
         hidden_pages,
         start_page,
+        back_to_top,
         reader_compact,
         reader_backdrop,
         reader_click_off,

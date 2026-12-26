@@ -105,7 +105,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, head: NodeId, area: ScrollAreaHan
         head: Some(head),
         area,
         shelf,
-        filters: Default::default(),
+        filters: cx.kept(),
         loading: Rc::default(),
     };
     screen.load(ui);

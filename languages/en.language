@@ -1109,6 +1109,8 @@
   "sidebar_pages_choose": "Choose pages",
   "start_page": "Start page",
   "start_page_hint": "What ZanUI opens on.",
+  "scroll_left_off": "Scroll from where you left off",
+  "scroll_left_off_hint": "When you go back to a page. Turn it off to start at the top.",
   "corners": "Corners",
   "corners_hint": "The shape of cards, buttons and artwork.",
   "corners_sharp": "Sharp",

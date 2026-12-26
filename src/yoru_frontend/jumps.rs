@@ -270,6 +270,7 @@ impl Anchor {
 
     pub(super) fn reveal(&self, ui: &mut Ui) {
         let anchor = self.clone();
+        super::page_scroll::stop(ui);
         // A jump can mount a new page. Measure width-dependent content after layout,
         // and request a pass explicitly in case the page was already mounted.
         super::motion::after_layout(ui, self.scroll, move |ui, scroll| {

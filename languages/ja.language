@@ -1109,6 +1109,8 @@
   "sidebar_pages_choose": "ページを選択",
   "start_page": "開始ページ",
   "start_page_hint": "ZanUIの起動時に開くページです。",
+  "scroll_left_off": "続きの位置から表示",
+  "scroll_left_off_hint": "ページに戻ったとき、前に見ていた位置を表示します。オフにすると先頭から表示します。",
   "corners": "角の形",
   "corners_hint": "カード、ボタン、画像の角の形です。",
   "corners_sharp": "角ばった",

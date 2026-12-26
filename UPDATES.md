@@ -34,6 +34,7 @@ The checks contact GitHub and zanuiapp.moe. The [privacy policy](https://zanuiap
 
 ### Fixes
 
+- **Go back** returns to where you were on the page instead of the top. To start at the top, turn off **Scroll from where you left off** in **Settings → Appearance**. My Library keeps its filters, and Characters and Studios reopen the one you were looking at.
 - Windows no longer opens a console window beside the app.
 - Text in the logo and buttons in some popups line up properly.
 
