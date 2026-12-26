@@ -4,6 +4,8 @@
 
 [Website](https://zanuiapp.moe/) · [Download](https://github.com/Metehan120/zanui/releases/tag/0.2.0) · [All features](FEATURES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
 
+The current versions of the [terms of service](https://zanuiapp.moe/terms.html) and [privacy policy](https://zanuiapp.moe/privacy.html) apply to everyone who uses ZanUI.
+
 ![ZanUI’s dark Home screen with the spotlight banner and trending titles](docs/screenshots/home-dark.webp)
 
 ZanUI is a desktop app for discovering anime and manga, tracking your library, and reading manga. It works without an account, or you can connect AniList to sync your lists. It’s a personal hobby project, not a professional product.
