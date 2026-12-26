@@ -6,10 +6,17 @@ use yoru::{
 };
 use zanui::backend::cache::{AnimePage, MediaKind};
 
-use super::super::{Context, Route, slot};
-use crate::yoru_frontend::{CLEAR, controls::detail_action, i18n::tr, people, workspace};
+use super::super::{Context, Route, slot, title};
+use crate::yoru_frontend::{
+    CLEAR,
+    controls::detail_action,
+    i18n::tr,
+    people,
+    workspace::{self, Credits},
+};
 
 mod staff;
+mod streaming;
 
 const GAP: f32 = 8.0;
 
@@ -24,7 +31,7 @@ impl Tools {
     pub(super) fn preferred_width(&self, ui: &mut Ui) -> f32 {
         self.actions
             .iter()
-            .filter_map(|&node| ui.wanted_size(node))
+            .filter_map(|&node| action_size(ui, node))
             .map(|size| size.x() + GAP)
             .sum::<f32>()
             - GAP
@@ -38,7 +45,9 @@ impl Tools {
         }
         let mut row = ActionRow::default();
         for &node in &self.actions {
-            let size = ui.wanted_size(node).unwrap_or(Vec2::ZERO);
+            let Some(size) = action_size(ui, node) else {
+                continue;
+            };
             let offset = row.place(size, width);
             if let Some(mut frame) = ui.frame_mut(node) {
                 frame.geometry.offset = offset;
@@ -83,6 +92,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Too
     let mut row = None;
     let mut library = None;
     let mut quick = None;
+    let mut credits = None;
     let mut actions = Vec::new();
     let root = ui.stack(
         StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
@@ -96,26 +106,69 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Too
                 let lib = ui.frame(Frame::new(Size::Auto, Size::Auto, CLEAR));
                 library = Some(lib);
                 actions.push(lib);
+                if page.media_type != Some(MediaKind::Manga) {
+                    let watch = cx.clone();
+                    let action = detail_action(ui, tr("where_to_watch"), Icon::Play, false, true);
+                    let name = title(page, cx.settings.borrow().title_language).to_owned();
+                    action.set_on_click(ui, move |ui| streaming::open(ui, &watch, id, &name));
+                    actions.push(action.root);
+                }
                 let cast = cx.clone();
-                let action = detail_action(ui, tr("meet_the_characters"), Icon::Users, false, true);
-                action.set_on_click(ui, move |ui| people::open_cast(ui, &cast, id));
-                actions.push(action.root);
+                let button = detail_action(ui, tr("meet_the_characters"), Icon::Users, false, true);
+                button.set_on_click(ui, move |ui| people::open_cast(ui, &cast, id));
                 let staff = cx.clone();
-                let action = detail_action(ui, tr("view_staff_info"), Icon::Users, false, true);
-                action.set_on_click(ui, move |ui| staff::open(ui, &staff, id));
-                actions.push(action.root);
+                let other = detail_action(ui, tr("view_staff_info"), Icon::Users, false, true);
+                other.set_on_click(ui, move |ui| staff::open(ui, &staff, id));
+                let both = Credits {
+                    separate: [button.root, other.root],
+                    merged: credits_menu(ui, cx, id),
+                };
+                both.merge(ui, false);
+                actions.extend(both.separate);
+                actions.push(both.merged);
+                credits = Some(both);
             });
             quick = Some(slot(ui));
         },
     );
     let quick = quick.unwrap();
-    workspace::mount_detail_add(ui, cx, library.unwrap(), quick, page);
+    workspace::mount_detail_add(ui, cx, library.unwrap(), quick, credits.unwrap(), page);
     Tools {
         root,
         row: row.unwrap(),
         quick,
         actions,
     }
+}
+
+/// Opens a menu with the cast and the staff. Returns the button.
+fn credits_menu(ui: &mut Ui, cx: &Context, id: u32) -> NodeId {
+    let button = detail_action(ui, tr("characters_and_staff"), Icon::Users, false, true);
+    let cx = cx.clone();
+    button.set_on_click(ui, move |ui| {
+        let width = ui
+            .frame_mut(button.root)
+            .map_or(0.0, |frame| frame.geometry.size.x())
+            .max(200.0);
+        let context = cx.clone();
+        cx.modals.choose(
+            ui,
+            button.root,
+            width,
+            [tr("meet_the_characters"), tr("view_staff_info")],
+            move |ui, index| match index {
+                0 => people::open_cast(ui, &context, id),
+                _ => staff::open(ui, &context, id),
+            },
+        );
+    });
+    button.root
+}
+
+/// The size of an action, or `None` while it is hidden.
+fn action_size(ui: &mut Ui, node: NodeId) -> Option<Vec2> {
+    ui.frame_mut(node).filter(|frame| frame.visible)?;
+    Some(ui.wanted_size(node).unwrap_or(Vec2::ZERO))
 }
 
 fn read_button(ui: &mut Ui, cx: &Context, id: u32) -> NodeId {

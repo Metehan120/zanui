@@ -1,5 +1,14 @@
 #[cfg(any(
     all(
+        feature = "jemalloc",
+        any(
+            feature = "rsmalloc",
+            feature = "system-allocator",
+            feature = "mimalloc",
+            feature = "hardened-malloc"
+        )
+    ),
+    all(
         feature = "rsmalloc",
         any(
             feature = "system-allocator",
@@ -7,15 +16,30 @@
             feature = "hardened-malloc"
         )
     ),
-    all(feature = "system-allocator", feature = "mimalloc"),
-    all(feature = "system-allocator", feature = "hardened-malloc"),
-    all(feature = "mimalloc", feature = "hardened-malloc"),
+    all(
+        feature = "system-allocator",
+        any(feature = "mimalloc", feature = "hardened-malloc")
+    ),
+    all(feature = "mimalloc", any(feature = "hardened-malloc")),
 ))]
 compile_error!(
-    "allocator features are mutually exclusive; select only one of rsmalloc, system-allocator, \
-     mimalloc, or hardened-malloc. To replace the default allocator for ZanUI, use \
-     --no-default-features --features <allocator>"
+    "allocator features are mutually exclusive; select only one of jemalloc, rsmalloc, \
+     system-allocator, mimalloc, or hardened-malloc. To replace the default allocator for ZanUI, \
+     use --no-default-features --features <allocator>"
 );
+
+#[cfg(all(
+    feature = "jemalloc",
+    not(windows),
+    not(any(
+        feature = "rsmalloc",
+        feature = "system-allocator",
+        feature = "mimalloc",
+        feature = "hardened-malloc"
+    ))
+))]
+#[global_allocator]
+static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 #[cfg(all(
     feature = "rsmalloc",
@@ -23,6 +47,7 @@ compile_error!(
     target_arch = "x86_64",
     target_env = "gnu",
     not(any(
+        feature = "jemalloc",
         feature = "system-allocator",
         feature = "mimalloc",
         feature = "hardened-malloc"
@@ -34,6 +59,7 @@ static ALLOC: rsmalloc::v2::alloc::RSMalloc = rsmalloc::v2::alloc::RSMalloc::new
 #[cfg(all(
     feature = "mimalloc",
     not(any(
+        feature = "jemalloc",
         feature = "rsmalloc",
         feature = "system-allocator",
         feature = "hardened-malloc"
@@ -45,6 +71,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[cfg(all(
     feature = "hardened-malloc",
     not(any(
+        feature = "jemalloc",
         feature = "rsmalloc",
         feature = "system-allocator",
         feature = "mimalloc"

@@ -129,6 +129,8 @@ pub struct Look {
     pub poster_size: PosterSize,
     /// Cards fade out at the edges of a Home shelf. Only without glass pages.
     pub shelf_fades: bool,
+    /// A title in the library keeps two buttons for its cast and staff instead of one.
+    pub separate_credits: bool,
     pub sidebar: SidebarMode,
     #[serde(deserialize_with = "known_pages")]
     pub hidden_pages: BTreeSet<Page>,
@@ -195,6 +197,7 @@ mod tests {
             font: "DejaVu Serif".into(),
             poster_size: PosterSize::Large,
             shelf_fades: true,
+            separate_credits: true,
             back_to_top: true,
             sidebar: SidebarMode::Hover,
             hidden_pages: [Page::Studios, Page::Statistics].into(),

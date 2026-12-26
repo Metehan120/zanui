@@ -20,9 +20,10 @@ Cargo builds for `x86_64` use the `x86-64-v3` baseline by default. The resulting
 
 ## Allocator selection
 
-The default build uses the system allocator. To use another one, disable the default features and enable just one allocator:
+The default build uses `jemalloc`, except on Windows, where it uses the system allocator. Compiling `jemalloc` needs a C compiler and `make`. To use another allocator, disable the default features and enable just one allocator:
 
 ```sh
+cargo build --release --locked --no-default-features --features system-allocator
 cargo build --release --locked --no-default-features --features rsmalloc
 cargo build --release --locked --no-default-features --features mimalloc
 cargo build --release --locked --no-default-features --features hardened-malloc

@@ -19,7 +19,7 @@ use std::{
 };
 use yoru::{
     NodeId, Ui,
-    layout::StackLayout,
+    layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Icon, Size, Vec2},
     widgets::{Panel, ScrollAreaHandle},
@@ -487,10 +487,30 @@ fn edit_button(
     });
 }
 
+/// The buttons for the cast and the staff of a title. The controls of a title in the library need
+/// their room, so one button with a menu takes their place.
+#[derive(Clone, Copy)]
+pub(in crate::yoru_frontend) struct Credits {
+    pub(in crate::yoru_frontend) separate: [NodeId; 2],
+    pub(in crate::yoru_frontend) merged: NodeId,
+}
+
+impl Credits {
+    pub(in crate::yoru_frontend) fn merge(self, ui: &mut Ui, merge: bool) {
+        let [cast, staff] = self.separate;
+        for (node, visible) in [(cast, !merge), (staff, !merge), (self.merged, merge)] {
+            if let Some(mut frame) = ui.frame_mut(node) {
+                frame.visible = visible;
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct DetailControls {
     actions: NodeId,
     quick: NodeId,
+    credits: Credits,
 }
 
 fn detail_edit(
@@ -543,11 +563,18 @@ fn detail_edit(
     );
     ui.child_of(controls.quick, |ui| {
         ui.stack(
-            StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
+            StackLayout::horizontal(Size::Fill, Size::Auto)
+                .align(Align::Center)
+                .padding(Padding {
+                    top: 6.0,
+                    ..Padding::ZERO
+                })
+                .gap(8.0),
             |ui| {
                 theme::text(tr("your_rating"))
                     .font_size(12.0)
                     .color(theme::muted())
+                    .width(Size::Auto)
                     .build(ui);
                 let change = detail_change(cx, controls, page, id);
                 let cx_for_rating = cx.clone();
@@ -572,16 +599,23 @@ fn detail_edit(
                 } else {
                     tr("unit_episode_short")
                 };
+                // Sets the progress apart from the rating.
+                ui.frame(Frame::new(
+                    Size::Px(8.0),
+                    Size::Px(1.0),
+                    crate::yoru_frontend::CLEAR,
+                ));
                 theme::text(&format!(
                     "{} {unit}",
                     count(entry.progress, entry.progress_total())
                 ))
                 .font_size(12.0)
                 .color(theme::muted())
+                .width(Size::Auto)
                 .build(ui);
                 for (step, sign) in [(ProgressStep::Back, "−"), (ProgressStep::Forward, "+")] {
                     let label = format!("{sign}1 {unit}");
-                    let button = action_button(&label, 62.0);
+                    let button = Button::new(&label, 62.0, theme::input_style().height);
                     if step.next(entry).is_some() {
                         let change = detail_change(cx, controls, page, id);
                         button
@@ -831,6 +865,7 @@ pub(super) fn mount_detail_add(
     cx: &Context,
     parent: NodeId,
     quick: NodeId,
+    credits: Credits,
     page: &AnimePage,
 ) {
     let Ok(id) = u32::try_from(page.id) else {
@@ -851,6 +886,7 @@ pub(super) fn mount_detail_add(
     let controls = DetailControls {
         actions: controls.unwrap(),
         quick,
+        credits,
     };
     let cx = cx.clone();
     let page = Rc::new(page.clone());
@@ -868,6 +904,9 @@ fn check_detail(ui: &mut Ui, cx: &Context, controls: DetailControls, page: Rc<An
         move |ui, result| {
             ui.clear_children(controls.actions);
             ui.clear_children(controls.quick);
+            let separate = callback_cx.settings.borrow().look.separate_credits;
+            let merge = !separate && matches!(result, Ok(Some(_)));
+            controls.credits.merge(ui, merge);
             ui.child_of(controls.actions, |ui| match result {
                 Ok(Some(entry)) => detail_edit(ui, &callback_cx, controls, &page, &entry),
                 Ok(None) => detail_add(ui, &callback_cx, controls, &page, id),

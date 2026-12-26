@@ -581,6 +581,13 @@ fn mount_panes(
                         initial.look.artwork_accent,
                     );
                     divider(ui);
+                    let credits = switch_row(
+                        ui,
+                        tr("merge_credits"),
+                        tr("merge_credits_hint"),
+                        !initial.look.separate_credits,
+                    );
+                    divider(ui);
                     let glass = switch_row(
                         ui,
                         tr("glass_pages"),
@@ -625,7 +632,9 @@ fn mount_panes(
                             crate::yoru_frontend::catalog::home_layout::open(ui, &cx)
                         })
                     });
-                    (glass, spotlight, tint, fades, corners, posters, artwork)
+                    (
+                        glass, spotlight, tint, fades, corners, posters, artwork, credits,
+                    )
                 });
                 let reader = preference_panel(ui, "", tr("reader_full_title"), |ui| {
                     let backdrop = setting_row(
@@ -691,6 +700,7 @@ fn mount_panes(
                     corners,
                     posters,
                     artwork_accent,
+                    merge_credits,
                 ),
                 (custom, palette),
                 (sidebar_mode, start_page, left_off),
@@ -968,6 +978,7 @@ fn mount_panes(
                         custom_accent,
                         artwork_accent: artwork_accent.is_on(),
                         shelf_fades: shelf_fades.is_on(),
+                        separate_credits: !merge_credits.is_on(),
                         back_to_top: !left_off.is_on(),
                         corners: selected(
                             &corners,
@@ -1562,6 +1573,7 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         font,
         poster_size,
         shelf_fades,
+        separate_credits,
         sidebar,
         hidden_pages,
         start_page,

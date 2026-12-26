@@ -18,6 +18,8 @@ Approval applies to the exact installed bytes. To test a changed build with the 
 
 ## 2. Turn the demo into your own provider
 
+The demo is under the [MIT License](docs/licenses/provider-demo-MIT.txt), not the GPL like ZanUI itself, so you can choose the license of a provider based on it.
+
 1. Copy `zanui-backend/tests/demo-manga-provider.wat` to a new `.wat` file. Change the manifest `id` and `name`. Keep `api_version` at `1` while working on the bundled catalog. For a first edit, `demo` → `mymg` and `Demo` → `MyMG` preserve the manifest’s byte length.
 2. Replace the three response arrays in the WAT data segments: the results for `search`, the chapters for a title, and the ordered image URLs for a chapter. Use pages you have permission to serve. Keep title and chapter IDs stable across releases so existing bookmarks still identify the same chapter.
 3. If you change a JSON string’s length, update the corresponding return value’s **low 32 bits** to its new UTF-8 byte count. Count the decoded JSON bytes, not the WAT escape sequences: `\22` is one byte. The **high 32 bits** hold the data segment’s offset. For example, the demo’s search result at offset `128` is `53` bytes, so it returns `(128 << 32) | 53`. If a response grows, move segments as needed so they do not overlap each other or the input buffer at offset `1024`.

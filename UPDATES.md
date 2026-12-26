@@ -17,6 +17,10 @@ What changed in each version of ZanUI, newest first. Your library and settings c
 
 The checks contact GitHub and zanuiapp.moe. The [privacy policy](https://zanuiapp.moe/privacy.html) covers this.
 
+### Where to watch
+
+- Anime pages have a **Where to watch** button. It lists the official streaming services on AniList, such as Crunchyroll or Netflix, and opens them in your browser. ZanUI doesn't stream anything itself.
+
 ### Notifications
 
 - The list and popups are redesigned, with an icon for each kind of notification.
@@ -38,6 +42,10 @@ The checks contact GitHub and zanuiapp.moe. The [privacy policy](https://zanuiap
 - Windows no longer opens a console window beside the app.
 - Text in the logo and buttons in some popups line up properly.
 
+### License
+
+- ZanUI is now under the GNU GPL, version 3 or later, instead of MIT. Using it is as free as before, but anyone who shares a changed version has to share its source code too. ZanUI 2.0 and earlier stay under MIT.
+
 ### For provider authors
 
 - Search results can be rated `adult`. This needs `"title_ratings": true` in the manifest.
@@ -47,6 +55,7 @@ See [Write a provider](PROVIDERS.md).
 
 ### For people who build it
 
+- The default allocator is now `jemalloc`, except on Windows, which uses the system one. To build without it, use `--no-default-features --features system-allocator`.
 - The old egui interface is gone, and Yoru is always included. Remove `yoru` from your `--features`: for example, `--no-default-features --features mimalloc`.
 
 ## ZanUI 2.0 (`0.2.0`)

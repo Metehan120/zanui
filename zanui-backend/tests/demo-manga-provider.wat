@@ -1,3 +1,6 @@
+;; Copyright (c) 2026 Metehan
+;; SPDX-License-Identifier: MIT
+;; See docs/licenses/provider-demo-MIT.txt
 (module
   (memory (export "memory") 1)
   (data (i32.const 0) "{\22id\22:\22demo\22,\22name\22:\22Demo\22,\22version\22:\221.0.0\22,\22api_version\22:1}")

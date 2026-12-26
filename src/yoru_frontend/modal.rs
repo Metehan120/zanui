@@ -39,7 +39,7 @@ enum Presentation {
     /// A standard dialog whose height follows its content, up to the requested size.
     Fitted,
     Menu,
-    /// An anchored panel that draws its own header, in `leading`, and has no lines or footer.
+    /// A panel that draws its own header, in `leading`, and has no lines.
     Panel,
     CommandPalette,
     /// A full-page panel with its own header, used by the welcome flow.
@@ -291,6 +291,11 @@ impl Host {
     /// A popover without the usual title row and footer. Its header goes in `leading`.
     pub(super) fn panel(&self, ui: &mut Ui, anchor: Area, size: Vec2) -> Dialog {
         self.present(ui, Some(anchor), "", size, Presentation::Panel)
+    }
+
+    /// A dialog without the usual title row and lines. Its header goes in `leading`.
+    pub(super) fn card(&self, ui: &mut Ui, size: Vec2) -> Dialog {
+        self.present(ui, None, "", size, Presentation::Panel)
     }
 
     pub(super) fn command_palette(&self, ui: &mut Ui, title: &str) -> (Dialog, NodeId) {

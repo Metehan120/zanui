@@ -2,6 +2,7 @@
 version = "0.1.0"
 name = "zanui-backend"
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anilist_moe.workspace = true

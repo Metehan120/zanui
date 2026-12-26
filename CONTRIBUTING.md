@@ -13,6 +13,10 @@ Check for an existing issue first. Include the ZanUI version or commit, your OS 
 - When adding UI text, update all three packs in `languages/` and preserve format placeholders. For manga provider work, see [the provider guide](PROVIDERS.md). Use sample content you have permission to share.
 - For UI changes, include screenshots or a short description of what you checked. For performance claims, include the workload and before/after measurements.
 
+## License
+
+By contributing, you agree that your changes are licensed under the [GNU General Public License](LICENSE), version 3 or later, like the rest of ZanUI.
+
 ## Check your work
 
 From the repository root, with a recent stable Rust toolchain:
