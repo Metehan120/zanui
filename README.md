@@ -14,7 +14,12 @@ ZanUI is a desktop app for discovery, local library tracking, and manga reading.
 
 **The egui frontend is deprecated.** It remains available as an [opt-in legacy build](BUILDING.md#legacy-egui-frontend) for users who prefer it. New frontend development focuses on Yoru.
 
-**Bring your own manga.** ZanUI does not host or distribute anime episodes or manga chapters. AniList provides catalog information and artwork, not playable episodes or readable chapters. To read manga, supply your own local files or install a provider plugin yourself; no providers are bundled. Only use files and sources you’re authorized to access.
+> [!WARNING]
+> **ZanUI does not provide episodes or chapters.**
+>
+> It doesn’t host, stream, sell or distribute any anime or manga, and it comes with no sources or provider plugins. AniList supplies information and artwork only.
+>
+> What you read comes from your own files, or from plugins you find and install yourself. Those plugins aren’t part of ZanUI. You’re responsible for only using files and sources you have the right to access.
 
 [Build and run](#build-and-run) · [Highlights](#highlights) · [All features](FEATURES.md) · [Provider plugin guide](PROVIDERS.md)
 
