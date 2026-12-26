@@ -1,29 +1,12 @@
 # ZanUI
 
-> [!WARNING]
-> **ZanUI does not provide episodes or chapters.**
->
-> It doesn’t host, stream, sell or distribute any anime or manga, and it comes with no sources or provider plugins. AniList supplies information and artwork only.
->
-> What you read comes from your own files, or from plugins you find and install yourself. Those plugins aren’t part of ZanUI. You’re responsible for only using files and sources you have the right to access.
-
-**[Website](https://metehan120.github.io/zanui/)** · **[Download ZanUI 2.0](https://github.com/Metehan120/zanui/releases/tag/0.2.0)**
-
-**ZanUI is a personal hobby project, not a professional product.**
-
 **Find your next anime or manga. Keep your place. Read without leaving the app.**
 
-ZanUI is a desktop app for discovery, local library tracking, and manga reading. Use it without an account, or connect AniList when you want to sync your lists.
-
-**ZanUI now runs on [Yoru](https://github.com/metehan120/yoru) by default.** Yoru is a new, general-purpose retained-mode GUI framework built in Rust, originally developed for ZanUI. It renders directly through `wgpu` without a WebView or bundled browser engine.
-
-**Desktop platforms:** The Yoru frontend runs on Linux and Windows. macOS is a target, but hasn’t been validated to the same extent. See the [platform build notes](BUILDING.md).
-
-**The egui frontend is deprecated.** It remains available as an [opt-in legacy build](BUILDING.md#legacy-egui-frontend) for users who prefer it. New frontend development focuses on Yoru.
-
-[Build and run](#build-and-run) · [Highlights](#highlights) · [All features](FEATURES.md) · [Provider plugin guide](PROVIDERS.md)
+[Website](https://metehan120.github.io/zanui/) · [Download](https://github.com/Metehan120/zanui/releases/tag/0.2.0) · [All features](FEATURES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
 
 ![ZanUI’s dark Home screen with the spotlight banner and trending titles](docs/screenshots/home-dark.webp)
+
+ZanUI is a desktop app for discovering anime and manga, tracking your library, and reading manga. It works without an account, or you can connect AniList to sync your lists. It’s a personal hobby project, not a professional product.
 
 ## Download
 
@@ -34,20 +17,14 @@ Get ZanUI 2.0 from the [release page](https://github.com/Metehan120/zanui/releas
 
 Both need a CPU with AVX2 and a graphics driver compatible with `wgpu`.
 
-## Build and run
+> [!WARNING]
+> **ZanUI does not provide episodes or chapters.**
+>
+> It doesn’t host, stream, sell or distribute any anime or manga, and it comes with no sources or provider plugins. AniList supplies information and artwork only.
+>
+> What you read comes from your own files, or from plugins you find and install yourself. Those plugins aren’t part of ZanUI. You’re responsible for only using files and sources you have the right to access.
 
-From the repository root, with a recent stable Rust toolchain and a graphics driver compatible with `wgpu`:
-
-```sh
-cargo build --release --locked
-cargo run --release --locked
-```
-
-- **CPU:** `x86_64` builds require an **x86-64-v3** CPU, including AVX2, BMI2, and FMA. Other architectures don’t use that baseline.
-- **Network:** AniList browsing and online manga need a connection. Local tracking and reading don’t require sign-in.
-- **One instance per profile:** If ZanUI is already running for the same local data directory, another launch shows a warning instead of opening the main interface.
-
-[Build and allocator options](BUILDING.md)
+## Highlights
 
 | Home · Light theme | Home · Dark theme |
 | :---: | :---: |
@@ -55,9 +32,7 @@ cargo run --release --locked
 
 *ZanUI running on COSMIC. Catalog data and artwork are provided by AniList.*
 
-Open [`docs/theme-comparison.html`](docs/theme-comparison.html) in a browser from a local clone and drag directly across Home, Quick Switcher, or Title Details to compare themes. GitHub displays the static pairs.
-
-## Highlights
+[Drag between the light and dark themes on the website](https://metehan120.github.io/zanui/docs/theme-comparison.html)
 
 ### Jump there with the Quick Switcher
 
@@ -93,10 +68,30 @@ Link image folders or CBZ/ZIP archives to chapters and resume at the page you le
 
 ### Make it yours
 
-Follow your system theme, choose light or dark, or build a custom palette. Change the interface scale, reduce motion, rebind shortcuts, and switch between English, Türkçe, and 日本語 without restarting.
-
+Follow your system theme, choose light or dark, or build a custom palette. Pick any accent color and installed font, reorder or hide Home sections, and shrink the sidebar to icons. Change the interface scale, reduce motion, rebind shortcuts, and switch between English, Türkçe, and 日本語 without restarting.
 
 [See the full feature list, shortcuts, and limits →](FEATURES.md)
+
+## Build and run
+
+From the repository root, with a recent stable Rust toolchain and a graphics driver compatible with `wgpu`:
+
+```sh
+cargo build --release --locked
+cargo run --release --locked
+```
+
+- **CPU:** `x86_64` builds require an **x86-64-v3** CPU, including AVX2, BMI2, and FMA. Other architectures don’t use that baseline.
+- **Network:** AniList browsing and online manga need a connection. Local tracking and reading don’t require sign-in.
+- **One instance per profile:** If ZanUI is already running for the same local data directory, another launch shows a warning instead of opening the main interface.
+
+[Build and allocator options](BUILDING.md)
+
+## Under the hood
+
+ZanUI runs on [Yoru](https://github.com/metehan120/yoru), a retained-mode GUI framework in Rust that started as part of this app. It draws through `wgpu`, without a WebView or bundled browser engine.
+
+Linux and Windows are supported. macOS is a target, but is less tested; see the [platform build notes](BUILDING.md). The old egui interface is deprecated, but still available as an [opt-in build](BUILDING.md#legacy-egui-frontend).
 
 ## Philosophy
 
@@ -104,7 +99,6 @@ Follow your system theme, choose light or dark, or build a custom palette. Chang
 - **Fewer steps, not fewer choices.** Quick Switcher, saved filters, and Up Next save clicks without hiding the regular pages or controls.
 - **Stay useful while loading.** Keep available cached results visible during a refresh instead of replacing them with an empty page when a request fails.
 - **Keep the user in control.** Approve providers before using them, choose what syncs, and unlink local chapters without deleting the source files.
-
 
 ## How it was built
 
