@@ -2,7 +2,7 @@
 
 **Find your next anime or manga. Keep your place. Read without leaving the app.**
 
-[Website](https://metehan120.github.io/zanui/) · [Download](https://github.com/Metehan120/zanui/releases/tag/0.2.0) · [All features](FEATURES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
+[Website](https://zanuiapp.moe/) · [Download](https://github.com/Metehan120/zanui/releases/tag/0.2.0) · [All features](FEATURES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
 
 ![ZanUI’s dark Home screen with the spotlight banner and trending titles](docs/screenshots/home-dark.webp)
 
@@ -32,7 +32,7 @@ Both need a CPU with AVX2 and a graphics driver compatible with `wgpu`.
 
 *ZanUI running on COSMIC. Catalog data and artwork are provided by AniList.*
 
-[Drag between the light and dark themes on the website](https://metehan120.github.io/zanui/docs/theme-comparison.html)
+[Drag between the light and dark themes on the website](https://zanuiapp.moe/docs/theme-comparison.html)
 
 ### Jump there with the Quick Switcher
 
