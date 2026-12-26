@@ -54,8 +54,8 @@ destinations! {
     MangaProviders => (Some(Route::Settings), "manga_providers", "manga providers"),
     Shortcuts => (Some(Route::Settings), "shortcuts", "keyboard shortcuts hotkeys keybindings"),
     Notifications => (Some(Route::Settings), "notifications", "notification preferences"),
-    StorageNetwork => (Some(Route::Settings), "storage_network", "cache storage network"),
-    Advanced => (Some(Route::Settings), "advanced", "backups diagnostics"),
+    StorageNetwork => (Some(Route::Settings), "storage_network", "cache storage network updates version"),
+    Advanced => (Some(Route::Settings), "advanced", "backups diagnostics legal terms privacy policy"),
 }
 
 impl Jump {

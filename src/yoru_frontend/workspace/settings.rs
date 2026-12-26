@@ -755,6 +755,19 @@ fn mount_panes(
                     let request = preference_panel(ui, "", tr("network_pacing"), |ui| {
                         request_spacing(ui, initial.request_interval_ms)
                     });
+                    preference_panel(ui, "", tr("updates"), |ui| {
+                        let on = cx.settings.borrow().updates.check;
+                        let toggle =
+                            switch_row(ui, tr("updates_check"), tr("updates_check_hint"), on);
+                        let (handle, context) = (toggle.clone(), cx.clone());
+                        toggle.set_on_change(move |ui, on| {
+                            if !updates::change(&context, |updates| updates.check = on) {
+                                handle.set_on(ui, !on);
+                            }
+                        });
+                        divider(ui);
+                        updates::version_row(ui, cx);
+                    });
                     let automatic = preference_panel(ui, "", tr("automatic_sync"), |ui| {
                         let edits = switch_row(
                             ui,
@@ -838,17 +851,7 @@ fn mount_panes(
                     (popups, seconds, events.0, events.1, events.2, events.3)
                 });
             pane(ui, &mut nodes, active, Jump::Advanced, |ui| {
-                preference_panel(ui, "", tr("updates"), |ui| {
-                    let on = cx.settings.borrow().updates.check;
-                    let toggle = switch_row(ui, tr("updates_check"), tr("updates_check_hint"), on);
-                    let (handle, context) = (toggle.clone(), cx.clone());
-                    toggle.set_on_change(move |ui, on| {
-                        if !updates::change(&context, |updates| updates.check = on) {
-                            handle.set_on(ui, !on);
-                        }
-                    });
-                    updates::version_row(ui, cx);
-                    divider(ui);
+                preference_panel(ui, "", tr("updates_legal_title"), |ui| {
                     let on = cx.settings.borrow().updates.check_policies;
                     let toggle = switch_row(ui, tr("updates_legal"), tr("updates_legal_hint"), on);
                     controls::warn_when_off(ui, &toggle);
@@ -864,6 +867,7 @@ fn mount_panes(
                             handle.set_on(ui, false);
                         }
                     });
+                    divider(ui);
                     updates::policies_row(ui, cx);
                 });
                 preference_panel(ui, "", tr("library_backups"), |ui| {

@@ -12,7 +12,7 @@ What changed in each version of ZanUI, newest first. Your library and settings c
 
 - ZanUI tells you when there's a new version, with a button to download it. It never installs anything by itself.
 - A popup sums up what changed when the terms or privacy policy change.
-- Both checks run once a day. You can turn off each one, or check by hand, in **Settings → Advanced → Updates**.
+- Both checks run once a day. You can turn off each one, or check by hand: new versions in **Settings → Storage & network**, legal changes in **Settings → Advanced**.
 - The welcome screen and Settings link to the terms and privacy policy.
 
 The checks contact GitHub and zanuiapp.moe. The [privacy policy](https://zanuiapp.moe/privacy.html) covers this.

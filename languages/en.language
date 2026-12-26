@@ -1186,6 +1186,7 @@
   "updates": "Updates",
   "updates_check": "Check for updates",
   "updates_check_hint": "Once a day when you open ZanUI, ask GitHub whether there’s a new version. Nothing is installed.",
+  "updates_legal_title": "Legal Updates",
   "updates_legal": "Check for legal changes",
   "updates_legal_hint": "Once a day when you open ZanUI, look for changes to the ToS and Privacy Policy on the website.",
   "adult_confirm_title": "Are you an adult?",

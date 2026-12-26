@@ -1186,6 +1186,7 @@
   "updates": "アップデート",
   "updates_check": "アップデートを確認",
   "updates_check_hint": "ZanUI を開いたとき、1 日 1 回 GitHub に新しいバージョンがあるか確認します。自動でインストールはされません。",
+  "updates_legal_title": "規約の更新",
   "updates_legal": "規約の変更を確認",
   "updates_legal_hint": "ZanUI を開いたとき、1 日 1 回、ウェブサイトで利用規約とプライバシーポリシーの変更を確認します。",
   "adult_confirm_title": "成人ですか？",

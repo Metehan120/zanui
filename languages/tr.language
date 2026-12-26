@@ -1186,6 +1186,7 @@
   "updates": "Güncellemeler",
   "updates_check": "Güncellemeleri denetle",
   "updates_check_hint": "ZanUI’yi açtığınızda günde bir kez GitHub’a yeni sürüm olup olmadığını sorar. Hiçbir şey kurulmaz.",
+  "updates_legal_title": "Yasal güncellemeler",
   "updates_legal": "Yasal değişiklikleri denetle",
   "updates_legal_hint": "ZanUI’yi açtığınızda günde bir kez web sitesinde Hizmet Koşulları ve Gizlilik Politikası değişikliklerini denetler.",
   "adult_confirm_title": "Yetişkin misiniz?",
