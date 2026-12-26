@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="ZanUI is a native anime and manga client for Windows and Linux. Discover titles, track your library, and read your own manga. Free, open source, and usable without an account.">
   <meta name="color-scheme" content="dark light">
-  <title>ZanUI 2.0: native anime and manga client</title>
-  <link rel="icon" href="../docs/icons/zanui.ico" sizes="32x32">
-  <link rel="icon" href="../docs/icons/zanui-small.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="../docs/icons/zanui-256.png">
+  <title>ZanUI 2.1: native anime and manga client</title>
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon-192.png" type="image/png" sizes="192x192">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -29,7 +30,7 @@
       <div class="intro">
         <p>ZanUI is a native anime and manga client for your desktop. Browse the AniList catalog, keep your library on your own computer, and read your manga in the same window. No account needed.</p>
         <div class="actions">
-          <a class="button primary" href="#download">Get ZanUI 2.0</a>
+          <a class="button primary" href="#download">Get ZanUI 2.1</a>
           <a class="button" href="#new">See what’s new</a>
         </div>
         <p class="applies">The current <a href="terms.html">terms</a> and <a href="privacy.html">privacy policy</a> apply to everyone.</p>
@@ -56,7 +57,7 @@
         <source media="(prefers-color-scheme: light)" srcset="../docs/screenshots/home.webp">
         <img id="stage" data-view="home" src="../docs/screenshots/home-dark.webp" width="1600" height="900" alt="Home, with a featured title above a shelf of trending anime">
       </picture>
-      <p class="credit">Catalog data and artwork from AniList. The manga in Reader is made up.</p>
+      <p class="credit">Catalog data and artwork from AniList. The manga in Reader is made up. <a href="themes.html">Compare the themes side by side</a></p>
     </section>
 
     <section class="split" aria-labelledby="switcher-title">
@@ -93,7 +94,7 @@
       <h2 id="keep-title">Your library stays yours</h2>
       <dl>
         <div><dt>Track without signing in</dt><dd>Episodes, chapters, volumes, scores, notes and custom lists are saved on your computer. You can add titles AniList doesn’t have.</dd></div>
-        <div><dt>Nothing is collected</dt><dd>ZanUI and Yoru, the framework it’s built on, have no telemetry or analytics. ZanUI only connects to AniList and to the sites used by plugins you install. <a href="privacy.html">Privacy policy</a></dd></div>
+        <div><dt>Nothing is collected</dt><dd>ZanUI and Yoru, the framework it’s built on, have no telemetry or analytics. ZanUI only connects to AniList, to GitHub and this website to check for updates and policy changes, and to the sites used by plugins you install. <a href="privacy.html">Privacy policy</a></dd></div>
         <div><dt>Sync if you want to</dt><dd>Connect AniList and choose which entries sync. Everything else stays local.</dd></div>
         <div><dt>Read your own files</dt><dd>Open image folders and CBZ or ZIP archives, by page or as a continuous Webtoon strip. Each chapter reopens where you stopped.</dd></div>
         <div><dt>Bring a provider</dt><dd>Online chapters come from plugins you install and approve. ZanUI includes none.</dd></div>
@@ -118,7 +119,38 @@
 
     <section class="new" id="new" aria-labelledby="new-title">
       <div class="lead">
-        <h2 id="new-title">New in 2.0</h2>
+        <h2 id="new-title">New in 2.1</h2>
+        <p>A smaller release that keeps you up to date. Your library and settings carry over.</p>
+      </div>
+      <div class="changes">
+        <div>
+          <h3>Updates</h3>
+          <ul>
+            <li>A notice when there’s a new version</li>
+            <li>A popup when the terms or privacy policy change</li>
+            <li>A switch to turn off each check</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Notifications</h3>
+          <ul>
+            <li>Clearer list and popups, with icons</li>
+            <li>Opening the list marks them as read</li>
+          </ul>
+        </div>
+        <div>
+          <h3>App</h3>
+          <ul>
+            <li>Miso the cat as the logo and app icon</li>
+            <li>Optional adult titles from providers</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="new" aria-labelledby="new-2-0-title">
+      <div class="lead">
+        <h2 id="new-2-0-title">New in 2.0</h2>
         <p>The whole interface was rebuilt on <a href="https://github.com/metehan120/yoru">Yoru</a>, a Rust framework I started for this app. Your library and settings from 1.0 carry over.</p>
       </div>
       <div class="changes">
@@ -173,13 +205,13 @@
 
     <section class="download" id="download" aria-labelledby="download-title">
       <div>
-        <h2 id="download-title">Download ZanUI 2.0</h2>
+        <h2 id="download-title">Download ZanUI 2.1</h2>
         <p>Windows may ask you to confirm, because the file isn’t signed. On Linux, extract the archive and run the file inside.</p>
-        <p>You need a graphics driver that works with wgpu and a processor with AVX2 <span class="nowrap">(x86-64-v3)</span>. <a href="https://github.com/Metehan120/zanui/releases/tag/0.2.0">See the release on GitHub</a></p>
+        <p>You need a graphics driver that works with wgpu and a processor with AVX2 <span class="nowrap">(x86-64-v3)</span>. <a href="https://github.com/Metehan120/zanui/releases/latest">See the release on GitHub</a></p>
       </div>
       <div class="files">
-        <a class="button primary" href="https://github.com/Metehan120/zanui/releases/download/0.2.0/zanui-windows-x86-64.exe"><strong>Windows</strong><span>.exe, 35 MB</span></a>
-        <a class="button primary" href="https://github.com/Metehan120/zanui/releases/download/0.2.0/zanui-linux-x86-64.tar.gz"><strong>Linux</strong><span>.tar.gz, 19 MB</span></a>
+        <a class="button primary" href="https://github.com/Metehan120/zanui/releases/latest/download/zanui-windows-x86-64.exe"><strong>Windows</strong><span>.exe, 35 MB</span></a>
+        <a class="button primary" href="https://github.com/Metehan120/zanui/releases/latest/download/zanui-linux-x86-64.tar.gz"><strong>Linux</strong><span>.tar.gz, 19 MB</span></a>
       </div>
     </section>
 
@@ -210,7 +242,7 @@ cargo run --release --locked</code></pre>
 
   <footer>
     <p>ZanUI is a personal hobby project under the MIT license. It does not host or distribute episodes or chapters.</p>
-    <p><a href="features.html">All features</a> <a href="../docs/theme-comparison.html">Compare themes</a> <a href="providers.html">Write a provider</a> <a href="privacy.html">Privacy</a> <a href="terms.html">Terms</a></p>
+    <p><a href="features.html">All features</a> <a href="themes.html">Compare themes</a> <a href="providers.html">Write a provider</a> <a href="privacy.html">Privacy</a> <a href="terms.html">Terms</a></p>
   </footer>
   <script src="site.js"></script>
 </body>

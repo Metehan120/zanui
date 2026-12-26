@@ -294,7 +294,7 @@ impl Section {
                     })
                     .build(ui);
                 let host = section.cx.modals.clone();
-                button(ui, tr("cancel"), move |ui| host.close(ui));
+                modal::cancel(ui, move |ui| host.close(ui));
             });
         });
     }

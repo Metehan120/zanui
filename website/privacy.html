@@ -6,9 +6,10 @@
   <meta name="description" content="ZanUI has no telemetry or analytics. What it stores on your computer, what it sends to AniList, and how to delete it.">
   <meta name="color-scheme" content="dark light">
   <title>Privacy policy · ZanUI</title>
-  <link rel="icon" href="../docs/icons/zanui.ico" sizes="32x32">
-  <link rel="icon" href="../docs/icons/zanui-small.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="../docs/icons/zanui-256.png">
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon-192.png" type="image/png" sizes="192x192">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -26,11 +27,11 @@
   <main id="main" tabindex="-1">
     <article class="policy">
       <h1>Privacy policy</h1>
-      <p class="updated">Version 1. Last updated December 26, 2026. This is the current version, and it applies to everyone.</p>
+      <p class="updated">Version 2. Last updated December 26, 2026. This is the current version, and it applies to everyone.</p>
       <p class="short"><strong>ZanUI doesn’t collect any information about you.</strong> It has no telemetry, analytics, ads or crash reporting, and I don’t run a server that it reports to. The same goes for Yoru, the framework it’s built on.</p>
 
       <h2>What stays on your computer</h2>
-      <p>ZanUI saves your library, scores, notes, custom lists, settings, saved filters, reading positions and installed plugins in its own data folder. It also keeps a cache of catalog data and artwork, and a small log of how long each start took. Search history is forgotten when you close ZanUI. I can’t see any of it.</p>
+      <p>ZanUI saves your library, favorites, a copy of your AniList profile, scores, notes, custom lists, settings, saved filters, reading positions and installed plugins in its own data folder. It also keeps a cache of catalog data and artwork, and a small log of how long each start took. Search history is forgotten when you close ZanUI. I can’t see any of it.</p>
 
       <h2>What goes to AniList</h2>
       <p>ZanUI gets its catalog from AniList, so it contacts AniList even if you don’t sign in. AniList receives your searches, the pages you open, and your IP address, like any site you visit. Recommendations send a genre that matches your watch history, not the history itself.</p>
@@ -40,6 +41,9 @@
       <h2>Provider plugins</h2>
       <p>ZanUI comes with no plugins. If you install one, ZanUI contacts the sites that plugin uses to find and load chapters, and those sites can see your IP address and what you request. They have their own privacy policies.</p>
       <p>If a plugin needs an API key, ZanUI keeps it in your system’s credential store and sends it only to that plugin’s catalog site.</p>
+
+      <h2>Update checks</h2>
+      <p>From version 0.2.1, ZanUI looks for a new version on GitHub, and for changes to these policies on this website. It does each at most once a day when you open it, and when you choose <strong>Check now</strong>. This website is hosted by GitHub too, so GitHub sees your IP address and that the requests come from ZanUI, but nothing about you, your account or your library. ZanUI doesn’t install anything. You can turn either daily check off in <strong>Settings → Advanced</strong>.</p>
 
       <h2>How to delete your data</h2>
       <ul>
@@ -61,12 +65,18 @@
 
       <h2>Changes and questions</h2>
       <p>If this policy changes, the new version, its number and its date will be on this page. Changes apply to everyone from that date. ZanUI is open source, so you can <a href="https://github.com/metehan120/zanui">check the code</a> yourself. For questions, email <a href="mailto:zanuiapp@proton.me">zanuiapp@proton.me</a>.</p>
+
+      <h2 id="history">Version history</h2>
+      <dl>
+        <div><dt>Version 2</dt><dd>December 26, 2026. Added update checks, which contact GitHub and zanuiapp.moe.</dd></div>
+        <div><dt>Version 1</dt><dd>December 26, 2026. First version.</dd></div>
+      </dl>
     </article>
   </main>
 
   <footer>
     <p>ZanUI is a personal hobby project under the MIT license. It does not host or distribute episodes or chapters.</p>
-    <p><a href="index.html">Home</a> <a href="features.html">All features</a> <a href="providers.html">Write a provider</a> <a href="privacy.html">Privacy</a> <a href="terms.html">Terms</a></p>
+    <p><a href="index.html">Home</a> <a href="features.html">All features</a> <a href="themes.html">Compare themes</a> <a href="providers.html">Write a provider</a> <a href="privacy.html">Privacy</a> <a href="terms.html">Terms</a></p>
   </footer>
 </body>
 </html>

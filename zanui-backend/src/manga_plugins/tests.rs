@@ -44,7 +44,9 @@ fn title_ratings_hide_unknown_and_unrated_titles_in_every_mode() {
         (true, TitleFilter::AllAges, vec!["family"]),
         (true, TitleFilter::Teen, vec!["family", "teen"]),
         (true, TitleFilter::Adult, vec!["family", "teen", "adult"]),
-        (false, TitleFilter::Adult, vec!["family"]),
+        (false, TitleFilter::AllAges, vec!["family"]),
+        (false, TitleFilter::Teen, vec!["family", "teen"]),
+        (false, TitleFilter::Adult, vec!["family", "teen"]),
     ] {
         let mut titles = results();
         filter_titles(&mut titles, declared, filter);

@@ -4,13 +4,13 @@ A provider tells ZanUI how to find titles, list chapters, and locate page images
 
 ## 1. Build and run the demo
 
-Install `wat2wasm` from [WABT](https://github.com/WebAssembly/wabt). From the ZanUI repository root, build the [bundled demo](crates/zanui-backend/tests/demo-manga-provider.wat):
+Install `wat2wasm` from [WABT](https://github.com/WebAssembly/wabt). From the ZanUI repository root, build the [bundled demo](zanui-backend/tests/demo-manga-provider.wat):
 
 ```sh
-wat2wasm crates/zanui-backend/tests/demo-manga-provider.wat -o demo.wasm
+wat2wasm zanui-backend/tests/demo-manga-provider.wat -o demo.wasm
 ```
 
-1. Open **Settings → Manga Providers**, install `demo.wasm`, and approve the **Demo** provider.
+1. Open **Settings → Providers**, install `demo.wasm`, and approve the **Demo** provider.
 2. Open any manga’s details and choose **Read → Read online**. Select **Demo**, search, and open the result’s chapter **12.5**.
 3. The reader should show one public sample image from Wikimedia Commons. The demo ignores the search text. Its catalog is local to the plugin, but the page image still needs a network connection.
 
@@ -18,7 +18,7 @@ Approval applies to the exact installed bytes. To test a changed build with the 
 
 ## 2. Turn the demo into your own provider
 
-1. Copy `crates/zanui-backend/tests/demo-manga-provider.wat` to a new `.wat` file. Change the manifest `id` and `name`. Keep `api_version` at `1` while working on the bundled catalog. For a first edit, `demo` → `mymg` and `Demo` → `MyMG` preserve the manifest’s byte length.
+1. Copy `zanui-backend/tests/demo-manga-provider.wat` to a new `.wat` file. Change the manifest `id` and `name`. Keep `api_version` at `1` while working on the bundled catalog. For a first edit, `demo` → `mymg` and `Demo` → `MyMG` preserve the manifest’s byte length.
 2. Replace the three response arrays in the WAT data segments: the results for `search`, the chapters for a title, and the ordered image URLs for a chapter. Use pages you have permission to serve. Keep title and chapter IDs stable across releases so existing bookmarks still identify the same chapter.
 3. If you change a JSON string’s length, update the corresponding return value’s **low 32 bits** to its new UTF-8 byte count. Count the decoded JSON bytes, not the WAT escape sequences: `\22` is one byte. The **high 32 bits** hold the data segment’s offset. For example, the demo’s search result at offset `128` is `53` bytes, so it returns `(128 << 32) | 53`. If a response grows, move segments as needed so they do not overlap each other or the input buffer at offset `1024`.
 4. Rebuild the `.wat` with `wat2wasm`, then install and test it as above. For a real provider, parse each UTF-8 request as JSON and dispatch on `op`; the demo’s single-byte check is only a fixture. Filter searches by `query`, look up chapters by `title_id`, and resolve pages by `chapter_id`. Return `[]` when a search has no matches. A chapter needs at least one page to open.
@@ -36,7 +36,7 @@ You can also use any language that produces a **core** `.wasm` module with the e
 
 For a catalog that requires a key, add `"api_key": true` to the existing API v2 manifest. Omit it or set it to `false` for an unauthenticated catalog. **Do not put the key itself in the manifest or WASM.** There is no API version change or additional export.
 
-After approving the provider, users enter, replace, or clear the key in **Settings → Manga Providers → API key**. ZanUI stores it in the OS credential store for that profile and approved provider build. An opted-in catalog needs a saved key before ZanUI makes a request. The key must be 1–1024 printable ASCII characters without spaces.
+After approving the provider, users enter, replace, or clear the key in **Settings → Providers → API key**. ZanUI stores it in the OS credential store for that profile and approved provider build. An opted-in catalog needs a saved key before ZanUI makes a request. The key must be 1–1024 printable ASCII characters without spaces.
 
 ZanUI sends the key as the `X-API-Key` header on catalog GETs to the exact approved `catalog_host`. It does not include the key in WASM inputs, URLs, or page-image requests. The catalog must not echo it back in its response. Replacing the approved build or uninstalling the provider clears its saved key.
 
@@ -48,9 +48,18 @@ Existing JSON catalogs omit `format` (or set it to `"json"`) and receive the ori
 
 ### Optional title ratings
 
-Providers using either API version can declare `"title_ratings": true` in the manifest and add `"rating": "all_ages"`, `"rating": "teen"`, or `"rating": "adult"` to each eligible search result. Use a reliable age classification; do not label unknown results as all-ages. Every other rating value is treated as restricted. Missing and restricted ratings stay hidden regardless of the setting. Providers that omit the capability can still be installed and return `all_ages` titles, but need to declare the capability to include `teen` or `adult` titles. ZanUI 2.0 and earlier hide `adult` titles.
+Providers using either API version can declare `"title_ratings": true` in the manifest and add `"rating": "all_ages"`, `"rating": "teen"`, or `"rating": "adult"` to each eligible search result. ZanUI can’t know or check a title’s age rating itself; it goes by what the provider says. Use a reliable age classification; do not label unknown results as all-ages or teen. If the age rating is unknown, use `adult`, so only people who turned on adult titles see it. Every other rating value is treated as restricted. Missing and restricted ratings stay hidden regardless of the setting. Providers that omit the capability can still be installed and return `all_ages` and `teen` titles, but need to declare it to include `adult` titles. ZanUI 2.0 and earlier also need it for `teen`, and always hide `adult` titles.
 
-**Settings → Providers → All-ages results only** defaults to off. The setting applies to new searches and resets on app restart. While it is off, teen-rated results from providers that declare the capability are included. Adult-rated results also need **Adult content** in **Settings → Content** and **Settings → Providers → Adult titles (18+)**; both are saved and default to off. Resuming a saved chapter rechecks its title against the current filter before opening the chapter. Search requests are unchanged; the host filters the returned results.
+**Settings → Providers → All-ages results only** is **off by default**, so titles the provider rates `all_ages` or `teen` show unless people change it:
+
+| Rating | By default | What changes it |
+| --- | --- | --- |
+| `all_ages` | Shown | Nothing, it always shows |
+| `teen` | Shown | Turning on **All-ages results only** hides it |
+| `adult` | Hidden | Turning on both **Settings → Content → Adult content** and **Settings → Providers → Adult titles (18+)** shows it, unless **All-ages results only** is on |
+| Other or none | Hidden | Nothing, it never shows |
+
+`adult` also needs `"title_ratings": true` in the manifest. **All-ages results only** applies to new searches and is off again after a restart; the two adult settings are saved. Resuming a saved chapter rechecks its title against the current filter before opening the chapter. Search requests are unchanged; the host filters the returned results.
 
 ## ABI reference
 
@@ -102,7 +111,7 @@ The reader accepts up to 256 title matches, 1,024 chapters, and 512 pages per re
 | What you see | What to check |
 | --- | --- |
 | Plugin fails to install | Inspect the WASM for imports, a start section, and missing exports. Check that the manifest pointer, byte length, and JSON are valid. |
-| Provider isn’t available under **Read online** | Check **Settings → Manga Providers** and approve the currently installed bytes. |
+| Provider isn’t available under **Read online** | Check **Settings → Providers** and approve the currently installed bytes. |
 | Invalid response or empty results | Verify the packed pointer and length, the operation’s JSON shape, and the result limits. Search can return `[]`, but an empty page list cannot open a chapter. |
 | Catalog request fails | Check the exact `catalog_host`, public DNS, HTTPS on port 443, HTTP 200, the requested JSON or HTML content type, and the 512 KiB response cap. Redirects and compressed responses are not accepted. |
 | A chapter opens but a page won’t load | Check that the URL serves image bytes directly over public HTTPS, without a redirect or credentials, and fits the download and image decode limits. |

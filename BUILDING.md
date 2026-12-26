@@ -12,15 +12,23 @@ cargo test -p zanui-backend --locked          # Backend only
 
 Cargo builds for `x86_64` use the `x86-64-v3` baseline by default. The resulting binary requires a CPU with the v3 instruction set, including AVX2, BMI2, and FMA. Other target architectures are unchanged by this setting. It runs on x86_64 Linux with GNU libc and on Windows. macOS remains a target without equivalent validation.
 
+## App icon
+
+**Linux:** After a release build, `linux/install.sh` installs ZanUI for your user in `~/.local/bin`, with its icon and an entry in the app menu. To install another binary, give its path: `linux/install.sh path/to/zanui`. Some desktops only show the icon once this entry is installed. `linux/uninstall.sh` removes all of it again, but keeps your library and settings.
+
+**Windows:** The build puts `docs/icons/zanui.ico` in the `.exe`. This needs a resource compiler: `rc.exe` from the Windows SDK for MSVC builds, or `windres` from MinGW-w64 for GNU builds, including those made on Linux.
+
 ## Allocator selection
 
-The default build uses `rsmalloc` on x86-64 Linux GNU targets and the system allocator elsewhere. RSMalloc is an alpha release and requires Rust 1.96+ and working libc RSEQ registration (glibc 2.35+). If your environment does not provide RSEQ, or you prefer another allocator, disable the default features and explicitly enable Yoru with just one allocator:
+The default build uses the system allocator. To use another one, disable the default features and enable just one allocator:
 
 ```sh
-cargo build --release --locked --no-default-features --features yoru,system-allocator
-cargo build --release --locked --no-default-features --features yoru,mimalloc
-cargo build --release --locked --no-default-features --features yoru,hardened-malloc
+cargo build --release --locked --no-default-features --features rsmalloc
+cargo build --release --locked --no-default-features --features mimalloc
+cargo build --release --locked --no-default-features --features hardened-malloc
 ```
+
+`rsmalloc` is an alpha release for x86-64 Linux GNU targets; other targets fall back to the system allocator. It requires Rust 1.96+ and working libc RSEQ registration (glibc 2.35+).
 
 `mimalloc` uses its `secure` feature. The optional `hardened-malloc` build requires a 64-bit Linux/Android target, a C23-capable compiler, an archiver, and compatible target libc headers. It reserves substantial virtual address space and can require a higher Linux `vm.max_map_count` on restrictive systems. Use the system allocator on unsupported targets. Do not pass `--all-features`: selecting more than one allocator is a compile-time error.
 

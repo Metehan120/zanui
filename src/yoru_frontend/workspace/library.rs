@@ -642,7 +642,12 @@ fn detail_change(
             move |ui, result| {
                 ui.remove_element(notice);
                 if let Err(error) = result {
-                    view.notifications.push(ui, tr("my_library"), error);
+                    view.notifications.push_as(
+                        ui,
+                        crate::yoru_frontend::notifications::Kind::Problem,
+                        tr("my_library"),
+                        error,
+                    );
                 }
                 check_detail(ui, &view, controls, page, id);
             },

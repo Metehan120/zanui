@@ -1,5 +1,6 @@
 //! ZanUI's native retained frontend. Page subtrees own their event handlers;
 //! the shell, shared backend settings, and async dispatcher live for the window.
+mod app_icon;
 mod artwork;
 mod artwork_accent;
 mod calendar;
@@ -11,11 +12,13 @@ mod fonts;
 mod i18n;
 mod jumps;
 mod markdown;
+mod mascot;
 mod modal;
 mod motion;
 mod notifications;
 mod page;
 mod people;
+mod policies;
 mod reader;
 mod shortcuts;
 mod sidebar;
@@ -23,6 +26,7 @@ mod skeleton;
 mod switcher;
 mod theme;
 mod topbar;
+mod updates;
 mod welcome;
 mod workspace;
 
@@ -457,6 +461,7 @@ pub(super) fn run(
         theme::portal::Monitor::start(&runtime, system_light.clone(), waker.clone());
     app.setup(move |ui| {
         let setup_started = std::time::Instant::now();
+        app_icon::install(ui);
         let log_runtime = runtime.clone();
         setup(ui, runtime, settings, notice, waker, system_light);
         log_startup(&log_runtime, started, setup_started);
@@ -593,7 +598,12 @@ fn setup(
             drag_scroll::install(ui, move || modals.is_open());
             workspace::sync::start(ui, &cx);
             if let Some(notice) = &notice {
-                cx.notifications.push(ui, tr("settings"), notice.as_str());
+                cx.notifications.push_as(
+                    ui,
+                    notifications::Kind::Problem,
+                    tr("settings"),
+                    notice.as_str(),
+                );
             }
             let bar = topbar::TopBar::build(ui, &cx, bar_root);
             cx.navigation.borrow_mut().topbar = Some(bar);
@@ -688,6 +698,10 @@ fn setup(
             shortcuts::install(ui, &cx);
             if !welcome::show(ui, &cx) {
                 cx.mount(ui);
+                // The first check waits for the next start if the Privacy Policy just changed.
+                if !policies::notify(ui, &cx, zanui::policies::BUILT_IN.clone()) {
+                    updates::start(ui, &cx);
+                }
             }
         });
     });
@@ -768,6 +782,7 @@ fn column(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
 }
 
 pub(super) fn instance_warning(ui: &mut Ui) {
+    app_icon::install(ui);
     ui.stack(
         StackLayout::vertical(Size::Fill, Size::Fill)
             .padding(14.0)

@@ -131,6 +131,20 @@ main > .notice { padding-top: clamp(2rem, 4vw, 3rem); }
 .terminal pre { margin: 0; padding: 1.2rem 1.4rem; overflow-x: auto; font: .98rem/1.8 ui-monospace, "Cascadia Code", "Noto Sans Mono", monospace; }
 .terminal button { position: absolute; top: .7rem; right: .7rem; font-size: .9rem; padding: .3rem .8rem; background: var(--bg); }
 
+.themes-page h1 { font-size: clamp(2.2rem, 5vw, 3.2rem); letter-spacing: -.03em; line-height: 1.1; }
+main > .themes-page { padding-top: clamp(2rem, 5vw, 3.5rem); }
+.themes-page .lede { margin: .8rem 0 1.6rem; font-size: 1.15rem; color: var(--soft); }
+.compare { --split: 50%; position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: .75rem; }
+.compare.ready { cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.compare:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.compare img { border: 0; border-radius: 0; }
+.compare .light { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--split)) 0 0); }
+.compare .tag { position: absolute; bottom: .8rem; left: calc(var(--split) + .9rem); padding: .15rem .75rem; border-radius: 1rem; font-size: .9rem; background: #0e1217; color: #edf2f4; border: 1px solid #29323d; }
+.compare .light .tag { left: auto; right: calc(100% - var(--split) + .9rem); background: #fff; color: #17221e; border-color: #c9d6d1; }
+.divider { position: absolute; inset-block: 0; left: var(--split); width: 3px; background: var(--pick); transform: translateX(-50%); pointer-events: none; }
+.ready .divider::after { content: ""; position: absolute; top: 50%; left: 50%; width: 2.75rem; height: 2.75rem; transform: translate(-50%, -50%); border-radius: 50%; border: 3px solid #0b1512; box-shadow: 0 0 0 3px var(--pick); background: var(--pick) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b1512' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 7l-5 5 5 5M15 7l5 5-5 5'/%3E%3C/svg%3E") center / 1.5rem no-repeat; }
+.compare input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
+
 .policy { max-width: 46rem; margin-inline: auto; padding: clamp(2.5rem, 6vw, 4.5rem) var(--gutter) 0; }
 .policy h1 { font-size: clamp(2.2rem, 5vw, 3.2rem); letter-spacing: -.03em; line-height: 1.1; }
 .policy h2 { font-size: 1.35rem; letter-spacing: 0; margin: 2.4rem 0 .6rem; }

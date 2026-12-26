@@ -164,6 +164,26 @@ mod tests {
     use crate::settings::Settings;
 
     #[test]
+    fn over_18_lasts_until_every_adult_setting_is_off() {
+        let over_18 = |adult_content, provider_titles| {
+            let mut settings = Settings {
+                enable_hentai: adult_content,
+                over_18: true,
+                ..Settings::default()
+            };
+            settings.look.provider_adult_titles = provider_titles;
+            settings.normalized().over_18
+        };
+        assert!(over_18(true, true));
+        assert!(over_18(true, false));
+        assert!(over_18(false, true));
+        assert!(!over_18(false, false));
+        // Turned on before ZanUI asked.
+        let older: Settings = toml::from_str("enable_hentai = true").unwrap();
+        assert!(older.normalized().over_18);
+    }
+
+    #[test]
     fn look_survives_saving_and_ignores_names_it_does_not_know() {
         let look = Look {
             accent: Accent::Custom,

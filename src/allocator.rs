@@ -14,7 +14,7 @@
 compile_error!(
     "allocator features are mutually exclusive; select only one of rsmalloc, system-allocator, \
      mimalloc, or hardened-malloc. To replace the default allocator for ZanUI, use \
-     --no-default-features --features yoru,<allocator>"
+     --no-default-features --features <allocator>"
 );
 
 #[cfg(all(

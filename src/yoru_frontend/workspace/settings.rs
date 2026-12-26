@@ -11,7 +11,7 @@ use crate::yoru_frontend::{
     fonts,
     i18n::{language_name, tr},
     jumps::{self, Jump},
-    motion, sidebar, theme,
+    modal, motion, policies, sidebar, theme, updates,
 };
 use std::{
     cell::Cell,
@@ -95,12 +95,8 @@ const CATEGORIES: [(Jump, &'static str, &'static str, Icon); 7] = [
 
 /// Pages on the website, below the categories.
 const LINKS: [(&str, &str, Icon); 2] = [
-    ("terms", "https://zanuiapp.moe/terms.html", Icon::FileText),
-    (
-        "privacy_policy",
-        "https://zanuiapp.moe/privacy.html",
-        Icon::Shield,
-    ),
+    ("terms", policies::TERMS, Icon::FileText),
+    ("privacy_policy", policies::PRIVACY, Icon::Shield),
 ];
 
 thread_local! {
@@ -293,18 +289,7 @@ fn category_navigation(
             let cx = cx.clone();
             if let Some(mut frame) = ui.frame_mut(item.root) {
                 frame.set_on_click(move |ui, _| {
-                    let notifications = cx.notifications.clone();
-                    crate::yoru_frontend::catalog::open_link_reporting(
-                        ui,
-                        &cx,
-                        nav,
-                        url.to_owned(),
-                        move |ui, error| {
-                            if let Some(error) = error {
-                                notifications.push(ui, tr(label), error);
-                            }
-                        },
-                    );
+                    policies::open(ui, &cx, nav, label, url);
                 });
             }
             links.push(item);
@@ -750,6 +735,15 @@ fn mount_panes(
                             tr("show_the_hentai_category_and_adult_18"),
                             initial.enable_hentai,
                         );
+                        let (handle, context) = (adult.clone(), cx.clone());
+                        adult.set_on_change(move |ui, on| {
+                            if on && !context.settings.borrow().over_18 {
+                                // It stays off until that is confirmed.
+                                handle.set_on(ui, false);
+                                let handle = handle.clone();
+                                confirm_adult(ui, &context, move |ui| handle.set_on(ui, true));
+                            }
+                        });
                         (title, sort, add_mode, adult)
                     })
                 });
@@ -844,6 +838,34 @@ fn mount_panes(
                     (popups, seconds, events.0, events.1, events.2, events.3)
                 });
             pane(ui, &mut nodes, active, Jump::Advanced, |ui| {
+                preference_panel(ui, "", tr("updates"), |ui| {
+                    let on = cx.settings.borrow().updates.check;
+                    let toggle = switch_row(ui, tr("updates_check"), tr("updates_check_hint"), on);
+                    let (handle, context) = (toggle.clone(), cx.clone());
+                    toggle.set_on_change(move |ui, on| {
+                        if !updates::change(&context, |updates| updates.check = on) {
+                            handle.set_on(ui, !on);
+                        }
+                    });
+                    updates::version_row(ui, cx);
+                    divider(ui);
+                    let on = cx.settings.borrow().updates.check_policies;
+                    let toggle = switch_row(ui, tr("updates_legal"), tr("updates_legal_hint"), on);
+                    controls::warn_when_off(ui, &toggle);
+                    let (handle, context) = (toggle.clone(), cx.clone());
+                    toggle.set_on_change(move |ui, on| {
+                        if !on {
+                            // It stays on until that is confirmed.
+                            handle.set_on(ui, true);
+                            updates::confirm_policies_off(ui, &context, &handle);
+                        } else if !updates::change(&context, |updates| {
+                            updates.check_policies = true
+                        }) {
+                            handle.set_on(ui, false);
+                        }
+                    });
+                    updates::policies_row(ui, cx);
+                });
                 preference_panel(ui, "", tr("library_backups"), |ui| {
                     super::backups::mount(ui, cx, area.root)
                 });
@@ -1328,6 +1350,33 @@ fn setting_row<T>(
     result.expect("settings control mounted")
 }
 
+/// Asks whether the user is an adult, and calls `confirmed` if they say so.
+fn confirm_adult(ui: &mut Ui, cx: &Context, mut confirmed: impl FnMut(&mut Ui) + 'static) {
+    let dialog = cx
+        .modals
+        .show_wide(ui, tr("adult_confirm_title"), 440.0, 300.0);
+    dialog.body.add(ui, |ui| {
+        styled_text_block(ui, tr("adult_confirm_body"), 14.0, |text| text);
+    });
+    let host = cx.modals.clone();
+    ui.child_of(dialog.footer, |ui| {
+        ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
+            |ui| {
+                let cancelled = host.clone();
+                modal::cancel(ui, move |ui| cancelled.close(ui));
+                let width = title_width(ui, tr("adult_confirm_yes"));
+                modal::primary(tr("adult_confirm_yes"), width)
+                    .on_click(move |ui| {
+                        host.close(ui);
+                        confirmed(ui);
+                    })
+                    .build(ui);
+            },
+        );
+    });
+}
+
 /// A setting that is on or off.
 fn switch_row(ui: &mut Ui, title: &str, description: &str, on: bool) -> ToggleHandle {
     let mut handle = None;
@@ -1460,6 +1509,8 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         )+ };
     }
     update!(
+        seen_policies,
+        updates,
         ui_language,
         title_language,
         continue_watching_sort,
@@ -1509,6 +1560,7 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         reader_tips_seen,
         provider_adult_titles,
     );
+    target.update_over_18();
 }
 
 #[cfg(test)]

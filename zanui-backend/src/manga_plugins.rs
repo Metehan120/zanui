@@ -101,7 +101,7 @@ pub enum TitleFilter {
 fn filter_titles(titles: &mut Vec<ProviderTitle>, rated_provider: bool, filter: TitleFilter) {
     titles.retain(|title| match title.rating {
         Some(TitleRating::AllAges) => true,
-        Some(TitleRating::Teen) => rated_provider && filter >= TitleFilter::Teen,
+        Some(TitleRating::Teen) => filter >= TitleFilter::Teen,
         Some(TitleRating::Adult) => rated_provider && filter >= TitleFilter::Adult,
         Some(TitleRating::Restricted) | None => false,
     });
@@ -585,7 +585,7 @@ fn validate_api_key(key: &str) -> Result<(), String> {
 fn api_key_error(error: CredentialError) -> String {
     match error {
         CredentialError::Missing => {
-            "This provider needs an API key. Set one in Settings → Manga Providers."
+            "This provider needs an API key. Set one in Settings → Providers."
         }
         CredentialError::Unavailable | CredentialError::Denied => {
             "The OS credential store is unavailable or locked. Unlock it and retry."

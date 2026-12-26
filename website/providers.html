@@ -6,9 +6,10 @@
   <meta name="description" content="How to write a provider plugin for ZanUI in Rust and WebAssembly: a complete example, the API and its limits.">
   <meta name="color-scheme" content="dark light">
   <title>Write a provider · ZanUI</title>
-  <link rel="icon" href="../docs/icons/zanui.ico" sizes="32x32">
-  <link rel="icon" href="../docs/icons/zanui-small.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="../docs/icons/zanui-256.png">
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon-192.png" type="image/png" sizes="192x192">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -174,7 +175,19 @@ cargo build --release --target wasm32-unknown-unknown</code></pre>
       <p>Add <code>"format":"html"</code> next to <code>"get"</code>. The reply then starts with one extra letter: <code>S</code> for search, <code>C</code> for chapters or <code>P</code> for pages. API keys don’t work with HTML.</p>
 
       <h2 id="ratings">Age ratings</h2>
-      <p>Give each search result a <code>rating</code> of <code>all_ages</code> or <code>teen</code>. To include teen titles, also add <code>"title_ratings":true</code> to the manifest. Results with no rating, or any other one, are always hidden. Teen titles only show when “All-ages results only” is off.</p>
+      <p>ZanUI can’t know who a title is for, so your provider has to say it. Give each search result a <code>rating</code>. ZanUI trusts it and doesn’t check it.</p>
+      <p>“All-ages results only” is off by default, so people see titles you rate <code>all_ages</code> or <code>teen</code> unless they change it:</p>
+      <div class="table" tabindex="0"><table>
+        <thead><tr><th scope="col">Rating</th><th scope="col">By default</th><th scope="col">What changes it</th></tr></thead>
+        <tbody>
+          <tr><td><code>all_ages</code></td><td>Shown</td><td>Nothing, it always shows</td></tr>
+          <tr><td><code>teen</code></td><td>Shown</td><td>Turning on “All-ages results only” hides it</td></tr>
+          <tr><td><code>adult</code></td><td>Hidden</td><td>Turning on both “Adult content” and “Adult titles (18+)” shows it, unless “All-ages results only” is on. Needs ZanUI 2.1.</td></tr>
+          <tr><td>Other or none</td><td>Hidden</td><td>Nothing, it never shows</td></tr>
+        </tbody>
+      </table></div>
+      <p>To use <code>adult</code>, also add <code>"title_ratings":true</code> to the manifest. Without it, ZanUI shows titles up to <code>teen</code> and hides <code>adult</code> ones. ZanUI 2.0 needs it for <code>teen</code> too. If you don’t know a title’s age rating, use <code>adult</code>. Then only people who turned on adult titles see it. Without a rating, nobody does.</p>
+      <p>“Adult content” is in Settings under Content, and the other two are under Providers.</p>
 
       <h2 id="limits">Limits</h2>
       <div class="table" tabindex="0"><table>
@@ -200,6 +213,7 @@ cargo build --release --target wasm32-unknown-unknown</code></pre>
           <tr><td>It won’t install</td><td>Your own host in <code>HOST</code>, no imports or start function, all exports present, and a valid manifest</td></tr>
           <tr><td>It isn’t in the list</td><td>It’s approved in Settings, under Providers</td></tr>
           <tr><td>No results, or an invalid response</td><td>The position and length you return, the JSON, and the ratings</td></tr>
+          <tr><td>Some titles are missing</td><td>Their <code>rating</code>, <code>"title_ratings":true</code> in the manifest, and the settings under <a href="#ratings">Age ratings</a></td></tr>
           <tr><td>The catalog request fails</td><td>The exact host, HTTPS, status 200, the content type, no redirects, no compression, and under 512 KiB</td></tr>
           <tr><td>A page won’t load</td><td>The address leads straight to an image, without a redirect</td></tr>
         </tbody>
@@ -209,7 +223,7 @@ cargo build --release --target wasm32-unknown-unknown</code></pre>
 
   <footer>
     <p>ZanUI is a personal hobby project under the MIT license. It does not host or distribute episodes or chapters.</p>
-    <p><a href="index.html">Home</a> <a href="features.html">All features</a> <a href="providers.html">Write a provider</a> <a href="privacy.html">Privacy</a> <a href="terms.html">Terms</a></p>
+    <p><a href="index.html">Home</a> <a href="features.html">All features</a> <a href="themes.html">Compare themes</a> <a href="providers.html">Write a provider</a> <a href="privacy.html">Privacy</a> <a href="terms.html">Terms</a></p>
   </footer>
 </body>
 </html>

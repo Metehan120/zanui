@@ -1,7 +1,21 @@
-//! Checks that every language pack has the same, valid keys.
+//! Checks that every language pack has the same, valid keys, and gives the Windows build its icon.
 use std::{collections::BTreeMap, fs};
 
 fn main() {
+    check_languages();
+    // The target, as Windows builds can also be made on Linux.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=docs/icons/zanui.ico");
+        winresource::WindowsResource::new()
+            .set_icon("docs/icons/zanui.ico")
+            .set("ProductName", "ZanUI")
+            .set("FileDescription", "ZanUI")
+            .compile()
+            .expect("could not add the icon; is a Windows resource compiler installed?");
+    }
+}
+
+fn check_languages() {
     let packs = ["en", "tr", "ja"].map(|tag| {
         let path = format!("languages/{tag}.language");
         println!("cargo:rerun-if-changed={path}");

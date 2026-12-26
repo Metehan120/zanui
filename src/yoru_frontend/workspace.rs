@@ -31,6 +31,11 @@ const PAGE_GAP: f32 = page::GAP;
 /// Saves the settings that differ and applies them. False if none do.
 pub(super) use settings::backdrop_label;
 
+/// A button as wide as its title.
+pub(super) fn fitted_button(ui: &mut Ui, title: &str, click: impl FnMut(&mut Ui) + 'static) {
+    settings::button(ui, title, click);
+}
+
 pub(super) fn save_settings(
     cx: &Context,
     before: &zanui::backend::settings::Settings,

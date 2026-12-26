@@ -1,0 +1,16 @@
+{
+  "terms": {
+    "version": 1,
+    "changes": {}
+  },
+  "privacy": {
+    "version": 2,
+    "changes": {
+      "2": {
+        "en": "Added update checks, which contact GitHub and zanuiapp.moe.",
+        "tr": "GitHub’a ve zanuiapp.moe’ye bağlanan güncelleme denetimi eklendi.",
+        "ja": "GitHub と zanuiapp.moe に接続するアップデート確認を追加しました。"
+      }
+    }
+  }
+}

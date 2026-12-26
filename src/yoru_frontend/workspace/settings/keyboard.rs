@@ -59,7 +59,12 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                         binding.draw(ui);
                     }
                 }
-                Err(error) => cx.notifications.push(ui, tr("shortcut_error"), error),
+                Err(error) => cx.notifications.push_as(
+                    ui,
+                    crate::yoru_frontend::notifications::Kind::Problem,
+                    tr("shortcut_error"),
+                    error,
+                ),
             }
         });
     });
@@ -103,7 +108,12 @@ impl Binding {
             assign(bindings, self.action, keys)
         }) {
             Ok(()) => self.draw(ui),
-            Err(error) => self.cx.notifications.push(ui, tr("shortcut_error"), error),
+            Err(error) => self.cx.notifications.push_as(
+                ui,
+                crate::yoru_frontend::notifications::Kind::Problem,
+                tr("shortcut_error"),
+                error,
+            ),
         }
     }
 

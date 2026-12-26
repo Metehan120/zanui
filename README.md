@@ -2,7 +2,7 @@
 
 **Find your next anime or manga. Keep your place. Read without leaving the app.**
 
-[Website](https://zanuiapp.moe/) · [Download](https://github.com/Metehan120/zanui/releases/tag/0.2.0) · [All features](FEATURES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
+[Website](https://zanuiapp.moe/) · [Download](https://github.com/Metehan120/zanui/releases/latest) · [All features](FEATURES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
 
 The current versions of the [terms of service](https://zanuiapp.moe/terms.html) and [privacy policy](https://zanuiapp.moe/privacy.html) apply to everyone who uses ZanUI.
 
@@ -12,7 +12,7 @@ ZanUI is a desktop app for discovering anime and manga, tracking your library, a
 
 ## Download
 
-Get ZanUI 2.0 from the [release page](https://github.com/Metehan120/zanui/releases/tag/0.2.0):
+Get ZanUI 2.1 from the [release page](https://github.com/Metehan120/zanui/releases/latest):
 
 - **Windows:** open `zanui-windows-x86-64.exe`. It isn’t signed, so Windows may ask you to confirm.
 - **Linux:** extract `zanui-linux-x86-64.tar.gz` and run the file inside.
@@ -30,7 +30,7 @@ Both need a CPU with AVX2 and a graphics driver compatible with `wgpu`.
 
 **ZanUI and Yoru don’t collect any information about you.** There’s no telemetry, analytics or crash reporting, and nothing is sent to me.
 
-Your library, notes and settings stay on your computer, unless you choose to sync your lists with AniList. ZanUI connects to AniList for catalog data and artwork, and to the sites used by any provider plugins you install.
+Your library, notes and settings stay on your computer, unless you choose to sync your lists with AniList. ZanUI connects to AniList for catalog data and artwork, to GitHub and zanuiapp.moe once a day to check for updates and policy changes (you can turn both off), and to the sites used by any provider plugins you install.
 
 [Read the full privacy policy](https://zanuiapp.moe/privacy.html)
 
@@ -42,7 +42,7 @@ Your library, notes and settings stay on your computer, unless you choose to syn
 
 *ZanUI running on COSMIC. Catalog data and artwork are provided by AniList.*
 
-[Drag between the light and dark themes on the website](https://zanuiapp.moe/docs/theme-comparison.html)
+[Drag between the light and dark themes on the website](https://zanuiapp.moe/themes.html)
 
 ### Jump there with the Quick Switcher
 

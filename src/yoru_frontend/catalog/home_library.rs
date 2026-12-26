@@ -576,8 +576,9 @@ impl View {
                         view.state.borrow_mut().library = Rc::new(library);
                         view.draw_continue(ui);
                     }
-                    Err(error) => view.cx.notifications.push(
+                    Err(error) => view.cx.notifications.push_as(
                         ui,
+                        crate::yoru_frontend::notifications::Kind::Problem,
                         tr("my_library"),
                         tr("home_progress_save_failed").replace("{error}", &error),
                     ),

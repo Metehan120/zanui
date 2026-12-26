@@ -61,7 +61,12 @@ pub(in crate::yoru_frontend) fn run_sync(
         },
         move |ui, result| {
             if let Err(error) = result {
-                notify.notifications.push(ui, "AniList", error);
+                notify.notifications.push_as(
+                    ui,
+                    crate::yoru_frontend::notifications::Kind::Problem,
+                    "AniList",
+                    error,
+                );
             }
             done(ui);
         },
@@ -530,7 +535,12 @@ pub(in crate::yoru_frontend) fn embedded_sign_in(
             move |ui, result| match result {
                 Ok(profile) => {
                     if let Some(warning) = profile.storage_warning {
-                        notifications.push(ui, "AniList", warning);
+                        notifications.push_as(
+                            ui,
+                            crate::yoru_frontend::notifications::Kind::Problem,
+                            "AniList",
+                            warning,
+                        );
                     }
                     connected(ui);
                 }

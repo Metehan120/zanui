@@ -9,7 +9,7 @@ use yoru::{
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
     states::SharedState,
-    utils::{Area, Color, Icon, Size, Vec2},
+    utils::{Area, Color, Font, Icon, Size, Vec2},
     widgets::{
         ButtonStyle, DropdownHandle, Menu, MenuHandle, MenuStyle, Modal, ModalHandle, ModalStyle,
         ScrollArea, ScrollAreaHandle,
@@ -18,11 +18,11 @@ use yoru::{
 
 use crate::yoru_frontend::controls::Button;
 
-use super::{CLEAR, accent};
+use super::{CLEAR, accent, catalog::styled_text_block, i18n::tr};
 
 const WIDTH: f32 = 460.0;
 const MARGIN: f32 = 12.0;
-const DANGER: Color = Color::rgb(245, 115, 115);
+pub(super) const DANGER: Color = Color::rgb(245, 115, 115);
 /// Where a fitted panel waits, laid out but out of sight, until it has been measured.
 const PARKED: Vec2 = Vec2::new(-20000.0, -20000.0);
 /// Keeps content clear of the scrollbar, which Yoru draws over the last 8 px.
@@ -30,6 +30,8 @@ const GUTTER: f32 = 12.0;
 const SCRIM: Color = Color::rgba(0, 0, 0, 96);
 // Above page motion, below the dropdowns that dialogs can open.
 const LAYER: u16 = 96;
+/// Above everything in a dialog, where each nested frame is a layer higher than its parent.
+const OVER: u16 = LAYER + 84;
 
 #[derive(Clone, Copy)]
 enum Presentation {
@@ -37,6 +39,8 @@ enum Presentation {
     /// A standard dialog whose height follows its content, up to the requested size.
     Fitted,
     Menu,
+    /// An anchored panel that draws its own header, in `leading`, and has no lines or footer.
+    Panel,
     CommandPalette,
     /// A full-page panel with its own header, used by the welcome flow.
     Page,
@@ -284,6 +288,11 @@ impl Host {
         self.present(ui, Some(anchor), "", size, Presentation::Menu)
     }
 
+    /// A popover without the usual title row and footer. Its header goes in `leading`.
+    pub(super) fn panel(&self, ui: &mut Ui, anchor: Area, size: Vec2) -> Dialog {
+        self.present(ui, Some(anchor), "", size, Presentation::Panel)
+    }
+
     pub(super) fn command_palette(&self, ui: &mut Ui, title: &str) -> (Dialog, NodeId) {
         let dialog = self.present(
             ui,
@@ -313,6 +322,7 @@ impl Host {
         let palette = matches!(presentation, Presentation::CommandPalette);
         let menu = matches!(presentation, Presentation::Menu);
         let page = matches!(presentation, Presentation::Page);
+        let panel_only = matches!(presentation, Presentation::Panel);
         let fit = !palette && !page;
 
         let scrim = if page {
@@ -392,7 +402,7 @@ impl Host {
                     })
                     .gap(if menu { 0.0 } else { 10.0 }),
                 |ui| {
-                    if !menu && !page {
+                    if !menu && !page && !panel_only {
                         ui.stack(
                             StackLayout::horizontal(Size::Fill, Size::Auto)
                                 .align(Align::Center)
@@ -418,7 +428,7 @@ impl Host {
                             },
                         );
                     }
-                    let leading = if palette || page {
+                    let leading = if palette || page || panel_only {
                         Some(ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {}))
                     } else {
                         if !menu {
@@ -435,7 +445,7 @@ impl Host {
                         .gap(if palette || menu { 4.0 } else { 8.0 })
                         .scroll_bar(true)
                         .build(ui, |_| {});
-                    if !menu {
+                    if !menu && !panel_only {
                         divider(ui);
                     }
                     let footer = ui.stack(
@@ -545,13 +555,71 @@ fn placement(window: Vec2, anchor: Option<Area>, size: Vec2) -> Area {
     Area::new(Vec2::new(x, below.clamp(MARGIN, bottom)), size)
 }
 
+/// A question over a dialog that has to stay, such as the welcome flow. It has a root of its own,
+/// as `Host` shows one dialog at a time. `confirmed` is only called for `yes`.
+pub(super) fn ask_over(
+    ui: &mut Ui,
+    title: &str,
+    body: &str,
+    yes: &str,
+    mut confirmed: impl FnMut(&mut Ui) + 'static,
+) {
+    let width = 440.0_f32.min((ui.window_size().x() - MARGIN * 2.0).max(1.0));
+    let modal = Modal::new(Size::Px(width), Size::Auto)
+        .style(ModalStyle {
+            backdrop: SCRIM,
+            card: opaque_surface(),
+            border_color: theme::border(),
+            border_width: 1.0,
+            radius: theme::radius(16),
+            shadow: Color::rgba(0, 0, 0, 48),
+        })
+        .layer(OVER)
+        .open(true)
+        .build(ui, |_| {});
+    let dismissed = modal.clone();
+    modal.set_on_close(move |ui| dismissed.remove(ui));
+    ui.child_of(modal.card, |ui| {
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto)
+                .padding(16.0)
+                .gap(12.0),
+            |ui| {
+                theme::text(title)
+                    .font_size(19.0)
+                    .width(Size::Fill)
+                    .selectable(false)
+                    .build(ui);
+                divider(ui);
+                styled_text_block(ui, body, 14.0, |text| text.selectable(false));
+                divider(ui);
+                ui.stack(
+                    StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
+                    |ui| {
+                        let cancelled = modal.clone();
+                        cancel(ui, move |ui| cancelled.remove(ui));
+                        let width = ui.text_width(yes, 13.0, Font::Default).unwrap_or(120.0) + 32.0;
+                        let modal = modal.clone();
+                        primary(yes, width)
+                            .on_click(move |ui| {
+                                modal.remove(ui);
+                                confirmed(ui);
+                            })
+                            .build(ui);
+                    },
+                );
+            },
+        );
+    });
+}
+
 pub(super) fn opaque_surface() -> Color {
     let [r, g, b, _] = theme::surface().get_color();
     let byte = |value: f32| (value * 255.0).round() as u8;
     Color::rgb(byte(r), byte(g), byte(b))
 }
 
-fn close_style() -> ButtonStyle {
+pub(super) fn close_style() -> ButtonStyle {
     ButtonStyle {
         background: CLEAR,
         hover: theme::alpha(theme::accent(), 25),
@@ -564,6 +632,16 @@ fn close_style() -> ButtonStyle {
 
 fn divider(ui: &mut Ui) {
     ui.frame(Frame::new(Size::Fill, Size::Px(1.0), theme::border()));
+}
+
+/// The way out of a question, as tall as the `primary` or `danger` button beside it.
+pub(super) fn cancel(ui: &mut Ui, click: impl FnMut(&mut Ui) + 'static) {
+    let label = tr("cancel");
+    let width = ui.text_width(label, 13.0, Font::Default).unwrap_or(56.0);
+    Button::new(label, width.ceil() + 32.0, theme::ACTION_HEIGHT)
+        .style(theme::raised_button())
+        .on_click(click)
+        .build(ui);
 }
 
 pub(super) fn primary(text: &str, width: f32) -> Button {
