@@ -140,6 +140,18 @@ main > .notice { padding-top: clamp(2rem, 4vw, 3rem); }
 .policy dl { margin-top: .6rem; }
 .policy dl div { grid-template-columns: 6rem 1fr; padding: .6rem 0; }
 .policy code { font: .92em ui-monospace, "Cascadia Code", "Noto Sans Mono", monospace; overflow-wrap: anywhere; }
+.policy .lede { margin-top: 1rem; color: var(--soft); }
+.policy h3 { margin: 1.6rem 0 .4rem; }
+.policy ol { padding-left: 1.4rem; }
+.toc { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; padding: .9rem 0; border-block: 1px solid var(--line); }
+.table { overflow-x: auto; margin-bottom: 1rem; }
+.table table { width: 100%; border-collapse: collapse; }
+.table th, .table td { text-align: left; vertical-align: top; padding: .6rem 1rem .6rem 0; border-bottom: 1px solid var(--line); }
+.policy .code { margin: 0 0 1rem; padding: 1rem 1.2rem; overflow-x: auto; background: var(--raised); border: 1px solid var(--line); border-radius: .75rem; }
+.policy .code code { overflow-wrap: normal; font-size: .85em; line-height: 1.7; }
+.nowrap { white-space: nowrap; }
+.policy .table code { overflow-wrap: normal; }
+.table td:first-child:has(kbd) { white-space: nowrap; }
 
 footer { max-width: 88rem; margin: clamp(3.5rem, 8vw, 6rem) auto 0; padding: 1.6rem var(--gutter) 2.5rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 3rem; color: var(--soft); font-size: .93rem; }
 footer p { margin: 0; }

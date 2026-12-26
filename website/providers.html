@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How to write a provider plugin for ZanUI in Rust and WebAssembly: a complete example, the API and its limits.">
+  <meta name="color-scheme" content="dark light">
+  <title>Write a provider · ZanUI</title>
+  <link rel="icon" href="../docs/icons/zanui.ico" sizes="32x32">
+  <link rel="icon" href="../docs/icons/zanui-small.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../docs/icons/zanui-256.png">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="index.html"><svg class="mark" aria-hidden="true" viewBox="0 0 256 256"><rect width="256" height="256" rx="58"/><path d="M44 58C43 42 55 37 67 46L104 74Q128 68 152 74L189 46C201 37 213 42 212 58L215 128C218 184 180 214 128 214C76 214 38 184 41 128Z" fill="#16211D"/><ellipse cx="89" cy="140" rx="25" ry="29" fill="#fff"/><ellipse cx="89" cy="140" rx="14" ry="19" fill="#16211D"/><circle cx="93.9" cy="132.4" r="5.0" fill="#fff"/><ellipse cx="167" cy="140" rx="25" ry="29" fill="#fff"/><ellipse cx="167" cy="140" rx="14" ry="19" fill="#16211D"/><circle cx="171.9" cy="132.4" r="5.0" fill="#fff"/></svg>ZanUI</a>
+    <nav aria-label="Site">
+      <a href="index.html#new">What’s new</a>
+      <a href="index.html#yours">Customize</a>
+      <a href="index.html#download">Download</a>
+      <a href="https://github.com/metehan120/zanui">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <article class="policy">
+      <h1>Write a provider</h1>
+      <p class="short lede">A provider is a small WebAssembly plugin that tells ZanUI how to find titles, list chapters and locate page images. The API is experimental and may change.</p>
+      <nav class="toc" aria-label="On this page"><a href="#before">Before you start</a> <a href="#catalog">1. Set up a catalog</a> <a href="#write">2. Write the plugin</a> <a href="#install">3. Install it</a> <a href="#api">The API</a> <a href="#ratings">Age ratings</a> <a href="#limits">Limits</a> <a href="#problems">If something doesn’t work</a></nav>
+
+      <h2 id="before">Before you start</h2>
+      <p>Only write providers for content you have permission to serve, such as your own work, your own server or public domain manga. ZanUI doesn’t include or host providers. See the <a href="terms.html">terms of service</a>.</p>
+      <p>You’ll need Rust and a website that serves JSON over HTTPS. Static hosting is enough.</p>
+
+      <h2 id="catalog">1. Set up a catalog</h2>
+      <p>The example reads three kinds of files from your website. Put these there, with your own titles and image addresses:</p>
+      <pre class="code" tabindex="0" aria-label="Example catalog files"><code>search.json
+{"titles":[{"id":"title-a","title":"Demo","rating":"all_ages"}]}
+
+titles/title-a.json
+{"chapters":[{"id":"chapter-a","label":"12.5"}]}
+
+chapters/chapter-a.json
+{"pages":[{"url":"https://images.example.com/1.png"}]}</code></pre>
+      <p>List everything in reading order, and keep IDs the same later, or people lose their place. A static <code>search.json</code> returns every title. If your website can search, it gets the search text as <code>q</code>.</p>
+
+      <h2 id="write">2. Write the plugin</h2>
+      <p>Create a library with <code>cargo new --lib my-provider</code>. Replace its <code>Cargo.toml</code>:</p>
+      <pre class="code" tabindex="0" aria-label="Cargo.toml"><code>[package]
+name = "my-provider"
+version = "1.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json = { version = "1", features = ["raw_value"] }
+
+[profile.release]
+strip = true</code></pre>
+      <p>Then replace <code>src/lib.rs</code>. Change <code>HOST</code> to your own website, because ZanUI rejects <code>example.com</code>:</p>
+      <pre class="code" tabindex="0" aria-label="src/lib.rs"><code>use serde_json::{Value, json, value::RawValue};
+use std::collections::BTreeMap;
+
+const HOST: &amp;str = "catalog.example.com";
+
+// Tells ZanUI about the provider.
+#[unsafe(no_mangle)]
+pub extern "C" fn zanui_manifest() -&gt; i64 {
+    give(json!({
+        "id": "my-provider",
+        "name": "My provider",
+        "version": "1.0.0",
+        "api_version": 2,
+        "catalog_host": HOST
+    }))
+}
+
+// Turns what the reader asked for into an address.
+#[unsafe(no_mangle)]
+pub extern "C" fn zanui_request(ptr: i32, len: i32) -&gt; i64 {
+    let request: Value = serde_json::from_slice(input(ptr, len)).unwrap_or_default();
+    let text = |key: &amp;str| encode(request[key].as_str().unwrap_or_default());
+    let path = match request["op"].as_str() {
+        Some("search") =&gt; format!("search.json?q={}", text("query")),
+        Some("chapters") =&gt; format!("titles/{}.json", text("title_id")),
+        Some("pages") =&gt; format!("chapters/{}.json", text("chapter_id")),
+        _ =&gt; return give(json!({})),
+    };
+    give(json!({ "get": format!("https://{HOST}/{path}") }))
+}
+
+// Turns the website's reply into a list.
+#[unsafe(no_mangle)]
+pub extern "C" fn zanui_response(ptr: i32, len: i32) -&gt; i64 {
+    let reply: BTreeMap&lt;String, &amp;RawValue&gt; =
+        serde_json::from_slice(input(ptr, len)).unwrap_or_default();
+    let list = ["titles", "chapters", "pages"]
+        .iter()
+        .find_map(|key| reply.get(*key));
+    give(list.map_or("[]", |list| list.get()))
+}
+
+// Gives ZanUI room to write its input.
+#[unsafe(no_mangle)]
+pub extern "C" fn zanui_alloc(len: i32) -&gt; i32 {
+    vec![0u8; len as usize].leak().as_mut_ptr() as i32
+}
+
+fn input(ptr: i32, len: i32) -&gt; &amp;'static [u8] {
+    // ZanUI has just written `len` bytes here.
+    unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }
+}
+
+fn give(value: impl ToString) -&gt; i64 {
+    let bytes = value.to_string().into_bytes().leak();
+    ((bytes.as_ptr() as i64) &lt;&lt; 32) | bytes.len() as i64
+}
+
+fn encode(text: &amp;str) -&gt; String {
+    text.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' =&gt; (b as char).to_string(),
+            _ =&gt; format!("%{b:02X}"),
+        })
+        .collect()
+}</code></pre>
+      <p>Build it:</p>
+      <pre class="code" tabindex="0" aria-label="Build commands"><code>rustup target add wasm32-unknown-unknown
+cargo build --release --target wasm32-unknown-unknown</code></pre>
+
+      <h2 id="install">3. Install it</h2>
+      <ol>
+        <li>In ZanUI, open Settings, then Providers. Install <code>target/wasm32-unknown-unknown/release/my_provider.wasm</code> and approve it.</li>
+        <li>Open any manga, choose Read, then read online. If it opens a local chapter, use Source.</li>
+        <li>Pick My provider, search, and open a chapter.</li>
+      </ol>
+      <p>Approval is for that exact file. After each rebuild, remove the old plugin, install the new one and approve it again.</p>
+
+      <h2 id="api">The API</h2>
+      <p>The module can’t have imports or a start function. It must export its memory as <code>memory</code>, plus:</p>
+      <div class="table" tabindex="0"><table>
+        <thead><tr><th scope="col">Export</th><th scope="col">What it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>zanui_manifest() <span class="nowrap">-&gt; i64</span></code></td><td>Returns the manifest as JSON</td></tr>
+          <tr><td><code>zanui_alloc(len: i32) <span class="nowrap">-&gt; i32</span></code></td><td>Returns where ZanUI can write <code>len</code> bytes</td></tr>
+          <tr><td><code>zanui_request(ptr: i32, len: i32) <span class="nowrap">-&gt; i64</span></code></td><td>Turns a request into an address to fetch</td></tr>
+          <tr><td><code>zanui_response(ptr: i32, len: i32) <span class="nowrap">-&gt; i64</span></code></td><td>Turns the website’s reply into a list</td></tr>
+        </tbody>
+      </table></div>
+      <p>Each <code>i64</code> holds the position in memory in its high 32 bits and the length in bytes in its low 32 bits. Text is UTF-8. Every request runs in a fresh copy of the plugin, so nothing is remembered between calls.</p>
+      <p>For each request, ZanUI does three things:</p>
+      <ol>
+        <li>It calls <code>zanui_request</code>, which returns an address on your <code>catalog_host</code>.</li>
+        <li>It fetches that address.</li>
+        <li>It passes the reply to <code>zanui_response</code>, which returns the list.</li>
+      </ol>
+      <p>These are the requests, and the list each one needs in the end:</p>
+      <pre class="code" tabindex="0" aria-label="Requests and their final lists"><code>{"op":"search","query":"Demo"}
+[{"id":"title-a","title":"Demo","rating":"all_ages"}]
+
+{"op":"chapters","title_id":"title-a"}
+[{"id":"chapter-a","label":"12.5"}]
+
+{"op":"pages","chapter_id":"chapter-a"}
+[{"url":"https://images.example.com/1.png"}]</code></pre>
+      <p><code>zanui_response</code> doesn’t get the original request, so the reply itself must show what it is. The example uses the names <code>titles</code>, <code>chapters</code> and <code>pages</code>. Return <code>[]</code> when a search finds nothing. A chapter needs at least one page.</p>
+      <p>You get one GET request each time, only to that host, with no redirects, sign-in or custom headers. Page images can be on another public HTTPS host.</p>
+      <h3>API keys</h3>
+      <p>If the catalog needs a key, add <code>"api_key":true</code> to the manifest. People enter their key in Settings, and ZanUI sends it to the catalog as <code>X-API-Key</code>. Never put a key in the plugin.</p>
+      <h3>HTML instead of JSON</h3>
+      <p>Add <code>"format":"html"</code> next to <code>"get"</code>. The reply then starts with one extra letter: <code>S</code> for search, <code>C</code> for chapters or <code>P</code> for pages. API keys don’t work with HTML.</p>
+
+      <h2 id="ratings">Age ratings</h2>
+      <p>Give each search result a <code>rating</code> of <code>all_ages</code> or <code>teen</code>. To include teen titles, also add <code>"title_ratings":true</code> to the manifest. Results with no rating, or any other one, are always hidden. Teen titles only show when “All-ages results only” is off.</p>
+
+      <h2 id="limits">Limits</h2>
+      <div class="table" tabindex="0"><table>
+        <thead><tr><th scope="col">What</th><th scope="col">Limit</th></tr></thead>
+        <tbody>
+          <tr><td>Plugin file</td><td>2 MiB</td></tr>
+          <tr><td>Plugin memory</td><td>16 MiB</td></tr>
+          <tr><td>Manifest and each request</td><td>4 KiB</td></tr>
+          <tr><td>Each response</td><td>256 KiB</td></tr>
+          <tr><td>Reply from your website</td><td>512 KiB</td></tr>
+          <tr><td>Page image</td><td>64 MiB</td></tr>
+          <tr><td>Results</td><td>256 titles, 1,024 chapters, 512 pages</td></tr>
+          <tr><td>IDs</td><td>256 bytes, unique in each list</td></tr>
+          <tr><td>Titles and chapter labels</td><td>512 bytes</td></tr>
+        </tbody>
+      </table></div>
+      <p>Plugins also have a limit on how much work they can do, so avoid unpacking large replies more than you need to. They can’t reach the network, your files or your sign-ins themselves. ZanUI makes every request for them, over HTTPS on port 443.</p>
+
+      <h2 id="problems">If something doesn’t work</h2>
+      <div class="table" tabindex="0"><table>
+        <thead><tr><th scope="col">Problem</th><th scope="col">Check</th></tr></thead>
+        <tbody>
+          <tr><td>It won’t install</td><td>Your own host in <code>HOST</code>, no imports or start function, all exports present, and a valid manifest</td></tr>
+          <tr><td>It isn’t in the list</td><td>It’s approved in Settings, under Providers</td></tr>
+          <tr><td>No results, or an invalid response</td><td>The position and length you return, the JSON, and the ratings</td></tr>
+          <tr><td>The catalog request fails</td><td>The exact host, HTTPS, status 200, the content type, no redirects, no compression, and under 512 KiB</td></tr>
+          <tr><td>A page won’t load</td><td>The address leads straight to an image, without a redirect</td></tr>
+        </tbody>
+      </table></div>
+    </article>
+  </main>
+
+  <footer>
+    <p>ZanUI is a personal hobby project under the MIT license. It does not host or distribute episodes or chapters.</p>
+    <p><a href="index.html">Home</a> <a href="features.html">All features</a> <a href="providers.html">Write a provider</a> <a href="privacy.html">Privacy</a> <a href="terms.html">Terms</a></p>
+  </footer>
+</body>
+</html>
