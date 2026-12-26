@@ -29,6 +29,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
         )
         .set_on_change(|_, enabled| provider_preferences::set_all_ages_only(enabled));
         divider(ui);
+        adult_titles(ui, cx);
+        divider(ui);
         switch_row(
             ui,
             tr("online_reader_download_ahead"),
@@ -68,6 +70,27 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
             });
         });
         panel.run(ui, Operation::Refresh);
+    });
+}
+
+fn adult_titles(ui: &mut Ui, cx: &Context) {
+    let shown = cx.settings.borrow().look.provider_adult_titles;
+    let toggle = switch_row(
+        ui,
+        tr("manga_plugins_adult"),
+        tr("manga_plugins_adult_hint"),
+        shown,
+    );
+    let handle = toggle.clone();
+    let cx = cx.clone();
+    toggle.set_on_change(move |ui, enabled| {
+        let before = cx.settings.borrow().clone();
+        let mut after = before.clone();
+        after.look.provider_adult_titles = enabled;
+        if let Err(error) = super::commit(&cx, &before, &after) {
+            handle.set_on(ui, before.look.provider_adult_titles);
+            cx.notifications.push(ui, tr("settings"), error);
+        }
     });
 }
 

@@ -77,6 +77,7 @@ pub enum VerifiedLoadError {
 pub enum TitleRating {
     AllAges,
     Teen,
+    Adult,
     #[serde(other)]
     Restricted,
 }
@@ -89,10 +90,19 @@ pub struct ProviderTitle {
     pub rating: Option<TitleRating>,
 }
 
-fn filter_titles(titles: &mut Vec<ProviderTitle>, rated_provider: bool, all_ages_only: bool) {
+/// The highest rating to list. Unknown and missing ratings are never listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TitleFilter {
+    AllAges,
+    Teen,
+    Adult,
+}
+
+fn filter_titles(titles: &mut Vec<ProviderTitle>, rated_provider: bool, filter: TitleFilter) {
     titles.retain(|title| match title.rating {
         Some(TitleRating::AllAges) => true,
-        Some(TitleRating::Teen) => rated_provider && !all_ages_only,
+        Some(TitleRating::Teen) => rated_provider && filter >= TitleFilter::Teen,
+        Some(TitleRating::Adult) => rated_provider && filter >= TitleFilter::Adult,
         Some(TitleRating::Restricted) | None => false,
     });
 }
@@ -680,7 +690,11 @@ impl MangaPlugin {
 
     pub fn search(&self, query: &str) -> Result<Vec<ProviderTitle>, String> {
         let mut titles = self.request(Request::Search { query })?;
-        filter_titles(&mut titles, self.manifest.title_ratings, true);
+        filter_titles(
+            &mut titles,
+            self.manifest.title_ratings,
+            TitleFilter::AllAges,
+        );
         Ok(titles)
     }
 
@@ -698,20 +712,20 @@ impl MangaPlugin {
         query: &str,
         approved_host: Option<&str>,
     ) -> Result<Vec<ProviderTitle>, String> {
-        self.search_online_filtered(query, approved_host, true)
+        self.search_online_rated(query, approved_host, TitleFilter::AllAges)
             .await
     }
 
-    pub async fn search_online_filtered(
+    pub async fn search_online_rated(
         &self,
         query: &str,
         approved_host: Option<&str>,
-        all_ages_only: bool,
+        filter: TitleFilter,
     ) -> Result<Vec<ProviderTitle>, String> {
         let mut titles = self
             .request_online(Request::Search { query }, approved_host)
             .await?;
-        filter_titles(&mut titles, self.manifest.title_ratings, all_ages_only);
+        filter_titles(&mut titles, self.manifest.title_ratings, filter);
         Ok(titles)
     }
 

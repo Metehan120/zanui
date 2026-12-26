@@ -9,7 +9,7 @@ use yoru::{
     utils::{Color, Cursor, Icon, Size},
     widgets::{Panel, Popover, PopoverStyle, Text},
 };
-use zanui::backend::local_manga::SourceKind;
+use zanui::backend::{local_manga::SourceKind, manga_plugins::TitleFilter};
 
 use super::{
     Active, Browse, CLEAR, Choice, LinkEdit, Reader, Request, discovery, label,
@@ -495,10 +495,12 @@ impl Reader {
                 self.step_back(ui, tr("online_reader_pick_provider"), |r, ui| {
                     r.browse_task(ui, Request::Providers)
                 });
-                let filter = tr(if provider_preferences::all_ages_only() {
-                    "rd_filter_all_ages"
-                } else {
-                    "rd_filter_all_ages_teen"
+                let filter =
+                    provider_preferences::title_filter(&self.0.borrow().cx.settings.borrow());
+                let filter = tr(match filter {
+                    TitleFilter::AllAges => "rd_filter_all_ages",
+                    TitleFilter::Teen => "rd_filter_all_ages_teen",
+                    TitleFilter::Adult => "rd_filter_all_ages_teen_adult",
                 });
                 let about = tr("rd_search_in")
                     .replace("{provider}", &provider.label)

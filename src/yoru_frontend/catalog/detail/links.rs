@@ -75,7 +75,7 @@ pub(in crate::yoru_frontend) fn open(ui: &mut Ui, cx: &Context, notice: NodeId, 
     });
 }
 
-pub(in crate::yoru_frontend::catalog) fn open_reporting(
+pub(in crate::yoru_frontend) fn open_reporting(
     ui: &mut Ui,
     cx: &Context,
     scope: NodeId,

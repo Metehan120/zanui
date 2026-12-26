@@ -8,7 +8,7 @@ Check for an existing issue first. Include the ZanUI version or commit, your OS 
 
 ## Make a change
 
-- The desktop UI lives in `src/frontend/`; shared application logic and persistence live in `zanui-backend/`. Keep a fix in the layer that owns the behavior.
+- The desktop UI lives in `src/yoru_frontend/`; shared application logic and persistence live in `zanui-backend/`. Keep a fix in the layer that owns the behavior.
 - Keep pull requests focused. Avoid unrelated formatting or dependency updates, and add a regression test when practical.
 - When adding UI text, update all three packs in `languages/` and preserve format placeholders. For manga provider work, see [the provider guide](PROVIDERS.md). Use sample content you have permission to share.
 - For UI changes, include screenshots or a short description of what you checked. For performance claims, include the workload and before/after measurements.

@@ -1,4 +1,4 @@
-//! Native workspace screens using the same stores as the egui frontend.
+//! Native workspace screens using the backend stores.
 
 use super::{Context, Route, action, column, heading, label, row};
 use crate::yoru_frontend::i18n::tr;

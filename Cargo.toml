@@ -31,11 +31,6 @@ default-run = "zanui"
 exclude = ["/example_plugings/", "/src_old/", "/src_gpui/"]
 
 [[bin]]
-name = "zanui-egui"
-path = "src/main.rs"
-required-features = ["egui"]
-
-[[bin]]
 name = "zanui"
 path = "src/yoru_main.rs"
 required-features = ["yoru"]
@@ -50,18 +45,6 @@ env_logger = "0.11"
 anilist_moe.workspace = true
 chrono.workspace = true
 directories.workspace = true
-eframe = { version = "0.38", optional = true, default-features = false, features = [
-    "clipboard",
-    "default_fonts",
-    "system_fonts",
-    "links",
-    "wgpu",
-    "wayland",
-    "x11",
-] }
-egui_commonmark = { version = "=0.27.0", optional = true, default-features = false, features = [
-    "pulldown_cmark",
-] }
 # The version Yoru shapes text with, to list the same fonts.
 fontdb = { version = "0.23", optional = true }
 futures-util.workspace = true
@@ -74,7 +57,6 @@ image = { version = "=0.25.10", default-features = false, features = [
     "rayon",
     "avif",
 ] }
-linked-hash-map = "0.5"
 mimalloc = { version = "0.1", optional = true, features = ["secure"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1.13.2"
@@ -104,13 +86,8 @@ ashpd = { version = "=0.11.1", default-features = false, features = ["tokio"] }
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
 rsmalloc = { version = "=0.3.1-alpha", optional = true }
 
-[patch.crates-io]
-# Source override only; used when the optional egui_commonmark dependency is enabled.
-egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
-
 [features]
 default = ["yoru", "system-allocator"]
-egui = ["dep:eframe", "dep:egui_commonmark", "zanui/egui"]
 yoru = ["dep:yoru", "dep:fontdb"]
 yoru-debug = ["yoru"]
 yoru-profile = ["yoru", "yoru/profile"]

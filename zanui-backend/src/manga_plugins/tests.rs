@@ -27,26 +27,27 @@ fn provider_calls_return_typed_results_in_order() {
 }
 
 #[test]
-fn title_ratings_hide_restricted_and_unrated_titles_in_both_modes() {
+fn title_ratings_hide_unknown_and_unrated_titles_in_every_mode() {
     let results = || {
         serde_json::from_str::<Vec<ProviderTitle>>(
             r#"[
         {"id":"family","title":"Family","rating":"all_ages"},
         {"id":"teen","title":"Teen","rating":"teen"},
-        {"id":"restricted","title":"Restricted","rating":"adult"},
+        {"id":"adult","title":"Adult","rating":"adult"},
         {"id":"unknown","title":"Unknown","rating":"new_unrecognized_rating"},
         {"id":"missing","title":"Missing"}
     ]"#,
         )
         .unwrap()
     };
-    for (declared, strict, expected) in [
-        (true, true, vec!["family"]),
-        (true, false, vec!["family", "teen"]),
-        (false, false, vec!["family"]),
+    for (declared, filter, expected) in [
+        (true, TitleFilter::AllAges, vec!["family"]),
+        (true, TitleFilter::Teen, vec!["family", "teen"]),
+        (true, TitleFilter::Adult, vec!["family", "teen", "adult"]),
+        (false, TitleFilter::Adult, vec!["family"]),
     ] {
         let mut titles = results();
-        filter_titles(&mut titles, declared, strict);
+        filter_titles(&mut titles, declared, filter);
         assert_eq!(
             titles
                 .iter()

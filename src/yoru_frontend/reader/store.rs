@@ -1,5 +1,5 @@
-//! ChapterStore owns local links and page offsets. The wire types below mirror the
-//! egui reader's private settings archive so both frontends can resume each other.
+//! ChapterStore owns local links and page offsets. The wire types below match
+//! the archive written by the old egui reader, so saved links and positions still open.
 
 use crate::yoru_frontend::i18n::tr;
 use std::{

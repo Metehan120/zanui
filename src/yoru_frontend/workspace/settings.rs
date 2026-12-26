@@ -93,6 +93,16 @@ const CATEGORIES: [(Jump, &'static str, &'static str, Icon); 7] = [
     ),
 ];
 
+/// Pages on the website, below the categories.
+const LINKS: [(&str, &str, Icon); 2] = [
+    ("terms", "https://zanuiapp.moe/terms.html", Icon::FileText),
+    (
+        "privacy_policy",
+        "https://zanuiapp.moe/privacy.html",
+        Icon::Shield,
+    ),
+];
+
 thread_local! {
     static SELECTED: Cell<Jump> = const { Cell::new(Jump::Appearance) };
     /// Where the page was scrolled to when it last saved. New colors, glass or language draw the
@@ -200,7 +210,8 @@ impl Dependent {
 
 #[derive(Clone)]
 struct NavItem {
-    category: Jump,
+    /// None for a link, which is never the selected one.
+    category: Option<Jump>,
     root: NodeId,
     label: NodeId,
     icon: NodeId,
@@ -208,7 +219,7 @@ struct NavItem {
 }
 
 impl NavItem {
-    fn build(ui: &mut Ui, category: Jump, label: &'static str, icon: Icon) -> Self {
+    fn build(ui: &mut Ui, category: Option<Jump>, label: &'static str, icon: Icon) -> Self {
         let root = ui.frame(chrome::rail_row(NAV_WIDTH));
         let mut parts = None;
         ui.child_of(root, |ui| {
@@ -241,7 +252,7 @@ impl NavItem {
     }
 
     fn select(&self, ui: &mut Ui, category: Jump) {
-        self.active.set(self.category == category);
+        self.active.set(self.category == Some(category));
         let color = self.paint(ui, false);
         if let Some(mut frame) = ui.frame_mut(self.root) {
             frame.style.color = color;
@@ -267,16 +278,40 @@ fn category_navigation(
     dropdowns: Vec<DropdownHandle>,
 ) {
     let mut items = Vec::with_capacity(CATEGORIES.len());
+    let mut links = Vec::with_capacity(LINKS.len());
     let mut watcher = nav;
     ui.child_of(nav, |ui| {
         for (category, label, _, icon) in CATEGORIES {
-            let item = NavItem::build(ui, category, label, icon);
+            let item = NavItem::build(ui, Some(category), label, icon);
             theme::tooltip(tr(label)).attach(ui, item.root);
             items.push(item);
         }
+        divider(ui);
+        for (label, url, icon) in LINKS {
+            let item = NavItem::build(ui, None, label, icon);
+            theme::tooltip(tr(label)).attach(ui, item.root);
+            let cx = cx.clone();
+            if let Some(mut frame) = ui.frame_mut(item.root) {
+                frame.set_on_click(move |ui, _| {
+                    let notifications = cx.notifications.clone();
+                    crate::yoru_frontend::catalog::open_link_reporting(
+                        ui,
+                        &cx,
+                        nav,
+                        url.to_owned(),
+                        move |ui, error| {
+                            if let Some(error) = error {
+                                notifications.push(ui, tr(label), error);
+                            }
+                        },
+                    );
+                });
+            }
+            links.push(item);
+        }
         watcher = empty_frame(ui);
     });
-    let rows = items.clone();
+    let rows: Vec<_> = items.iter().chain(&links).cloned().collect();
     follow(ui, watcher, nav_width, move |ui, &width| {
         if let Some(mut nav) = ui.stack_mut(nav) {
             nav.geometry.width = Size::Px(width);
@@ -306,7 +341,9 @@ fn category_navigation(
     });
     // Install every target on the page, not on its (possibly hidden) pane.
     for item in items {
-        let category = item.category;
+        let Some(category) = item.category else {
+            continue;
+        };
         let select_jump = select.clone();
         jumps::register(ui, cx, category, nav, move |ui, _| {
             select_jump(ui, category)
@@ -1470,6 +1507,7 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         reader_click_off,
         reader_page_number,
         reader_tips_seen,
+        provider_adult_titles,
     );
 }
 

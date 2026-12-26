@@ -1065,8 +1065,9 @@ impl Reader {
                     s.preferences.last_read_online(media, linked).cloned()
                 };
                 if let Some(saved) = online {
-                    let request = Request::Resume(saved, provider_preferences::all_ages_only());
                     let mut s = r.0.borrow_mut();
+                    let filter = provider_preferences::title_filter(&s.cx.settings.borrow());
+                    let request = Request::Resume(saved, filter);
                     s.start_online = true;
                     s.manga = Some(manga);
                     s.source_panel = true;
@@ -2135,14 +2136,8 @@ impl Reader {
             self.status(ui);
             return;
         }
-        self.browse_task(
-            ui,
-            Request::Search(
-                provider,
-                query.into(),
-                provider_preferences::all_ages_only(),
-            ),
-        );
+        let filter = provider_preferences::title_filter(&self.0.borrow().cx.settings.borrow());
+        self.browse_task(ui, Request::Search(provider, query.into(), filter));
     }
 
     fn approve(&self, ui: &mut Ui, release: Release) {

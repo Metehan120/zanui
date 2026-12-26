@@ -142,6 +142,8 @@ pub struct Look {
     pub reader_page_number: bool,
     /// The fullscreen controls were explained once.
     pub reader_tips_seen: bool,
+    /// Whether providers may list adult titles. Needs `Settings::enable_hentai` too.
+    pub provider_adult_titles: bool,
 }
 
 impl Look {
@@ -179,6 +181,7 @@ mod tests {
             reader_click_off: true,
             reader_page_number: true,
             reader_tips_seen: true,
+            provider_adult_titles: true,
         };
         let settings = Settings {
             look: look.clone(),

@@ -628,7 +628,7 @@ fn week_start(date: NaiveDate) -> NaiveDate {
 }
 
 fn query_bounds(month: NaiveDate) -> (i64, i64) {
-    // Identical padded UTC bounds keep the cache keys shared with egui and
+    // Identical padded UTC bounds keep the cache keys stable and
     // cover local month boundaries on either side of UTC, including DST.
     let timestamp = |date: NaiveDate| date.and_time(NaiveTime::MIN).and_utc().timestamp();
     (

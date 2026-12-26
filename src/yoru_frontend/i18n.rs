@@ -1,4 +1,4 @@
-//! Explicit UI keys backed by the same embedded language packs as egui.
+//! Explicit UI keys backed by the embedded language packs.
 
 use std::{collections::HashMap, sync::OnceLock};
 use zanui::backend::settings::UiLanguage;

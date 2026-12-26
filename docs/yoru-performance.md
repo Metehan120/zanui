@@ -7,7 +7,7 @@
 - **Keep the UI around.** Yoru retains mutable widgets. ZanUI can update an existing node or its scroll offset directly, without rebuilding a declarative tree or running a reconciliation pass. A screen can still be rebuilt when navigation or its content calls for it. This fits an app where a lot of interaction is moving through content that's already there.
 - **Only load the artwork that's needed.** The Yoru frontend uses scroll position to decide when to request artwork. It checks ZanUI's existing disk cache before downloading. Its 96 MiB resident artwork payload budget evicts loaded images, not disk cache entries. That's a payload budget, not a cap on process memory or GPU atlas allocation.
 - **Read geometry after layout.** Yoru [`b23de9c`](https://github.com/metehan120/yoru/commit/b23de9cea163868dd250b7aa86f683139644b761) added `on_layout` hooks. ZanUI uses them to check artwork visibility without requesting a follow-up frame just to read geometry, and to replace timer-based waits for layout. Hooks run only when the tree is laid out; edits from a layout hook are picked up on the next frame. Async completions still use draw hooks so they can be handled even when layout would be reused.
-- **Don't fork the app's data.** Both frontends share the backend, local profile, settings, library, and reader state. I can iterate on the GUI without migrating my library or reimplementing storage. Yoru is now the default; legacy egui remains opt-in. The frontends still [differ in feature coverage](../FEATURES.md#frontend-differences).
+- **Keep the app's data.** Yoru used the same backend, local profile, settings, library, and reader state as the old egui frontend, so I could switch without migrating anything. The egui frontend has since been removed.
 
 ## Profiled: scrolling the Discover poster grid
 
@@ -30,6 +30,8 @@ The top-level averages add up to **about 335 µs per frame**. The profiler's `fr
 The image-upload timer stayed low during this scroll. It measures uploads, not the GPU's cost to draw or sample the posters. An earlier `NO_BLOCKING` run without LTO came in at about 406 µs across the measured stages, with 105 µs in preparation. These captures aren't a controlled LTO comparison, a GPU timing, or an FPS measurement. They also aren't directly comparable to the CPU-clock measurements below.
 
 ## Measured: scrolling Home
+
+This comparison was made while ZanUI still had its egui frontend.
 
 I ran two 12-second trials per frontend, with the order reversed on the second pair. Both used optimized `perf_test` builds (no LTO), Vulkan through XWayland, a 1280 × 700 window, and isolated profiles seeded from the same catalog and artwork cache. Yoru was pinned to [`9d8e220`](https://github.com/metehan120/yoru/commit/9d8e2200fc59b67854c6ee87f4cd07395e5c9974).
 

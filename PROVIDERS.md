@@ -48,9 +48,9 @@ Existing JSON catalogs omit `format` (or set it to `"json"`) and receive the ori
 
 ### Optional title ratings
 
-Providers using either API version can declare `"title_ratings": true` in the manifest and add `"rating": "all_ages"` or `"rating": "teen"` to each eligible search result. Use a reliable age classification; do not label unknown results as all-ages. Every other rating value is treated as restricted. Missing and restricted ratings stay hidden regardless of the setting. Providers that omit the capability can still be installed and return `all_ages` titles, but need to declare the capability to include `teen` titles.
+Providers using either API version can declare `"title_ratings": true` in the manifest and add `"rating": "all_ages"`, `"rating": "teen"`, or `"rating": "adult"` to each eligible search result. Use a reliable age classification; do not label unknown results as all-ages. Every other rating value is treated as restricted. Missing and restricted ratings stay hidden regardless of the setting. Providers that omit the capability can still be installed and return `all_ages` titles, but need to declare the capability to include `teen` or `adult` titles. ZanUI 2.0 and earlier hide `adult` titles.
 
-**Settings → Manga Providers → All-ages results only** defaults to on. The setting applies to new reader sessions and resets on app restart. Turning it off adds only teen-rated results from providers that declare the capability. Resuming a saved chapter rechecks its title against the current filter before opening the chapter. Search requests are unchanged; the host filters the returned results.
+**Settings → Providers → All-ages results only** defaults to off. The setting applies to new searches and resets on app restart. While it is off, teen-rated results from providers that declare the capability are included. Adult-rated results also need **Adult content** in **Settings → Content** and **Settings → Providers → Adult titles (18+)**; both are saved and default to off. Resuming a saved chapter rechecks its title against the current filter before opening the chapter. Search requests are unchanged; the host filters the returned results.
 
 ## ABI reference
 

@@ -1,6 +1,4 @@
 //! Portable shortcut storage. Command means Ctrl on Linux/Windows and ⌘ on macOS.
-#[cfg(feature = "egui")]
-use egui::{Key, Modifiers};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -140,7 +138,7 @@ impl Default for Binding {
         }
     }
 }
-// Keep accepting aliases already allowed in saved bindings, without egui at runtime.
+// Keep accepting aliases already allowed in saved bindings.
 fn portable_key(name: &str) -> Option<&str> {
     match name.as_bytes() {
         [letter @ (b'A'..=b'Z' | b'a'..=b'z')] | [b'K', b'e', b'y', letter @ b'A'..=b'Z'] => {
@@ -166,11 +164,6 @@ impl Binding {
         portable_key(&self.key)
     }
 
-    #[cfg(feature = "egui")]
-    pub fn key(&self) -> Option<Key> {
-        Key::from_name(self.portable_key()?)
-    }
-
     pub fn valid(&self) -> bool {
         self.portable_key().is_some()
             && (self.key == "F5" || self.command || self.alt)
@@ -179,15 +172,6 @@ impl Binding {
                     self.key.as_str(),
                     "Q" | "W" | "H" | "M" | "C" | "V" | "X" | "A" | "Z"
                 ))
-    }
-    #[cfg(feature = "egui")]
-    pub fn matches(&self, key: Key, modifiers: Modifiers) -> bool {
-        self.key() == Some(key)
-            && self.command == modifiers.command
-            && self.alt == modifiers.alt
-            && self.shift == modifiers.shift
-            && (!modifiers.mac_cmd || self.command)
-            && (!modifiers.ctrl || self.command)
     }
     pub fn label(&self) -> String {
         let mut parts = Vec::new();
@@ -283,41 +267,6 @@ impl Shortcuts {
                 }
             });
         }
-    }
-    /// Consume one non-repeating key event only; never dispatch multiple actions in a frame.
-    #[cfg(feature = "egui")]
-    pub fn consume(&self, ctx: &egui::Context, typing: bool) -> Option<Action> {
-        ctx.input_mut(|input| {
-            let found = input.events.iter().enumerate().find_map(|(i, event)| {
-                if let egui::Event::Key {
-                    key,
-                    modifiers,
-                    pressed: true,
-                    repeat: false,
-                    ..
-                } = event
-                {
-                    Action::ALL
-                        .into_iter()
-                        .find(|a| {
-                            (!typing
-                                || matches!(a, Action::FocusSearch | Action::QuickSwitcher)
-                                || (*a == Action::Refresh && *key == Key::F5)
-                                || (matches!(a, Action::NextPage | Action::PreviousPage)
-                                    && *key == Key::Tab
-                                    && modifiers.command))
-                                && self.get(*a).is_some_and(|b| b.matches(*key, *modifiers))
-                        })
-                        .map(|a| (i, a))
-                } else {
-                    None
-                }
-            });
-            found.map(|(i, action)| {
-                input.events.remove(i);
-                action
-            })
-        })
     }
 }
 
