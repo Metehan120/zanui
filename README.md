@@ -2,7 +2,7 @@
 
 **Find your next anime or manga. Keep your place. Read without leaving the app.**
 
-[Website](https://zanuiapp.moe/) · [Download](https://github.com/Metehan120/zanui/releases/latest) · [All features](FEATURES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
+[Website](https://zanuiapp.moe/) · [Download](https://github.com/Metehan120/zanui/releases/latest) · [All features](FEATURES.md) · [What’s new](UPDATES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
 
 The current versions of the [terms of service](https://zanuiapp.moe/terms.html) and [privacy policy](https://zanuiapp.moe/privacy.html) apply to everyone who uses ZanUI.
 
