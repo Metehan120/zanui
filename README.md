@@ -17,8 +17,6 @@ Get ZanUI 2.0 from the [release page](https://github.com/Metehan120/zanui/releas
 
 Both need a CPU with AVX2 and a graphics driver compatible with `wgpu`.
 
-## Legal warning
-
 > [!WARNING]
 > **ZanUI does not provide episodes or chapters.**
 >
@@ -76,7 +74,7 @@ Follow your system theme, choose light or dark, or build a custom palette. Pick 
 
 ## Build and run
 
-**IMPORTANT: [Read this legal warning](#legal-warning) first.**
+**IMPORTANT: [Read this legal warning](#download) first.**
 
 From the repository root, with a recent stable Rust toolchain and a graphics driver compatible with `wgpu`:
 
