@@ -109,7 +109,7 @@ rsmalloc = { version = "=0.3.1-alpha", optional = true }
 egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
 
 [features]
-default = ["yoru", "rsmalloc"]
+default = ["yoru", "system-allocator"]
 egui = ["dep:eframe", "dep:egui_commonmark", "zanui/egui"]
 yoru = ["dep:yoru", "dep:fontdb"]
 yoru-debug = ["yoru"]
