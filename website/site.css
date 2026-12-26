@@ -55,6 +55,7 @@ img { display: block; width: 100%; height: auto; border-radius: .75rem; border: 
 
 main > section { padding: clamp(3.5rem, 8vw, 6.5rem) var(--gutter) 0; max-width: 88rem; margin-inline: auto; }
 
+.intro .applies { margin-top: 1rem; font-size: .9rem; color: var(--soft); }
 main > .hero { padding-top: clamp(2.5rem, 6vw, 5rem); display: grid; grid-template-columns: 1.35fr 1fr; gap: 1.5rem clamp(2rem, 5vw, 5rem); align-items: end; }
 h1 span { display: block; }
 h1 { font-size: clamp(3.2rem, 7.4vw, 6.5rem); font-weight: 800; letter-spacing: -.045em; line-height: .95; }
