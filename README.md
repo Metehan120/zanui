@@ -4,6 +4,8 @@
 
 [Website](https://zanuiapp.moe/) · [Download](https://github.com/Metehan120/zanui/releases/latest) · [All features](FEATURES.md) · [What’s new](UPDATES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
 
+**ZanUI is free and open source under the [GNU GPL](LICENSE), version 3 or later.** Versions 2.0 and earlier are [MIT](#license).
+
 The current versions of the [terms of service](https://zanuiapp.moe/terms.html) and [privacy policy](https://zanuiapp.moe/privacy.html) apply to everyone who uses ZanUI.
 
 ![ZanUI’s dark Home screen with the spotlight banner and trending titles](docs/screenshots/home-dark.webp)
