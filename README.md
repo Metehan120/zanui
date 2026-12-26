@@ -24,6 +24,12 @@ Both need a CPU with AVX2 and a graphics driver compatible with `wgpu`.
 >
 > What you read comes from your own files, or from plugins you find and install yourself. Those plugins aren’t part of ZanUI. You’re responsible for only using files and sources you have the right to access.
 
+## Privacy
+
+**ZanUI and Yoru don’t collect any information about you.** There’s no telemetry, analytics or crash reporting, and nothing is sent to me.
+
+Your library, notes and settings stay on your computer, unless you choose to sync your lists with AniList. ZanUI connects to AniList for catalog data and artwork, and to the sites used by any provider plugins you install.
+
 ## Highlights
 
 | Home · Light theme | Home · Dark theme |
