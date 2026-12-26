@@ -448,6 +448,62 @@ fn forward_shortcut_dispatches_default_custom_and_unbound() {
 }
 
 #[test]
+fn manual_library_is_a_separate_destination_in_navigation_history() {
+    let mut app = app();
+    let ctx = egui::Context::default();
+    app.navigate(&ctx, View::Library);
+    let library_key = app.navigation_key();
+    app.navigate(&ctx, View::ManualLibrary);
+    assert_ne!(app.navigation_key(), library_key);
+    assert_eq!(label(app.view), tr!(manual_library));
+    app.go_back(&ctx);
+    assert_eq!(app.view, View::Library);
+    app.go_forward(&ctx);
+    assert_eq!(app.view, View::ManualLibrary);
+}
+
+#[test]
+fn manual_detail_history_never_enters_the_catalog_detail_view() {
+    let mut app = app();
+    let ctx = egui::Context::default();
+    let id = i32::MAX as u32 + 1;
+    app.navigate(&ctx, View::ManualLibrary);
+    app.open_manual_entry(Some(id));
+    assert_eq!(app.view, View::ManualLibrary);
+    assert_eq!(app.manual_library.detail_id(), Some(id));
+    assert!(app.detail.is_none());
+    app.go_back(&ctx);
+    assert_eq!(app.manual_library.detail_id(), None);
+    app.go_forward(&ctx);
+    assert_eq!(app.manual_library.detail_id(), Some(id));
+    app.navigate(&ctx, View::Home);
+    app.navigate(&ctx, View::ManualLibrary);
+    assert_eq!(app.manual_library.detail_id(), None);
+    app.go_back(&ctx);
+    assert_eq!(app.view, View::Home);
+}
+
+#[test]
+fn manual_actions_appear_to_the_left_of_search_in_the_topbar() {
+    let mut app = app();
+    app.view = View::ManualLibrary;
+    let ctx = egui::Context::default();
+    super::super::configure_style(&ctx);
+    let viewport = render_media_topbar(&mut app, &ctx, 1200.0, vec![], false);
+    let add = media_label_rect(&viewport, tr!(add_manually));
+    let all = media_label_rect(&viewport, "All media");
+    let submit = media_label_rect(&viewport, tr!(search));
+    assert!(add.right() < all.left() && all.right() < submit.left());
+    assert!(add.bottom() < 72.0);
+
+    let compact = render_media_topbar(&mut app, &ctx, 440.0, vec![], false);
+    let filter = media_label_rect(&compact, tr!(all_media));
+    let submit = media_label_rect(&compact, tr!(search));
+    assert!(filter.left() >= 0.0 && filter.right() < submit.left());
+    assert!(submit.right() < 440.0);
+}
+
+#[test]
 fn page_cycle_follows_sidebar_wraps_and_uses_detail_origin() {
     for (index, view) in PAGE_ORDER.into_iter().enumerate() {
         let next = PAGE_ORDER[(index + 1) % PAGE_ORDER.len()];

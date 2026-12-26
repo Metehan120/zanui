@@ -157,7 +157,7 @@ fn page_background_preferences_load_and_preserve_early_edits() {
 #[test]
 fn background_metadata_preference_disk_roundtrip() {
     let directory = TestDirectory::new();
-    let store = SettingsStore::at(directory.0.join("settings.rkyv"));
+    let store = SettingsStore::at(directory.0.join("settings.toml"));
     let mut app = workspace();
     app.notifications.notify_background_metadata_errors = false;
     store.save(&app.current_settings()).unwrap();
@@ -262,19 +262,31 @@ fn reader_activity_starts_reading_and_only_advances_chapter_progress() {
     entry.status = ListStatus::Planned;
     entry.progress = 2;
     entry.set_sync_disabled(true);
+    entry.sync_fields = SyncFields::NONE;
 
     assert!(app.record_local_reading(42, None));
     let entry = app.library.entry(42).unwrap();
     assert_eq!(entry.status, ListStatus::Watching);
     assert_eq!(entry.progress, 2);
+    assert_eq!(entry.sync_fields, SyncFields::STATUS);
     assert!(!app.record_local_reading(42, Some(1)));
+    app.library.entry_mut(42).unwrap().sync_fields = SyncFields::NONE;
     assert!(app.record_local_reading(42, Some(4)));
     let entry = app.library.entry(42).unwrap();
     assert_eq!(entry.progress, 4);
+    assert_eq!(entry.sync_fields, SyncFields::PROGRESS);
     assert!(entry.last_watched_at.is_some());
     assert!(entry.sync_disabled);
     assert!(!app.record_local_reading(42, Some(4)));
     assert!(!app.record_local_reading(9, Some(1)));
+
+    let entry = app.library.entry_mut(42).unwrap();
+    entry.status = ListStatus::Paused;
+    entry.sync_fields = SyncFields::NONE;
+    assert!(app.record_local_reading(42, Some(20)));
+    let entry = app.library.entry(42).unwrap();
+    assert_eq!((entry.status, entry.progress), (ListStatus::Watching, 12));
+    assert_eq!(entry.sync_fields, SyncFields::STATUS | SyncFields::PROGRESS);
 }
 
 fn scheduled_workspace() -> Workspace {
@@ -508,7 +520,7 @@ fn excluded_edits_are_not_pending_or_automatically_scheduled_and_resume() {
             result: Ok(vec![remote]),
         });
         assert_eq!(app.library.entry(1).unwrap().progress, 0);
-        assert!(app.library.entry(1).unwrap().dirty);
+        assert!(app.library.entry(1).unwrap().is_dirty());
     }
     app.disconnect();
     assert!(app.library.entry(1).unwrap().sync_disabled);
@@ -547,7 +559,7 @@ fn queued_upload_permission_rechecks_exclusion_revision_removal_and_epoch() {
         id: 1,
         revision: sent,
     });
-    assert!(app.library.entry(1).unwrap().dirty);
+    assert!(app.library.entry(1).unwrap().is_dirty());
     app.library.entry_mut(1).unwrap().set_sync_disabled(false);
     assert!(!permission(&mut app, epoch, sent));
     let current = app.library.entry(1).unwrap().revision;
@@ -568,7 +580,7 @@ fn exclusion_and_pending_local_edits_survive_signout_and_restart() {
     drop(app);
     let restored = boot_with_account(&directory.0);
     let entry = restored.library.entry(1).unwrap();
-    assert!(entry.sync_disabled && entry.dirty);
+    assert!(entry.sync_disabled && entry.is_dirty());
     assert_eq!(entry.notes, "Keep this local");
     assert_eq!(restored.pending(), 0);
     assert!(restored.client.is_none());
@@ -828,8 +840,10 @@ fn combined_sync_merges_anime_and_manga_without_overwriting_pending_or_excluded_
         local.volume_progress = 3;
         local.last_watched_at = Some(42);
         if id == 3 {
-            local.dirty = false;
+            local.sync_fields = SyncFields::NONE;
             local.set_sync_disabled(true);
+        } else {
+            local.sync_fields |= SyncFields::PROGRESS | SyncFields::VOLUME_PROGRESS;
         }
     }
     let before = app.library.clone();
@@ -870,8 +884,10 @@ fn pull_with_removed_captures_snapshot_and_preserves_pending_edits() {
     for id in 1..=4 {
         app.library.add(&entry(id));
     }
-    app.library.entry_mut(4).unwrap().progress = 5;
-    let pending = app.library.entry(4).unwrap().clone();
+    let local = app.library.entry_mut(4).unwrap();
+    local.progress = 5;
+    local.mark_dirty(SyncFields::PROGRESS);
+    let pending = local.clone();
     app.remove_local(1);
     app.remove_local(2);
     let snapshot = app.library.removed.clone();
@@ -1530,7 +1546,7 @@ fn logout_invalidates_old_login_and_upload_messages() {
         id: 1,
         revision,
     });
-    assert!(app.library.entry(1).unwrap().dirty);
+    assert!(app.library.entry(1).unwrap().is_dirty());
     app.accept(Message::Synced {
         epoch: 0,
         result: Ok(Vec::new()),
@@ -1543,13 +1559,19 @@ fn upload_acknowledgement_does_not_clear_newer_local_edit() {
     let mut app = workspace();
     app.ready = true;
     let old = app.library.add(&entry(1)).revision;
-    app.library.entry_mut(1).unwrap().mark_dirty();
+    app.library
+        .entry_mut(1)
+        .unwrap()
+        .mark_dirty(SyncFields::PROGRESS);
     app.accept(Message::Uploaded {
         epoch: 0,
         id: 1,
         revision: old,
     });
-    assert!(app.library.entry(1).unwrap().dirty);
+    assert_eq!(
+        app.library.entry(1).unwrap().sync_fields,
+        SyncFields::STATUS | SyncFields::PROGRESS
+    );
 }
 
 #[test]
@@ -1566,7 +1588,7 @@ fn imports_are_non_destructive_and_reject_cross_account_data() {
     backup.add(&entry(1)).progress = 9;
     assert_eq!(app.merge_import(backup).unwrap(), 1);
     assert_eq!(app.library.entry(1).unwrap().progress, 4);
-    assert!(app.library.entry(2).unwrap().dirty);
+    assert!(app.library.entry(2).unwrap().is_dirty());
 }
 
 struct TestDirectory(PathBuf);
@@ -1721,7 +1743,7 @@ fn welcome_choice_is_saved_and_not_shown_after_restart() {
     assert!(app.account_task.is_none());
     assert!(app.sync_due.is_none());
     drop(app);
-    let saved = SettingsStore::at(directory.0.join("settings.rkyv"))
+    let saved = SettingsStore::at(directory.0.join("settings.toml"))
         .load()
         .unwrap();
     assert!(saved.onboarding_complete);
@@ -1780,7 +1802,7 @@ fn motion_preference_updates_context_and_survives_theme_changes() {
 #[test]
 fn settings_without_onboarding_flag_keep_welcome_and_saved_preferences() {
     let directory = TestDirectory::new();
-    SettingsStore::at(directory.0.join("settings.rkyv"))
+    SettingsStore::at(directory.0.join("settings.toml"))
         .save(&Settings {
             interface_scale: 1.25,
             ..Default::default()
@@ -1828,7 +1850,7 @@ fn settings_survive_restart_and_sign_out_without_starting_sync() {
     app.disconnect();
     assert!(app.auto_sync);
     drop(app);
-    let store = SettingsStore::at(directory.0.join("settings.rkyv"));
+    let store = SettingsStore::at(directory.0.join("settings.toml"));
     let saved = store.load().unwrap();
     assert_eq!(saved.cache_size_gib, 8050.0 / 1024.0);
     assert_eq!(
@@ -1903,7 +1925,7 @@ fn filter_presets_use_separate_archives_and_survive_restart() {
     use zanui::backend::settings::{DiscoverPreset, SearchPreset};
 
     let directory = TestDirectory::new();
-    let path = directory.0.join("settings.rkyv");
+    let path = directory.0.join("settings.toml");
     let discover_path = directory.0.join("discover-presets.rkyv");
     let search_path = directory.0.join("search-presets.rkyv");
     let discover = DiscoverPreset {
@@ -1946,7 +1968,7 @@ fn filter_presets_use_separate_archives_and_survive_restart() {
 #[test]
 fn save_keeps_existing_files_when_a_preset_archive_is_invalid() {
     let directory = TestDirectory::new();
-    let path = directory.0.join("settings.rkyv");
+    let path = directory.0.join("settings.toml");
     let search_path = directory.0.join("search-presets.rkyv");
     let store = SettingsStore::at(path.clone());
     store.save(&Settings::default()).unwrap();
@@ -1973,7 +1995,7 @@ fn save_keeps_existing_files_when_a_preset_archive_is_invalid() {
 #[test]
 fn corrupt_settings_do_not_block_login_or_get_overwritten() {
     let directory = TestDirectory::new();
-    let path = directory.0.join("settings.rkyv");
+    let path = directory.0.join("settings.toml");
     std::fs::write(&path, "broken settings").unwrap();
     let mut app = boot_with_account(&directory.0);
     assert!(app.ready);
@@ -2308,9 +2330,9 @@ fn backup_roundtrip_is_pending_private_and_never_overwrites() {
     let directory = TestDirectory::new();
     let path = directory.0.join("backup.json");
     let mut library = Library::default();
-    library.add(&entry(1)).dirty = false;
+    library.add(&entry(1)).sync_fields = SyncFields::NONE;
     write_backup(&path, &library).unwrap();
-    assert!(read_backup(&path).unwrap().entry(1).unwrap().dirty);
+    assert!(read_backup(&path).unwrap().entry(1).unwrap().is_dirty());
     assert!(write_backup(&path, &Library::default()).is_err());
     assert_eq!(read_backup(&path).unwrap().entries.len(), 1);
     #[cfg(unix)]
@@ -2556,6 +2578,8 @@ fn settings_categories_fit_small_screens_without_starting_io() {
                     version: "1.2.3".into(),
                     api_version: 1,
                     catalog_host: None,
+                    api_key: false,
+                    title_ratings: false,
                 }),
             },
             InstalledPlugin {
@@ -2752,7 +2776,7 @@ fn saved_custom_theme_applies_on_startup_and_can_be_disabled_without_losing_colo
     settings.theme_mode = ThemeMode::Light;
     settings.theme_palette.accent = [180, 140, 255, 255];
     settings.theme_palette.logo = [90, 200, 170, 180];
-    SettingsStore::at(directory.0.join("settings.rkyv"))
+    SettingsStore::at(directory.0.join("settings.toml"))
         .save(&settings)
         .unwrap();
     let mut app = boot_with_account(&directory.0);

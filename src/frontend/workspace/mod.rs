@@ -29,7 +29,7 @@ use zanui::backend::{
     account::{ArcToken, SavedAccount, Token},
     cache::AnimePage,
     community::{AccountClient, Viewer},
-    library::{Entry, Library, ListStatus},
+    library::{Entry, Library, ListStatus, SyncFields},
     rate_limit,
     settings::{
         ContinueWatchingSort, PeriodicAction, Settings, ThemeMode, ThemePalette, TitleLanguage,
@@ -189,6 +189,9 @@ pub struct Workspace {
 
     pub favorite_studios: std::collections::BTreeSet<u32>,
     pub favorite_characters: std::collections::BTreeSet<u32>,
+    /// Only the Yoru frontend uses this; it is kept so that saving here does not reset it.
+    home_layout: zanui::backend::settings::HomeLayout,
+    look: zanui::backend::settings::Look,
     pub(super) discover_presets: Vec<zanui::backend::settings::DiscoverPreset>,
     pub(super) search_presets: Vec<zanui::backend::settings::SearchPreset>,
     pub continue_watching_sort: ContinueWatchingSort,
@@ -284,6 +287,8 @@ impl Workspace {
 
             favorite_studios: Default::default(),
             favorite_characters: Default::default(),
+            home_layout: Default::default(),
+            look: Default::default(),
             discover_presets: Vec::new(),
             search_presets: Vec::new(),
             continue_watching_sort: ContinueWatchingSort::default(),
@@ -444,6 +449,8 @@ impl Workspace {
                         {
                             self.favorite_characters = settings.favorite_characters.clone();
                         }
+                        self.home_layout = settings.home_layout;
+                        self.look = settings.look.clone();
                         if current.discover_presets == self.settings_initial.discover_presets {
                             self.discover_presets = settings.discover_presets.clone();
                         }
@@ -537,7 +544,7 @@ impl Workspace {
                 }
                 Err(error) => {
                     let error = format!(
-                        "Could not load settings: {error}. Existing settings.rkyv was not overwritten."
+                        "Could not load settings: {error}. Existing settings.toml was not overwritten."
                     );
                     self.notifications.push("Settings error", error.clone());
                     self.settings_error = Some(error);
@@ -907,17 +914,20 @@ impl Workspace {
                 .map_or(chapter, |total| chapter.min(total));
             chapter.max(entry.progress)
         });
-        if !started && next == entry.progress {
-            return false;
-        }
+        let mut fields = SyncFields::NONE;
         if started {
             entry.status = ListStatus::Watching;
+            fields |= SyncFields::STATUS;
         }
         if next > entry.progress {
             entry.progress = next;
             entry.last_watched_at = Some(zanui::backend::cache::storage::now());
+            fields |= SyncFields::PROGRESS;
         }
-        entry.mark_dirty();
+        if fields.is_empty() {
+            return false;
+        }
+        entry.mark_dirty(fields);
         self.changed();
         true
     }

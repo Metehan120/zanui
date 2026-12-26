@@ -109,16 +109,20 @@ pub(super) fn body(ui: &mut egui::Ui, entry: &Entry, draft: &mut Draft) {
     ui.add_space(12.0);
     ui.horizontal_wrapped(|ui| {
         label(ui, tr!(notes));
-        ui.label(
-            RichText::new(if draft.sync_disabled {
+        let response = ui.label(
+            RichText::new(if entry.is_manual() {
+                tr!(on_this_device_only)
+            } else if draft.sync_disabled {
                 tr!(local_only_while_excluded)
             } else {
                 tr!(synced_to_anilist)
             })
             .size(11.0)
             .color(MUTED()),
-        )
-        .on_hover_text(tr!(sync_uses_the_entry_s_existing_anilist));
+        );
+        if !entry.is_manual() {
+            response.on_hover_text(tr!(sync_uses_the_entry_s_existing_anilist));
+        }
     });
     ui.add(
         egui::TextEdit::multiline(&mut draft.notes)
@@ -137,14 +141,16 @@ pub(super) fn body(ui: &mut egui::Ui, entry: &Entry, draft: &mut Draft) {
                 .color(MUTED()),
         );
     });
-    ui.add_space(8.0);
-    ui.checkbox(&mut draft.sync_disabled, tr!(editor_exclude_from_sync))
-        .on_hover_text(tr!(applies_to_all_sync_modes_including_sync));
-    ui.label(
-        RichText::new(tr!(local_only_no_uploads_or_remote_changes))
-            .size(11.0)
-            .color(MUTED()),
-    );
+    if !entry.is_manual() {
+        ui.add_space(8.0);
+        ui.checkbox(&mut draft.sync_disabled, tr!(editor_exclude_from_sync))
+            .on_hover_text(tr!(applies_to_all_sync_modes_including_sync));
+        ui.label(
+            RichText::new(tr!(local_only_no_uploads_or_remote_changes))
+                .size(11.0)
+                .color(MUTED()),
+        );
+    }
 }
 
 fn status(ui: &mut egui::Ui, entry: &Entry, draft: &mut Draft) {
@@ -265,7 +271,7 @@ pub(super) struct Actions {
     pub remove: bool,
 }
 
-pub(super) fn footer(ui: &mut egui::Ui) -> Actions {
+pub(super) fn footer(ui: &mut egui::Ui, manual: bool) -> Actions {
     let mut actions = Actions::default();
     ui.add_space(8.0);
     ui.separator();
@@ -283,11 +289,13 @@ pub(super) fn footer(ui: &mut egui::Ui) -> Actions {
                         .small()
                         .color(MUTED()),
                 );
-                ui.label(
-                    RichText::new(tr!(this_does_not_delete_the_anilist_entry))
-                        .small()
-                        .color(MUTED()),
-                );
+                if !manual {
+                    ui.label(
+                        RichText::new(tr!(this_does_not_delete_the_anilist_entry))
+                            .small()
+                            .color(MUTED()),
+                    );
+                }
                 if secondary(ui, tr!(confirm_removal)).clicked() {
                     actions.remove = true;
                     ui.close();

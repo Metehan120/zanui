@@ -27,6 +27,37 @@ fn provider_calls_return_typed_results_in_order() {
 }
 
 #[test]
+fn title_ratings_hide_restricted_and_unrated_titles_in_both_modes() {
+    let results = || {
+        serde_json::from_str::<Vec<ProviderTitle>>(
+            r#"[
+        {"id":"family","title":"Family","rating":"all_ages"},
+        {"id":"teen","title":"Teen","rating":"teen"},
+        {"id":"restricted","title":"Restricted","rating":"adult"},
+        {"id":"unknown","title":"Unknown","rating":"new_unrecognized_rating"},
+        {"id":"missing","title":"Missing"}
+    ]"#,
+        )
+        .unwrap()
+    };
+    for (declared, strict, expected) in [
+        (true, true, vec!["family"]),
+        (true, false, vec!["family", "teen"]),
+        (false, false, vec!["family"]),
+    ] {
+        let mut titles = results();
+        filter_titles(&mut titles, declared, strict);
+        assert_eq!(
+            titles
+                .iter()
+                .map(|title| title.id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn rejects_imports_start_initial_memory_and_missing_exports() {
     assert_rejected(
         "(module (import \"wasi_snapshot_preview1\" \"fd_write\" (func)))",
@@ -105,6 +136,15 @@ const ECHO_RESPONSE: &str = r#"
 "#;
 
 fn v2(host: Option<&str>, request: &str, response: &str) -> String {
+    catalog_module(host, request, response, None)
+}
+
+fn catalog_module(
+    host: Option<&str>,
+    request: &str,
+    response: &str,
+    api_key: Option<bool>,
+) -> String {
     fn wat_bytes(text: &str) -> String {
         text.bytes().map(|byte| format!("\\{byte:02x}")).collect()
     }
@@ -117,6 +157,9 @@ fn v2(host: Option<&str>, request: &str, response: &str) -> String {
     });
     if let Some(host) = host {
         manifest["catalog_host"] = host.into();
+    }
+    if let Some(api_key) = api_key {
+        manifest["api_key"] = api_key.into();
     }
     let manifest = manifest.to_string();
     format!(
@@ -220,6 +263,7 @@ async fn catalog_rejects_non_get_envelopes_before_fetching() {
         r#"{"post":"https://catalog.provider.dev"}"#,
         r#"{"get":["https://catalog.provider.dev"]}"#,
         r#"{"get":"https://catalog.provider.dev","body":"x"}"#,
+        r#"{"get":"https://catalog.provider.dev","format":"xml"}"#,
         r#"{"get":"https://catalog.provider.dev","get":"https://other.provider.dev"}"#,
     ] {
         let plugin = compile(&v2(Some(CATALOG_HOST), request, ECHO_RESPONSE)).unwrap();
@@ -256,7 +300,8 @@ async fn catalog_fetches_once_and_passes_raw_bytes_to_a_fresh_instance() {
         .request_online_with(
             Request::Search { query: "Demo" },
             Some(CATALOG_HOST),
-            |host, url| async move {
+            |host, url, format| async move {
+                assert_eq!(format, CatalogFormat::Json);
                 assert_eq!(host, CATALOG_HOST);
                 assert_eq!(url, CATALOG_URL);
                 Ok(b"\n[{\"id\":\"title-a\",\"title\":\"Demo\"}]".to_vec())
@@ -268,9 +313,145 @@ async fn catalog_fetches_once_and_passes_raw_bytes_to_a_fresh_instance() {
         titles,
         [ProviderTitle {
             id: "title-a".into(),
-            title: "Demo".into()
+            title: "Demo".into(),
+            rating: None,
         }]
     );
+}
+
+#[tokio::test]
+async fn html_catalog_passes_operation_and_bounds_to_the_guest() {
+    let request = r#"{"get":"https://catalog.provider.dev/data","format":"html"}"#;
+    let response = r#"(if (i32.ne (i32.load8_u (local.get $ptr)) (i32.const 83)) (then unreachable))
+        (local.set $ptr (i32.add (local.get $ptr) (i32.const 1)))
+        (local.set $len (i32.sub (local.get $len) (i32.const 1)))"#;
+    let plugin = compile(&v2(
+        Some(CATALOG_HOST),
+        request,
+        &format!("{response}{ECHO_RESPONSE}"),
+    ))
+    .unwrap();
+    let results: Vec<ProviderTitle> = plugin
+        .request_online_with(
+            Request::Search { query: "Demo" },
+            Some(CATALOG_HOST),
+            |host, _, format| async move {
+                assert_eq!(host, CATALOG_HOST);
+                assert_eq!(format, CatalogFormat::Html);
+                Ok(br#"[{"id":"safe-title","title":"Demo"}]"#.to_vec())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(results[0].id, "safe-title");
+    for (body, expected) in [
+        (vec![255], "not valid UTF-8"),
+        (vec![b' '; MAX_CATALOG_INPUT_BYTES], "size limit"),
+    ] {
+        let error = plugin
+            .request_online_with::<Vec<ProviderTitle>, _>(
+                Request::Search { query: "Demo" },
+                Some(CATALOG_HOST),
+                |_, _, _| async move { Ok(body) },
+            )
+            .await
+            .unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+fn installed_weebcentral() -> (TempDir, MangaPlugin) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../example_plugings/weebcentral/target/wasm32-unknown-unknown/release/weebcentral_test_plugin.wasm");
+    let dir = TempDir::new();
+    let store = PluginStore::at(dir.0.join("installed"));
+    let row = store
+        .install(&source)
+        .expect("build the WeebCentral WASM example before running this test");
+    assert!(matches!(
+        store.load_verified(&row.id),
+        Err(VerifiedLoadError::Unverified)
+    ));
+    store.trust(&row.id, row.fingerprint.unwrap()).unwrap();
+    let plugin = store.load_verified(&row.id).unwrap();
+    (dir, plugin)
+}
+
+#[tokio::test]
+#[ignore = "build the standalone WeebCentral WASM example first"]
+async fn weebcentral_example_uses_the_verified_provider_pipeline() {
+    use crate::manga_pages::RemoteChapter;
+
+    let (_dir, plugin) = installed_weebcentral();
+    let host = plugin.manifest().catalog_host.as_deref();
+    assert_eq!(host, Some("weebcentral.com"));
+    let series = "01J76XY7JB4PBRG03G3EN1KCC1";
+    let chapter = "01J11111111111111111111111";
+    let titles: Vec<ProviderTitle> = plugin.request_online_with(Request::Search { query: "Yotsuba" }, host, |host, url, format| async move {
+        assert_eq!(host, "weebcentral.com");
+        assert!(url.starts_with("https://weebcentral.com/search/data?text=Yotsuba&"));
+        assert!(url.contains("&adult=False&"));
+        assert_eq!(format, CatalogFormat::Html);
+        Ok(format!(r#"<span class="tooltip tooltip-bottom" data-tip="Yotsuba&amp;!"><a href="/series/{series}/Yotsuba">Yotsuba</a></span>"#).into_bytes())
+    }).await.unwrap();
+    assert_eq!(titles[0].id, series);
+    let chapters: Vec<ProviderChapter> = plugin.request_online_with(Request::Chapters { title_id: &titles[0].id }, host, |_, url, format| async move {
+        assert_eq!(url, format!("https://weebcentral.com/series/{series}/full-chapter-list"));
+        assert_eq!(format, CatalogFormat::Html);
+        Ok(format!(r#"<a href="/chapters/{chapter}"><span class="grow flex items-center gap-2"><span>Chapter 1</span></span></a>"#).into_bytes())
+    }).await.unwrap();
+    assert_eq!(chapters[0].id, chapter);
+    let pages: Vec<ProviderPage> = plugin.request_online_with(Request::Pages { chapter_id: &chapters[0].id }, host, |_, url, format| async move {
+        assert_eq!(url, format!("https://weebcentral.com/chapters/{chapter}/images?is_prev=False&reading_style=long_strip"));
+        assert_eq!(format, CatalogFormat::Html);
+        Ok(br#"<img src="https://cdn.provider.dev/2.png"><img src="https://cdn.provider.dev/1.png">"#.to_vec())
+    }).await.unwrap();
+    assert_eq!(pages[0].url, "https://cdn.provider.dev/2.png");
+    let source = RemoteChapter::new(pages).unwrap();
+    assert_eq!(source.len(), 2);
+    assert!(source.hosts().contains("cdn.provider.dev"));
+}
+
+#[tokio::test]
+#[ignore = "requires the built WeebCentral example and live network access"]
+async fn weebcentral_example_live_demo() {
+    use crate::manga_pages::RemoteChapter;
+
+    let (_dir, plugin) = installed_weebcentral();
+    let host = plugin.manifest().catalog_host.as_deref();
+    for (query, expected) in [
+        ("Yotsuba", &["Yotsuba&!"][..]),
+        ("Doraemon", &["Doraemon", "Doraemon's Long Tales"][..]),
+        ("Chii's Sweet Home", &["Chii's Sweet Home"][..]),
+    ] {
+        let titles = plugin
+            .search_online(query, host)
+            .await
+            .unwrap_or_else(|error| panic!("search {query}: {error}"));
+        for name in expected {
+            let title = titles
+                .iter()
+                .find(|title| &title.title == name)
+                .unwrap_or_else(|| panic!("missing {name} in {titles:?}"));
+            let chapters = plugin
+                .chapters_online(&title.id, host)
+                .await
+                .unwrap_or_else(|error| panic!("chapters for {name}: {error}"));
+            let chapter = chapters
+                .first()
+                .unwrap_or_else(|| panic!("no chapter for {name}"));
+            let pages = plugin
+                .pages_online(&chapter.id, host)
+                .await
+                .unwrap_or_else(|error| panic!("pages for {name}: {error}"));
+            let source = RemoteChapter::new(pages).expect("valid reader page URLs");
+            assert!(source.len() > 1, "{name} returned fewer than two pages");
+            let first_page = source
+                .fetch(0)
+                .await
+                .unwrap_or_else(|error| panic!("first page for {name}: {error}"));
+            assert!(!first_page.is_empty());
+        }
+    }
 }
 
 #[tokio::test]
@@ -293,7 +474,7 @@ async fn catalog_bounds_input_and_requires_the_v1_array_output() {
             .request_online_with::<Vec<ProviderTitle>, _>(
                 Request::Search { query: "Demo" },
                 Some(CATALOG_HOST),
-                |_, _| async move { Ok(body) },
+                |_, _, _| async move { Ok(body) },
             )
             .await
             .unwrap_err();
@@ -325,9 +506,7 @@ fn install_is_a_validated_copy_and_invalid_rows_are_removable() {
     let dir = TempDir::new();
     let source = dir.0.join("demo.wasm");
     let directory = dir.0.join("installed");
-    let store = PluginStore {
-        directory: directory.clone(),
-    };
+    let store = PluginStore::at(directory.clone());
     assert!(store.list().unwrap().is_empty());
     fs::write(&source, b"not wasm").unwrap();
     assert!(store.install(&source).is_err());
@@ -342,7 +521,7 @@ fn install_is_a_validated_copy_and_invalid_rows_are_removable() {
             .contains("already installed")
     );
     fs::remove_file(&source).unwrap();
-    let reopened = PluginStore { directory };
+    let reopened = PluginStore::at(directory);
     assert_eq!(
         reopened.list().unwrap()[0].manifest.as_ref().unwrap().name,
         "Demo"
@@ -364,9 +543,7 @@ fn install_is_a_validated_copy_and_invalid_rows_are_removable() {
 fn install_demo(dir: &TempDir) -> (PluginStore, PathBuf, InstalledPlugin) {
     let source = dir.0.join("demo.wasm");
     fs::write(&source, wat::parse_str(DEMO).unwrap()).unwrap();
-    let store = PluginStore {
-        directory: dir.0.join("installed"),
-    };
+    let store = PluginStore::at(dir.0.join("installed"));
     let row = store.install(&source).unwrap();
     (store, source, row)
 }
@@ -395,7 +572,7 @@ fn exact_install_fingerprint_and_approval_survive_reopening() {
     store.trust(&row.id, fingerprint).unwrap();
     let directory = store.directory.clone();
     drop(store);
-    let reopened = PluginStore { directory };
+    let reopened = PluginStore::at(directory);
     let listed = reopened.list().unwrap().pop().unwrap();
     assert!(listed.trusted);
     assert_eq!(listed.fingerprint, Some(fingerprint));
@@ -476,6 +653,118 @@ fn missing_or_malformed_approval_fails_closed_and_reinstall_clears_trust() {
         store.load_verified(id),
         Err(VerifiedLoadError::Unverified)
     ));
+}
+
+#[derive(Default)]
+struct TestKeys(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl CredentialBackend for TestKeys {
+    fn get(&self, id: &str) -> Result<String, CredentialError> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or(CredentialError::Missing)
+    }
+
+    fn set(&self, id: &str, key: &str) -> Result<(), CredentialError> {
+        self.0.lock().unwrap().insert(id.into(), key.into());
+        Ok(())
+    }
+
+    fn delete(&self, id: &str) -> Result<(), CredentialError> {
+        self.0.lock().unwrap().remove(id);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn api_key_requires_approved_opt_in_and_survives_reopening() {
+    let dir = TempDir::new();
+    let source = dir.0.join("keyed.wasm");
+    let wasm = |api_key| {
+        wat::parse_str(catalog_module(
+            Some(CATALOG_HOST),
+            GET_REQUEST,
+            ECHO_RESPONSE,
+            api_key,
+        ))
+        .unwrap()
+    };
+    let keys = Arc::new(TestKeys::default());
+    let mut store = PluginStore::at(dir.0.join("installed"));
+    store.credentials = keys.clone();
+    fs::write(&source, wasm(None)).unwrap();
+    let row = store.install(&source).unwrap();
+    let fingerprint = row.fingerprint.unwrap();
+    assert!(!row.manifest.unwrap().api_key);
+    store.trust("demo", fingerprint).unwrap();
+    assert!(store.set_api_key("demo", fingerprint, "test-key").is_err());
+    assert!(
+        store
+            .load_verified("demo")
+            .unwrap()
+            .catalog_api_key()
+            .await
+            .unwrap()
+            .is_none()
+    );
+    store.remove("demo").unwrap();
+
+    fs::write(&source, wasm(Some(true))).unwrap();
+    let row = store.install(&source).unwrap();
+    let fingerprint = row.fingerprint.unwrap();
+    assert!(row.manifest.unwrap().api_key);
+    assert!(store.set_api_key("demo", fingerprint, "test-key").is_err());
+    assert!(store.load("demo").unwrap().catalog_api_key().await.is_err());
+    store.trust("demo", fingerprint).unwrap();
+    let plugin = store.load_verified("demo").unwrap();
+    assert!(
+        plugin
+            .search_online("Demo", Some(CATALOG_HOST))
+            .await
+            .unwrap_err()
+            .contains("Set one")
+    );
+    assert!(store.set_api_key("demo", [0; 32], "test-key").is_err());
+    assert!(store.set_api_key("demo", fingerprint, "test\nkey").is_err());
+    assert!(keys.0.lock().unwrap().is_empty());
+    store.set_api_key("demo", fingerprint, "test-key").unwrap();
+    let reference = store.provider_path("demo", "key-ref").unwrap();
+    assert_eq!(fs::read(reference).unwrap(), fingerprint);
+
+    let mut reopened = PluginStore::at(store.directory.clone());
+    reopened.credentials = keys.clone();
+    let plugin = reopened.load_verified("demo").unwrap();
+    let key = plugin.catalog_api_key().await.unwrap().unwrap();
+    assert_eq!(key, "test-key");
+    assert!(key.is_sensitive());
+    reopened.clear_api_key("demo", fingerprint).unwrap();
+    assert!(plugin.catalog_api_key().await.is_err());
+    assert!(keys.0.lock().unwrap().is_empty());
+
+    reopened
+        .set_api_key("demo", fingerprint, "new-key")
+        .unwrap();
+    let modified = wasm(Some(false));
+    let installed = reopened.module_path("demo").unwrap();
+    fs::write(installed, &modified).unwrap();
+    assert!(reopened.load_verified("demo").is_err());
+    reopened
+        .trust("demo", Sha256::digest(&modified).into())
+        .unwrap();
+    assert!(plugin.catalog_api_key().await.is_err());
+    assert!(keys.0.lock().unwrap().is_empty());
+
+    reopened.remove("demo").unwrap();
+    let row = reopened.install(&source).unwrap();
+    reopened.trust("demo", row.fingerprint.unwrap()).unwrap();
+    reopened
+        .set_api_key("demo", row.fingerprint.unwrap(), "another-key")
+        .unwrap();
+    reopened.remove("demo").unwrap();
+    assert!(keys.0.lock().unwrap().is_empty());
 }
 
 #[cfg(unix)]

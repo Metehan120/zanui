@@ -191,3 +191,35 @@ fn rotation_preserves_retired_references_until_keyring_deletion_succeeds() {
     assert!(!store.path().exists());
     assert!(credentials.entries.lock().unwrap().is_empty());
 }
+
+struct BrokenCredentials;
+
+impl CredentialBackend for BrokenCredentials {
+    fn get(&self, _: &str) -> Result<String, CredentialError> {
+        Err(CredentialError::Unavailable)
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), CredentialError> {
+        Err(CredentialError::Unavailable)
+    }
+    fn delete(&self, _: &str) -> Result<(), CredentialError> {
+        Err(CredentialError::Unavailable)
+    }
+}
+
+#[test]
+fn failed_credential_storage_reports_an_error_and_writes_no_token_to_disk() {
+    let directory = TestDirectory::new();
+    let store = AccountStore::with_backend(
+        directory.0.join("account.rkyv"),
+        Arc::new(BrokenCredentials),
+    );
+    let secret = "SECRET-TOKEN-0123456789";
+    assert!(store.save(&account(secret)).is_err());
+    for entry in fs::read_dir(&directory.0).unwrap() {
+        let bytes = fs::read(entry.unwrap().path()).unwrap_or_default();
+        assert!(
+            !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+            "token reached disk"
+        );
+    }
+}

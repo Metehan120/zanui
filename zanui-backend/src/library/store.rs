@@ -9,26 +9,46 @@ use std::{
 use directories::ProjectDirs;
 use rkyv::{rancor::Error as ArchiveError, util::AlignedVec};
 
-use super::{ArchivedLibrary, Library, LibraryStore};
+use super::{ArchivedLibrary, Library, LibraryStore, SyncFields};
 
-// Bump the header when the archived layout changes.
-const LIBRARY_HEADER: &[u8; 15] = b"ZANUI-LIBRARY-2";
+const LIBRARY_HEADER: &[u8; 15] = b"ZANUI-LIBRARY-3";
+const LEGACY_HEADER: &[u8; 15] = b"ZANUI-LIBRARY-2";
 const MAX_LIBRARY_BYTES: u64 = 64 * 1024 * 1024;
 const LIBRARY_SIZE_ERROR: &str = "Library file exceeds the 64 MiB size limit";
 
 impl LibraryStore {
     pub fn open() -> Result<Self, String> {
+        Self::open_local(false)
+    }
+
+    pub fn open_manual() -> Result<Self, String> {
+        Self::open_local(true)
+    }
+
+    fn open_local(manual: bool) -> Result<Self, String> {
         let _activity = crate::backend::timing::span(crate::backend::timing::Category::Persistence);
         let directories = ProjectDirs::from("dev", "zanui", "ZanUI")
             .ok_or_else(|| "Local application data directory is unavailable".to_string())?;
-        let store = Self::at(directories.data_local_dir().join("library.rkyv"));
+        let directory = directories.data_local_dir();
+        let store = if manual {
+            Self::manual_at(directory.join("library_manual.rkyv"))
+        } else {
+            Self::at(directory.join("library.rkyv"))
+        };
         store.create_parent()?;
         Ok(store)
     }
 
     /// Use an explicit file path, without touching the filesystem until load/save.
     pub fn at(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            manual: false,
+        }
+    }
+
+    pub fn manual_at(path: PathBuf) -> Self {
+        Self { path, manual: true }
     }
 
     pub fn path(&self) -> &Path {
@@ -37,8 +57,17 @@ impl LibraryStore {
 
     pub fn load(&self) -> Result<Library, String> {
         self.with_archive(|archived| {
-            rkyv::deserialize::<Library, ArchiveError>(archived)
-                .map_err(|error| format!("Could not deserialize library archive: {error}"))
+            let mut library = rkyv::deserialize::<Library, ArchiveError>(archived)
+                .map_err(|error| format!("Could not deserialize library archive: {error}"))?;
+            for entry in &mut library.entries {
+                if entry.sync_fields == SyncFields::LEGACY_DIRTY {
+                    // No way to recover edit intent from a v2 dirty bit. Retain
+                    // the values locally without letting a push or pull replace them.
+                    entry.sync_fields = SyncFields::NONE;
+                    entry.sync_disabled = true;
+                }
+            }
+            Ok(library)
         })
         .map(Option::unwrap_or_default)
     }
@@ -100,7 +129,7 @@ impl LibraryStore {
         if opened.len() > MAX_LIBRARY_BYTES {
             return Err(LIBRARY_SIZE_ERROR.into());
         }
-        read_library(file, visit)
+        read_library(file, self.manual, visit)
             .map_err(|error| format!("Could not load library {}: {error}", self.path.display()))
     }
 
@@ -108,7 +137,7 @@ impl LibraryStore {
     /// has recovered to an empty in-memory library after a failed load.
     pub fn save(&self, library: &Library) -> Result<(), String> {
         let _activity = crate::backend::timing::span(crate::backend::timing::Category::Persistence);
-        library.validate()?;
+        library.validate_for_store(self.manual)?;
         let bytes = rkyv::to_bytes::<ArchiveError>(library)
             .map_err(|error| format!("Could not serialize library archive: {error}"))?;
         if bytes.len() as u64
@@ -210,13 +239,15 @@ fn same_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
 
 fn read_library<T>(
     mut reader: impl Read,
+    manual: bool,
     visit: impl FnOnce(&ArchivedLibrary) -> Result<T, String>,
 ) -> Result<T, String> {
     let mut header = [0; LIBRARY_HEADER.len()];
     reader
         .read_exact(&mut header)
         .map_err(|error| format!("Could not read library archive header: {error}"))?;
-    if &header != LIBRARY_HEADER {
+    let legacy = &header == LEGACY_HEADER;
+    if !legacy && &header != LIBRARY_HEADER {
         return Err("Unsupported library archive format".into());
     }
 
@@ -238,7 +269,19 @@ fn read_library<T>(
     }
     let archived = rkyv::access::<ArchivedLibrary, ArchiveError>(&bytes)
         .map_err(|error| format!("Invalid library archive: {error}"))?;
-    archived.validate()?;
+    let allowed = if legacy {
+        SyncFields::LEGACY_DIRTY.0
+    } else {
+        SyncFields::all_for(true).0
+    };
+    if archived
+        .entries
+        .iter()
+        .any(|entry| entry.sync_fields.0 & !allowed != 0)
+    {
+        return Err("Invalid library sync fields".into());
+    }
+    archived.validate(manual)?;
     visit(archived)
 }
 

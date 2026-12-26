@@ -7,10 +7,10 @@ use std::{
 
 use rkyv::rancor::Error as ArchiveError;
 
-use super::{LIBRARY_HEADER, LIBRARY_SIZE_ERROR, LibraryStore, MAX_LIBRARY_BYTES};
+use super::{LEGACY_HEADER, LIBRARY_HEADER, LIBRARY_SIZE_ERROR, LibraryStore, MAX_LIBRARY_BYTES};
 use crate::{
     cache::{AnimePage, MediaKind},
-    library::{Library, ListStatus},
+    library::{Library, ListStatus, SyncFields},
 };
 
 struct TestDirectory(PathBuf);
@@ -44,6 +44,117 @@ impl Drop for TestDirectory {
 }
 
 #[test]
+fn manual_library_round_trips_without_becoming_catalog_data() {
+    let directory = TestDirectory::new();
+    let store = LibraryStore::manual_at(directory.0.join("library_manual.rkyv"));
+    let mut library = store.load().unwrap();
+    assert!(
+        library
+            .add_manual("  ", MediaKind::Anime, None, None)
+            .is_err()
+    );
+    assert!(
+        library
+            .add_manual("Invalid", MediaKind::Anime, Some(0), None)
+            .is_err()
+    );
+    assert!(
+        library
+            .add_manual("Invalid", MediaKind::Anime, None, Some(3))
+            .is_err()
+    );
+    let anime = library
+        .add_manual("  Anime ", MediaKind::Anime, Some(12), None)
+        .unwrap();
+    let manga = library
+        .add_manual("Manga", MediaKind::Manga, Some(25), Some(4))
+        .unwrap();
+    let list = library.create_custom_list("Personal").unwrap();
+    assert!(library.set_custom_list_membership(list, manga, true));
+    let entry = library.entry_mut(manga).unwrap();
+    let revision = entry.revision;
+    entry.status = ListStatus::Watching;
+    entry.progress = 3;
+    entry.volume_progress = 1;
+    entry.favorite = true;
+    entry.score = 8.5;
+    entry.notes = "Local notes".into();
+    entry.mark_dirty(SyncFields::PROGRESS | SyncFields::NOTES);
+    entry.set_sync_disabled(false);
+    assert!(entry.revision > revision && entry.sync_disabled);
+    assert!(!entry.is_dirty() && !entry.pending_sync());
+    let mut catalog = Library::default();
+    catalog.merge_remote(library.entries.clone());
+    assert!(catalog.entries.is_empty());
+    assert!(directory.store().save(&library).is_err());
+    assert!(library.to_json().is_err());
+    store.save(&library).unwrap();
+    assert!(LibraryStore::at(store.path().to_owned()).load().is_err());
+    assert!(directory.store().load().unwrap().entries.is_empty());
+
+    let mut loaded = store.load().unwrap();
+    let anime_entry = loaded.entry(anime).unwrap();
+    assert!(anime_entry.is_manual());
+    assert_eq!(anime_entry.title, "Anime");
+    assert_eq!(anime_entry.episodes, Some(12));
+    let entry = loaded.entry(manga).unwrap();
+    assert_eq!((entry.chapters, entry.volumes), (Some(25), Some(4)));
+    assert_eq!((entry.progress, entry.volume_progress), (3, 1));
+    assert_eq!(
+        (entry.status, entry.score, entry.notes.as_str()),
+        (ListStatus::Watching, 8.5, "Local notes")
+    );
+    assert!(entry.favorite);
+    assert_eq!(loaded.custom_lists[0].media_ids, [manga]);
+    assert!(loaded.remove(manga));
+    store.save(&loaded).unwrap();
+    let mut loaded = store.load().unwrap();
+    assert!(loaded.is_removed(manga));
+    assert!(loaded.custom_lists[0].media_ids.is_empty());
+    let next = loaded
+        .add_manual("New", MediaKind::Manga, None, None)
+        .unwrap();
+    assert!(next > manga);
+}
+
+#[test]
+fn v2_pending_edits_are_kept_local_when_the_edited_fields_are_unknown() {
+    let directory = TestDirectory::new();
+    let store = directory.store();
+    // Written by the original v2 writer with one dirty and one clean entry.
+    let bytes = include_bytes!("library-v2.rkyv");
+    assert!(bytes.starts_with(LEGACY_HEADER));
+    fs::write(store.path(), bytes).unwrap();
+
+    let mut library = store.load().unwrap();
+    assert_eq!(library.owner_id, Some(7));
+    assert_eq!(library.custom_lists[0].media_ids, [11]);
+    let dirty = library.entry(11).unwrap();
+    assert!(dirty.sync_disabled && !dirty.pending_sync());
+    assert_eq!(dirty.progress, 4);
+    assert_eq!(dirty.score, 8.5);
+    assert_eq!(dirty.notes, "Local notes from the old archive");
+    let clean = library.entry(12).unwrap();
+    assert!(!clean.sync_disabled && !clean.is_dirty());
+
+    let entry = library.entry_mut(12).unwrap();
+    entry.progress += 1;
+    entry.mark_dirty(SyncFields::PROGRESS);
+    store.save(&library).unwrap();
+    assert!(fs::read(store.path()).unwrap().starts_with(LIBRARY_HEADER));
+    let loaded = store.load().unwrap();
+    assert_eq!(
+        loaded.entry(11).unwrap().notes,
+        "Local notes from the old archive"
+    );
+    assert!(loaded.entry(11).unwrap().sync_disabled);
+    let entry = loaded.entry(12).unwrap();
+    assert_eq!(entry.progress, 5);
+    assert_eq!(entry.sync_fields, SyncFields::PROGRESS);
+    assert!(entry.pending_sync());
+}
+
+#[test]
 fn archive_round_trip_preserves_local_state_without_import_side_effects() {
     let directory = TestDirectory::new();
     let store = directory.store();
@@ -61,7 +172,7 @@ fn archive_round_trip_preserves_local_state_without_import_side_effects() {
     entry.status = ListStatus::Watching;
     entry.progress = 4;
     entry.last_watched_at = Some(123);
-    entry.dirty = false;
+    entry.sync_fields = SyncFields::NONE;
     library.stamp_removed(22);
     let list_id = library.create_custom_list("Favorites").unwrap();
     assert!(library.set_custom_list_membership(list_id, 11, true));

@@ -161,6 +161,8 @@ impl Workspace {
             theme_palette: self.theme_palette,
             favorite_studios: self.favorite_studios.clone(),
             favorite_characters: self.favorite_characters.clone(),
+            home_layout: self.home_layout,
+            look: self.look.clone(),
             discover_presets: self.discover_presets.clone(),
             search_presets: self.search_presets.clone(),
             continue_watching_sort: self.continue_watching_sort,

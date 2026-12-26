@@ -112,9 +112,20 @@ pub struct ChapterStore {
 }
 impl ChapterStore {
     pub fn open() -> Result<Self, String> {
+        Self::open_namespace(false)
+    }
+    pub fn open_manual() -> Result<Self, String> {
+        Self::open_namespace(true)
+    }
+    fn open_namespace(manual: bool) -> Result<Self, String> {
         let dirs = ProjectDirs::from("dev", "zanui", "ZanUI")
             .ok_or("Local application data directory is unavailable")?;
-        Ok(Self::at(dirs.data_local_dir().join("chapters_v1.rkyv")))
+        let root = dirs.data_local_dir();
+        Ok(Self::at(if manual {
+            root.join("manual_reader").join("chapters_v1.rkyv")
+        } else {
+            root.join("chapters_v1.rkyv")
+        }))
     }
     pub fn at(path: PathBuf) -> Self {
         Self { path }

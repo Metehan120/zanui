@@ -1,6 +1,4 @@
 use std::sync::Arc;
-
-use log::warn;
 use zeroize::Zeroize;
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -10,11 +8,6 @@ pub struct Token {
 
 impl Token {
     pub fn new(token: String) -> Self {
-        let ptr = token.as_ptr();
-        if let Err(err) = region::lock(ptr, token.capacity()) {
-            warn!("Cannot lock memory: {}", err)
-        };
-
         Self { root: token }
     }
 
@@ -65,11 +58,6 @@ impl std::fmt::Debug for Token {
 
 impl Drop for Token {
     fn drop(&mut self) {
-        let ptr = self.root.as_ptr();
-        if let Err(err) = unsafe { region::unlock(ptr, self.root.capacity()) } {
-            warn!("Cannot unlock memory: {}", err)
-        }
-
         self.zeroize();
     }
 }

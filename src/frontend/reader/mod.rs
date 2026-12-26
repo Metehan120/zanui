@@ -3,6 +3,7 @@
 mod chapters;
 mod decode;
 mod online;
+mod prefetch;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -26,11 +27,14 @@ use zanui::backend::{
     local_manga::{LocalManga, SourceKind},
 };
 
+pub(super) use online::all_ages_toggle;
+pub(super) use prefetch::download_ahead_toggle;
+
 use self::{
     chapters::{PickResult, ReaderWork},
     decode::DecodeResult,
     online::{Online, Selection},
-    settings::{SettingsPatch, read_settings, settings_path},
+    settings::{OnlineResume, SettingsPatch, read_settings, settings_path},
 };
 
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -71,6 +75,7 @@ pub(super) struct ResumePoint {
 }
 
 pub(super) struct Reader {
+    manual: bool,
     visible: bool,
     id: Option<i32>,
     title: String,
@@ -78,7 +83,9 @@ pub(super) struct Reader {
     online: Option<Online>,
     remote_chapter: Option<Selection>,
     remote_decode: Option<tokio::task::JoinHandle<()>>,
+    prefetch: prefetch::Prefetch,
     online_positions: BTreeMap<String, usize>,
+    online_resume: BTreeMap<i32, OnlineResume>,
     chapter: Option<u32>,
     page: usize,
     jump_page: Option<usize>,
@@ -130,6 +137,7 @@ pub(super) struct Reader {
 impl Default for Reader {
     fn default() -> Self {
         Self {
+            manual: false,
             visible: false,
             id: None,
             title: String::new(),
@@ -137,7 +145,9 @@ impl Default for Reader {
             online: None,
             remote_chapter: None,
             remote_decode: None,
+            prefetch: prefetch::Prefetch::default(),
             online_positions: BTreeMap::new(),
+            online_resume: BTreeMap::new(),
             chapter: None,
             page: 0,
             jump_page: None,
@@ -195,6 +205,12 @@ impl Reader {
         reader
     }
 
+    pub(super) fn new_manual(runtime: tokio::runtime::Handle) -> Self {
+        let mut reader = Self::new(runtime);
+        reader.manual = true;
+        reader
+    }
+
     /// Allows the parent to suppress global shortcuts while the reader is visible.
     pub(super) fn is_open(&self) -> bool {
         self.visible
@@ -233,6 +249,7 @@ impl Reader {
     }
 
     fn start_session(&mut self, page: &AnimePage) {
+        self.prefetch.reset();
         self.invalidate();
         self.flush_settings();
         self.visible = true;
@@ -261,7 +278,7 @@ impl Reader {
             self.deferred_open = Some(page.clone());
             return;
         }
-        let id = match i32::try_from(page.id) {
+        let id = match chapter_key(page.id, self.manual) {
             Ok(id) if id > 0 => id,
             _ => {
                 self.error = Some(tr!(invalid_manga_id_local_chapters_require_a).into());
@@ -271,7 +288,7 @@ impl Reader {
         self.id = Some(id);
         let remembered = self.load_settings(id);
         let total = page.chapters.and_then(|n| u32::try_from(n).ok());
-        let result = ChapterStore::open().and_then(|store| {
+        let result = chapter_store(self.manual).and_then(|store| {
             store
                 .update(|collection| collection.register(id, &page.title, total))
                 .map_err(|e| e.to_string())?;
@@ -299,15 +316,17 @@ impl Reader {
             self.id = Some(id);
             self.load_settings(id);
         }
-        self.online = Some(Online::new(page.title.clone(), runtime, ctx));
+        let resume = self.id.and_then(|id| self.online_resume.get(&id)).cloned();
+        self.online = Some(Online::new(page.title.clone(), runtime, ctx, resume));
     }
 
-    fn poll_online(&mut self) {
+    fn poll_online(&mut self, ctx: &egui::Context) {
         let Some(online) = &mut self.online else {
             return;
         };
-        let selection = online.poll();
+        let selection = online.poll(ctx);
         if online.take_reset() {
+            self.prefetch.reset();
             self.invalidate();
             self.remote_chapter = None;
             self.chapter = None;
@@ -320,6 +339,7 @@ impl Reader {
     }
 
     fn show_remote_chapter(&mut self, selection: Selection) {
+        self.prefetch.reset();
         self.invalidate();
         self.chapter = Some(selection.index);
         self.page = self
@@ -330,6 +350,14 @@ impl Reader {
             )
             .unwrap_or_default()
             .min(selection.pages.len() - 1);
+        if let Some(id) = self.id
+            && let Some(resume) = self
+                .online
+                .as_ref()
+                .and_then(|online| online.resume_target(&selection))
+        {
+            self.remember_online_resume(id, resume);
+        }
         self.remote_chapter = Some(selection);
         self.pending = true;
         self.error = None;
@@ -422,7 +450,7 @@ impl Reader {
         self.error = None;
     }
     fn note_reading(&mut self, finished: bool) {
-        if self.online.is_some() {
+        if self.manual || self.online.is_some() {
             return;
         }
         let (Some(id), Some(chapter)) = (self.id, self.chapter) else {
@@ -489,8 +517,8 @@ impl Reader {
             return;
         }
         let Some(id) = self.id else { return };
-        if let Err(e) =
-            ChapterStore::open().and_then(|store| save_page(&store, id, chapter, &expected, next))
+        if let Err(e) = chapter_store(self.manual)
+            .and_then(|store| save_page(&store, id, chapter, &expected, next))
         {
             self.error = Some(format!(
                 "Could not save page: {e}. Reload chapters before retrying."
@@ -532,8 +560,9 @@ impl Reader {
             }
             return;
         }
+        let manual = self.manual;
         self.flush_progress_with(|id, chapter, expected, page| {
-            ChapterStore::open().and_then(|store| save_page(&store, id, chapter, expected, page))
+            chapter_store(manual).and_then(|store| save_page(&store, id, chapter, expected, page))
         });
     }
 
@@ -596,7 +625,7 @@ impl Reader {
         let keys: Vec<_> = self.failed_progress.keys().copied().collect();
         for (id, chapter) in keys {
             let failed = &self.failed_progress[&(id, chapter)];
-            let result = ChapterStore::open()
+            let result = chapter_store(self.manual)
                 .and_then(|store| save_page(&store, id, chapter, &failed.expected, failed.page));
             match result {
                 Ok(()) => {
@@ -625,6 +654,7 @@ impl Reader {
         }
         self.flush_settings();
         self.resume_dirty = true;
+        self.prefetch.reset();
         self.visible = false;
         self.fullscreen = false;
         self.invalidate();
@@ -646,6 +676,20 @@ impl Drop for Reader {
         self.retry_progress();
         self.flush_settings();
     }
+}
+
+fn chapter_store(manual: bool) -> Result<ChapterStore, String> {
+    if manual {
+        ChapterStore::open_manual()
+    } else {
+        ChapterStore::open()
+    }
+}
+
+fn chapter_key(id: usize, manual: bool) -> Result<i32, ()> {
+    let offset = if manual { i32::MAX as usize } else { 0 };
+    let key = i32::try_from(id.checked_sub(offset).ok_or(())?).map_err(|_| ())?;
+    (key > 0).then_some(key).ok_or(())
 }
 
 fn load_resume_points(

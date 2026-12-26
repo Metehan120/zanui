@@ -1,29 +1,59 @@
 #[cfg(any(
+    all(
+        feature = "rsmalloc",
+        any(
+            feature = "system-allocator",
+            feature = "mimalloc",
+            feature = "hardened-malloc"
+        )
+    ),
     all(feature = "system-allocator", feature = "mimalloc"),
     all(feature = "system-allocator", feature = "hardened-malloc"),
     all(feature = "mimalloc", feature = "hardened-malloc"),
 ))]
 compile_error!(
-    "allocator features are mutually exclusive; select only one of system-allocator, \
-     mimalloc, or hardened-malloc. To replace the default hardened-malloc allocator, use \
-     --no-default-features --features <allocator>"
+    "allocator features are mutually exclusive; select only one of rsmalloc, system-allocator, \
+     mimalloc, or hardened-malloc. To replace the default allocator for ZanUI, use \
+     --no-default-features --features yoru,<allocator>"
 );
 
 #[cfg(all(
+    feature = "rsmalloc",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu",
+    not(any(
+        feature = "system-allocator",
+        feature = "mimalloc",
+        feature = "hardened-malloc"
+    ))
+))]
+#[global_allocator]
+static ALLOC: rsmalloc::v2::alloc::RSMalloc = rsmalloc::v2::alloc::RSMalloc::new_default();
+
+#[cfg(all(
     feature = "mimalloc",
-    not(any(feature = "system-allocator", feature = "hardened-malloc"))
+    not(any(
+        feature = "rsmalloc",
+        feature = "system-allocator",
+        feature = "hardened-malloc"
+    ))
 ))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[cfg(all(
     feature = "hardened-malloc",
-    not(any(feature = "system-allocator", feature = "mimalloc"))
+    not(any(
+        feature = "rsmalloc",
+        feature = "system-allocator",
+        feature = "mimalloc"
+    ))
 ))]
 #[global_allocator]
 static ALLOC: hardened_malloc::HardenedMalloc = hardened_malloc::HardenedMalloc;
 
-// With system-allocator or no allocator features, Rust uses its default system allocator.
+// Rust uses the system allocator when no custom allocator is selected for the target.
 #[cfg(test)]
 mod tests {
     use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, realloc};
@@ -52,8 +82,7 @@ mod tests {
 
     #[test]
     fn global_allocator_supports_overaligned_and_zeroed_allocations() {
-        // Exercise both sides of HardenedMalloc's 16-byte minimum-alignment path,
-        // including a size that is not a multiple of the requested alignment.
+        // Include a size that is not a multiple of its requested alignment.
         for (size, align) in [(37, 8), (37, 64), (8193, 4096)] {
             let layout = Layout::from_size_align(size, align).unwrap();
             unsafe {

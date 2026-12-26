@@ -287,7 +287,7 @@ impl Reader {
         let had_work = self.work.is_some();
         self.poll_work();
         self.poll_picker(ctx);
-        self.poll_online();
+        self.poll_online(ctx);
         self.poll_decode(ctx);
         self.poll_web_decode(ctx);
         if self.work.is_some() {
@@ -483,6 +483,7 @@ impl Reader {
             self.close();
             ctx.request_repaint();
         }
+        self.schedule_prefetch(ctx);
         self.sync_fullscreen(ctx);
     }
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -514,6 +515,7 @@ impl Reader {
             toolbar_panel(ui).inner_margin(10).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 online.ui(ui);
+                super::download_ahead_toggle(ui);
             });
         } else {
             self.local_setup(ui);
@@ -950,6 +952,9 @@ impl Reader {
     }
 
     fn reading_options(&mut self, ui: &mut egui::Ui) {
+        if self.online.is_some() && self.fullscreen {
+            super::download_ahead_toggle(ui);
+        }
         ui.checkbox(&mut self.rtl, tr!(right_to_left))
             .on_hover_text(tr!(reverses_left_right_arrow_navigation_chapter_and));
         ui.separator();

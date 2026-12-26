@@ -7,7 +7,7 @@ use crate::frontend::{
     widgets::progress_stepper::{Step, StepButton},
 };
 use eframe::egui::{self, RichText};
-use zanui::backend::library::{Entry, Library, ListStatus};
+use zanui::backend::library::{Entry, Library, ListStatus, SyncFields};
 
 use super::super::{MUTED, widgets};
 use super::CollectionUi;
@@ -109,20 +109,33 @@ impl Draft {
         {
             next.last_watched_at = Some(zanui::backend::cache::storage::now());
         }
-        let synced_change = next.status != entry.status
-            || next.progress != entry.progress
-            || next.volume_progress != entry.volume_progress
-            || next.score.to_bits() != entry.score.to_bits()
-            || next.notes != entry.notes;
+        let mut fields = SyncFields::NONE;
+        for (changed, field) in [
+            (next.status != entry.status, SyncFields::STATUS),
+            (next.progress != entry.progress, SyncFields::PROGRESS),
+            (
+                next.volume_progress != entry.volume_progress,
+                SyncFields::VOLUME_PROGRESS,
+            ),
+            (
+                next.score.to_bits() != entry.score.to_bits(),
+                SyncFields::SCORE,
+            ),
+            (next.notes != entry.notes, SyncFields::NOTES),
+        ] {
+            if changed {
+                fields |= field;
+            }
+        }
         if self.sync_disabled != self.original.sync_disabled {
             next.set_sync_disabled(self.sync_disabled);
         }
-        let changed = synced_change
+        let changed = !fields.is_empty()
             || next.favorite != entry.favorite
             || next.sync_disabled != entry.sync_disabled;
         if changed {
-            if synced_change {
-                next.mark_dirty();
+            if !fields.is_empty() {
+                next.mark_dirty(fields);
             }
             *entry = next;
         }
@@ -339,7 +352,11 @@ impl CollectionUi {
         let draft = editor.draft.get_or_insert_with(|| Draft::new(entry));
 
         let width = (ctx.content_rect().width() - 64.0).clamp(160.0, 460.0);
-        let id = egui::Id::unique("collection-editor");
+        let id = egui::Id::unique(if entry.is_manual() {
+            "manual-collection-editor"
+        } else {
+            "collection-editor"
+        });
         let mut area = egui::Area::new(id)
             .kind(egui::UiKind::Modal)
             .sense(egui::Sense::hover())
@@ -383,7 +400,7 @@ impl CollectionUi {
                     .scroll_source(egui::scroll_area::ScrollSource::ALL)
                     .max_height((ctx.content_rect().height() - 200.0).max(80.0))
                     .show(ui, |ui| view::body(ui, entry, draft));
-                (sizing_pass, cancel, view::footer(ui))
+                (sizing_pass, cancel, view::footer(ui, entry.is_manual()))
             });
         let (sizing_pass, cancel, ref actions) = modal.inner;
         if !sizing_pass {

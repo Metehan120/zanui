@@ -118,7 +118,7 @@ impl Destination {
             Self::MyLists
             | Self::Title(_)
             | Self::Recent(_)
-            | Self::Page(View::Library | View::Detail) => Icon::Library,
+            | Self::Page(View::Library | View::ManualLibrary | View::Detail) => Icon::Library,
         }
     }
 }

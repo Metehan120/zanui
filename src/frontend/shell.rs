@@ -206,6 +206,23 @@ impl Zanui {
                             View::Search => self.search_page(ui),
                             View::Detail => self.detail_page(ui),
 
+                            View::ManualLibrary => {
+                                let action = self.manual_library.show(
+                                    ui,
+                                    &mut self.images,
+                                    self.runtime.handle(),
+                                );
+                                match action {
+                                    collection::ManualAction::None => {}
+                                    collection::ManualAction::Open(id) => {
+                                        self.open_manual_entry(Some(id))
+                                    }
+                                    collection::ManualAction::Back => self.open_manual_entry(None),
+                                    collection::ManualAction::Read(page) => {
+                                        self.manual_reader.open(&page)
+                                    }
+                                }
+                            }
                             View::Library => {
                                 if self.workspace.library_feedback(ui) {
                                     self.workspace.library_sync_feedback(ui);
@@ -292,6 +309,11 @@ impl Zanui {
         }
 
         self.draw_overlays(ctx);
+        if self.view == View::ManualLibrary
+            && let Some(id) = self.manual_library.overlays(ctx)
+        {
+            self.open_manual_entry(Some(id));
+        }
         self.finish_draw(ctx);
     }
 
@@ -413,7 +435,11 @@ impl Zanui {
         if editor_over_preview {
             self.draw_collection_editor(ctx);
         }
-        self.reader.show(ctx);
+        if self.manual_reader.is_open() {
+            self.manual_reader.show(ctx);
+        } else {
+            self.reader.show(ctx);
+        }
         if let Some((id, finished_chapter)) = self.reader.take_reading_activity()
             && self.workspace.record_local_reading(id, finished_chapter)
         {
@@ -535,6 +561,7 @@ impl Zanui {
                                 tr!(your_collection),
                                 &[
                                     (View::Library, Icon::Library, tr!(my_library)),
+                                    (View::ManualLibrary, Icon::Library, tr!(manual_library)),
                                     (View::Statistics, Icon::Statistics, tr!(statistics)),
                                 ][..],
                             ),
@@ -863,8 +890,9 @@ impl Zanui {
                     if self.view == View::Library {
                         self.workspace.sync_bar(ui);
                     }
+                    let manual_toolbar = self.view == View::ManualLibrary && self.manual_library.detail_id().is_none();
                     let path = self.breadcrumbs();
-                    if ui.available_width() > 620.0 {
+                    if ui.available_width() > if manual_toolbar { 860.0 } else { 620.0 } {
                         for (position, &(view, target)) in path.iter().enumerate() {
                             if position > 0 {
                                 let (rect, _) =
@@ -887,7 +915,7 @@ impl Zanui {
                                 self.jump_to_breadcrumb(ctx, view, target);
                             }
                         }
-                    } else {
+                    } else if !manual_toolbar || ui.available_width() > 490.0 {
                         ui.label(
                             RichText::new(navigation::label(self.view))
                                 .size(13.0)
@@ -896,7 +924,10 @@ impl Zanui {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let submit = secondary(ui, tr!(search)).clicked();
+                        let compact_manual = ui.available_width() < 620.0;
+                        let manual_icon_only = ui.available_width() < 345.0;
                         let selector_width = match self.view {
+                            View::ManualLibrary if manual_toolbar => if manual_icon_only { 145.0 } else if compact_manual { 232.0 } else { 335.0 },
                             View::Home | View::Discover | View::Search => 136.0,
                             View::Library if !self.workspace.collection.is_up_next() && !self.workspace.collection.is_my_lists() => 220.0,
                             _ => 0.0,
@@ -920,7 +951,13 @@ impl Zanui {
                             ui.allocate_ui_with_layout(
                                 vec2(selector_width, 36.0),
                                 egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| self.topbar_media_selector(ui),
+                                |ui| {
+                                    if manual_toolbar {
+                                        self.manual_library.toolbar(ui, compact_manual, manual_icon_only);
+                                    } else {
+                                        self.topbar_media_selector(ui);
+                                    }
+                                },
                             );
                         }
                         let submit = submit || (input.lost_focus()

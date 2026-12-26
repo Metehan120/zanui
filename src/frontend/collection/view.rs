@@ -1,6 +1,6 @@
 //! Collection toolbar and grid/list orchestration.
 
-use crate::frontend::data::{entry_page, library_status_label};
+use crate::frontend::data::library_status_label;
 use crate::frontend::i18n::tr;
 use crate::frontend::widgets::ComboBoxRipple;
 use eframe::egui::{self, RichText, vec2};
@@ -26,12 +26,14 @@ impl CollectionUi {
         images: &mut Images,
     ) -> CollectionAction {
         let mut action = CollectionAction::default();
-        page_header(
-            ui,
-            None,
-            tr!(my_collection),
-            tr!(your_stories_at_your_own_pace_pick),
-        );
+        if !self.manual {
+            page_header(
+                ui,
+                None,
+                tr!(my_collection),
+                tr!(your_stories_at_your_own_pace_pick),
+            );
+        }
 
         toolbar_panel(ui).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -50,7 +52,7 @@ impl CollectionUi {
                     self.section = Section::Titles;
                     self.status = None;
                 }
-                if segmented(ui, tr!(up_next), self.is_up_next()).clicked() {
+                if !self.manual && segmented(ui, tr!(up_next), self.is_up_next()).clicked() {
                     self.section = Section::UpNext;
                 }
                 if segmented(ui, tr!(collection_my_lists), self.is_my_lists()).clicked() {
@@ -146,7 +148,11 @@ impl CollectionUi {
             empty_state(
                 ui,
                 tr!(a_new_collection_starts_here),
-                tr!(open_an_anime_or_manga_and_add),
+                if self.manual {
+                    tr!(manual_library_description)
+                } else {
+                    tr!(open_an_anime_or_manga_and_add)
+                },
             );
         } else if indices.is_empty() {
             empty_state(
@@ -204,7 +210,7 @@ impl CollectionUi {
     fn accept_item(&mut self, entry: &Entry, item: ItemAction, action: &mut CollectionAction) {
         action.changed |= item.changed;
         if item.open {
-            action.open = Some(entry_page(entry));
+            action.open_entry(entry);
         }
         if let Some(anchor) = item.edit {
             self.edit_at(entry.media_id, anchor);

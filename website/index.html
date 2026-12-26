@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ZanUI is a desktop app for discovering anime and manga, tracking your library, and reading your own manga. Free, open source, and usable without an account.">
+  <meta name="color-scheme" content="dark light">
+  <title>ZanUI 2.0: anime and manga on your desktop</title>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="#main"><span class="mark" aria-hidden="true">Z</span>ZanUI</a>
+    <nav aria-label="Site">
+      <a href="#new">What’s new</a>
+      <a href="#yours">Customize</a>
+      <a href="#build">Build it</a>
+      <a href="https://github.com/metehan120/zanui">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="hero" aria-labelledby="hero-title">
+      <h1 id="hero-title"><span>Find it, </span><span>track it, </span><span>read it.</span></h1>
+      <div class="intro">
+        <p>ZanUI is a desktop app for anime and manga. Browse the AniList catalog, keep your library on your own computer, and read your manga in the same window. No account needed.</p>
+        <div class="actions">
+          <a class="button primary" href="#build">Get ZanUI 2.0</a>
+          <a class="button" href="#new">See what’s new</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="viewer" aria-label="A look around the app">
+      <div class="controls" hidden>
+        <div class="views" role="group" aria-label="Page shown">
+          <button type="button" data-show="home" aria-pressed="true">Home</button>
+          <button type="button" data-show="discover" aria-pressed="false">Discover</button>
+          <button type="button" data-show="filters" aria-pressed="false">Filters</button>
+          <button type="button" data-show="reader" aria-pressed="false">Reader</button>
+          <button type="button" data-show="characters" aria-pressed="false">Characters</button>
+          <button type="button" data-show="calendar" aria-pressed="false">Calendar</button>
+          <button type="button" data-show="settings" aria-pressed="false">Settings</button>
+        </div>
+        <div class="themes" role="group" aria-label="Theme">
+          <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+          <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+        </div>
+      </div>
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="../docs/screenshots/home.webp">
+        <img id="stage" data-view="home" src="../docs/screenshots/home-dark.webp" width="1600" height="900" alt="Home, with a featured title above a shelf of trending anime">
+      </picture>
+      <p class="credit">Catalog data and artwork from AniList. The manga in Reader is made up.</p>
+    </section>
+
+    <section class="split" aria-labelledby="switcher-title">
+      <div>
+        <h2 id="switcher-title"><kbd>Ctrl</kbd> <kbd>K</kbd> goes anywhere</h2>
+        <p>The Quick Switcher opens any page, any title in your library, or a section like Up Next. It understands typos, so “cowbo bebob” still finds Cowboy Bebop.</p>
+        <p>Leave it empty and it lists the last titles you looked at.</p>
+      </div>
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="../docs/screenshots/quick-switcher.webp">
+        <img data-view="quick-switcher" loading="lazy" src="../docs/screenshots/quick-switcher-dark.webp" width="1600" height="900" alt="Quick Switcher open over Discover, listing recent titles and pages">
+      </picture>
+    </section>
+
+    <section class="pair" aria-labelledby="pages-title">
+      <h2 id="pages-title">Follow a title to its cast, and the cast to everything else</h2>
+      <figure>
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="../docs/screenshots/title-details.webp">
+          <img data-view="title-details" loading="lazy" src="../docs/screenshots/title-details-dark.webp" width="1600" height="900" alt="One Piece title page with banner, cover, genres and story">
+        </picture>
+        <figcaption>Scores, the next episode’s countdown, sequels and recommendations.</figcaption>
+      </figure>
+      <figure>
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="../docs/screenshots/character-details.webp">
+          <img data-view="character-details" loading="lazy" src="../docs/screenshots/character-details-dark.webp" width="1600" height="900" alt="Character page for Luffy with portrait, facts and biography">
+        </picture>
+        <figcaption>Character biographies keep spoilers hidden until you ask.</figcaption>
+      </figure>
+    </section>
+
+    <section class="keep" aria-labelledby="keep-title">
+      <h2 id="keep-title">Your library stays yours</h2>
+      <dl>
+        <div><dt>Track without signing in</dt><dd>Episodes, chapters, volumes, scores, notes and custom lists are saved on your computer. You can add titles AniList doesn’t have.</dd></div>
+        <div><dt>Sync if you want to</dt><dd>Connect AniList and choose which entries sync. Everything else stays local.</dd></div>
+        <div><dt>Read your own files</dt><dd>Open image folders and CBZ or ZIP archives, by page or as a continuous Webtoon strip. Each chapter reopens where you stopped.</dd></div>
+        <div><dt>Bring a provider</dt><dd>Online chapters come from plugins you install and approve. ZanUI includes none.</dd></div>
+      </dl>
+    </section>
+
+    <section class="yours" id="yours" aria-labelledby="yours-title">
+      <div>
+        <h2 id="yours-title">Pick a color</h2>
+        <p>These are ZanUI’s accent colors. Choose one and this page changes with it, the way the app does. The last one is any color you like.</p>
+        <div class="swatches" role="group" aria-label="Accent color" hidden></div>
+      </div>
+      <ul>
+        <li>Light, dark, or a palette you edit color by color</li>
+        <li>Any font installed on your computer</li>
+        <li>Sharp, soft or round corners, and three poster sizes</li>
+        <li>A full sidebar, icons only, or icons that widen as you point at them</li>
+        <li>Home sections in your order, without the ones you skip</li>
+        <li>English, Türkçe and 日本語, switched without a restart</li>
+      </ul>
+    </section>
+
+    <section class="new" id="new" aria-labelledby="new-title">
+      <div class="lead">
+        <h2 id="new-title">New in 2.0</h2>
+        <p>The whole interface was rebuilt on <a href="https://github.com/metehan120/yoru">Yoru</a>, a Rust framework I started for this app. Your library and settings from 1.0 carry over.</p>
+      </div>
+      <div class="changes">
+        <div>
+          <h3>Reader</h3>
+          <ul>
+            <li>Controls beside the page</li>
+            <li>A cleaner fullscreen</li>
+            <li>One Read button, local or online</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Library</h3>
+          <ul>
+            <li>Manual Library for anything AniList lacks</li>
+            <li>Log progress from Home</li>
+            <li>Sync sends only what you edited</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Browsing</h3>
+          <ul>
+            <li>Filters open over the results</li>
+            <li>New character pages</li>
+            <li>Middle-click for a quick preview</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Look</h3>
+          <ul>
+            <li>Any accent color, any font</li>
+            <li>Your own Home layout</li>
+            <li>A sidebar that shrinks to icons</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Setup</h3>
+          <ul>
+            <li>A new welcome with live previews</li>
+            <li>Simpler settings that apply right away</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Speed</h3>
+          <ul>
+            <li>About 60% less processor time scrolling Home, <a href="https://github.com/metehan120/zanui/blob/HEAD/docs/yoru-performance.md">in my tests</a></li>
+            <li>Artwork loads as you reach it</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="build" id="build" aria-labelledby="build-title">
+      <div>
+        <h2 id="build-title">Build it</h2>
+        <p>You need a recent stable Rust toolchain and a graphics driver that works with wgpu. On x86-64, the processor has to support <span class="nowrap">x86-64-v3</span> (AVX2).</p>
+        <p>Linux and Windows are supported. macOS is less tested.</p>
+        <p><a href="https://github.com/metehan120/zanui/blob/HEAD/BUILDING.md">Requirements and build options</a></p>
+      </div>
+      <div class="terminal">
+        <button type="button" id="copy" hidden>Copy</button>
+        <pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/metehan120/zanui.git
+cd zanui
+cargo run --release --locked</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>ZanUI is a personal hobby project under the MIT license. It doesn’t host or distribute episodes or chapters; only use files and sources you’re allowed to access.</p>
+    <p><a href="https://github.com/metehan120/zanui/blob/HEAD/FEATURES.md">All features</a> <a href="../docs/theme-comparison.html">Compare themes</a> <a href="https://github.com/metehan120/zanui/blob/HEAD/PROVIDERS.md">Write a provider</a></p>
+  </footer>
+  <script src="site.js"></script>
+</body>
+</html>

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use eframe::egui::{self, vec2};
 use zanui::backend::{
     cache::{ImageType, MediaKind},
-    library::{Entry, Library, ListStatus},
+    library::{Entry, Library, ListStatus, SyncFields},
     settings::TitleLanguage,
 };
 
@@ -41,7 +41,7 @@ pub(super) fn entry(id: u32, name: &str) -> Entry {
         updated_at: 100,
         last_watched_at: None,
         revision: 7,
-        dirty: false,
+        sync_fields: SyncFields::NONE,
     }
 }
 
@@ -179,7 +179,9 @@ fn offscreen_library_items_preserve_variable_layouts_in_grid_and_list() {
                         .map(|id| {
                             let mut item = entry(id, &format!("Anime {id} with a longer title"));
                             item.status = ListStatus::ALL[id as usize % 6];
-                            item.dirty = id % 2 == 0;
+                            if id % 2 == 0 {
+                                item.sync_fields = SyncFields::STATUS;
+                            }
                             item.episodes = if id % 3 == 0 { None } else { Some(12) };
                             item.score = if id % 4 == 0 { 8.5 } else { 0.0 };
                             item
@@ -379,7 +381,7 @@ fn quick_progress_clamps_without_changing_status_and_marks_once() {
     assert!((before..=zanui::backend::cache::storage::now()).contains(&watched_at));
     assert_eq!(entry.progress, 12);
     assert_eq!(entry.revision, 8);
-    assert!(entry.dirty);
+    assert_eq!(entry.sync_fields, SyncFields::PROGRESS);
     assert_eq!(entry.status, ListStatus::Watching);
     assert!(!increment(&mut entry));
     assert_eq!(entry.last_watched_at, Some(watched_at));
@@ -466,7 +468,7 @@ fn decrement_grid_and_table_is_local_and_zero_is_noop() {
             if progress == 0 {
                 assert_eq!(library.to_json().unwrap(), before.to_json().unwrap());
             } else {
-                assert!(item.dirty);
+                assert_eq!(item.sync_fields, SyncFields::PROGRESS);
             }
         }
     }
@@ -497,7 +499,7 @@ fn excluded_list_row_does_not_advertise_pending_upload() {
     let mut images = Images::new(runtime);
     let ctx = egui::Context::default();
     let mut item = entry(1, "Local anime");
-    item.mark_dirty();
+    item.mark_dirty(SyncFields::PROGRESS);
     item.set_sync_disabled(true);
     let output = crate::frontend::tests::run_pass(
         &ctx,
@@ -526,7 +528,7 @@ fn excluded_list_row_does_not_advertise_pending_upload() {
         .collect();
     assert!(labels.contains(&"Excluded from sync"));
     assert!(!labels.contains(&"Pending sync"));
-    assert!(item.dirty);
+    assert!(item.is_dirty());
 }
 
 #[test]
@@ -545,7 +547,7 @@ fn table_rows_reserve_columns_and_align_with_their_headers() {
             let ctx = egui::Context::default();
             super::super::configure_style(&ctx);
             let mut item = entry(1, &title);
-            item.dirty = false;
+            item.sync_fields = SyncFields::NONE;
             let output = crate::frontend::tests::run_pass(
                 &ctx,
                 egui::RawInput {
@@ -606,7 +608,9 @@ fn collection_and_dashboard_render_headlessly_empty_and_populated() {
         entry.status = status;
         entry.score = [0.0, 0.5, 3.5, 7.0, 8.9, 10.0][index];
         entry.favorite = index % 2 == 0;
-        entry.dirty = index % 2 == 1;
+        if index % 2 == 1 {
+            entry.sync_fields = SyncFields::STATUS;
+        }
         if index == 1 {
             entry.episodes = None;
             entry.duration_minutes = 0;
