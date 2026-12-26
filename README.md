@@ -1,5 +1,9 @@
 # ZanUI
 
+## → [Visit the ZanUI website](https://metehan120.github.io/zanui/)
+
+Download ZanUI 2.0 for Windows or Linux, look around the app, and see what’s new.
+
 **ZanUI is a personal hobby project, not a professional product.**
 
 **Find your next anime or manga. Keep your place. Read without leaving the app.**
@@ -14,20 +18,13 @@ ZanUI is a desktop app for discovery, local library tracking, and manga reading.
 
 **Bring your own manga.** ZanUI does not host or distribute anime episodes or manga chapters. AniList provides catalog information and artwork, not playable episodes or readable chapters. To read manga, supply your own local files or install a provider plugin yourself; no providers are bundled. Only use files and sources you’re authorized to access.
 
-[Download](https://github.com/Metehan120/zanui/releases/tag/0.2.0) · [Build and run](#build-and-run) · [Highlights](#highlights) · [All features](FEATURES.md) · [Provider plugin guide](PROVIDERS.md)
+[Website](https://metehan120.github.io/zanui/) · [Download](https://metehan120.github.io/zanui/#build) · [Build and run](#build-and-run) · [Highlights](#highlights) · [All features](FEATURES.md) · [Provider plugin guide](PROVIDERS.md)
 
 ![ZanUI’s dark Home screen with the spotlight banner and trending titles](docs/screenshots/home-dark.webp)
 
 ## Download
 
-Get ZanUI 2.0 from the [release page](https://github.com/Metehan120/zanui/releases/tag/0.2.0). It has a ready-to-run binary for x86-64 Linux:
-
-```sh
-chmod +x zanui-linux-x86-64
-./zanui-linux-x86-64
-```
-
-On Windows, build it from source as below. The requirements listed there apply to the binary too, except the Rust toolchain.
+**[Download ZanUI 2.0 from the website](https://metehan120.github.io/zanui/#build)**, for Windows and Linux. The requirements are listed there too.
 
 ## Build and run
 
