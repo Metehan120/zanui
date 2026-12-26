@@ -107,6 +107,21 @@ main > .yours { max-width: none; margin-top: clamp(3.5rem, 8vw, 6.5rem); padding
 .changes ul { margin: .5rem 0 0; padding: 0; list-style: none; }
 .changes li { padding: .2rem 0; color: var(--soft); text-wrap: pretty; }
 
+.download { display: grid; grid-template-columns: 1fr 1.3fr; gap: 1.5rem clamp(1.5rem, 4vw, 4rem); align-items: start; }
+.download h2 { margin-bottom: 1rem; }
+.download p { color: var(--soft); }
+.files { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.files .button { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 .8rem; padding: .9rem 1.2rem; }
+.files .button:hover { filter: brightness(1.08); }
+.files strong { font-size: 1.15rem; }
+.files span { font-weight: 400; font-size: .9rem; }
+
+main > .notice { padding-top: clamp(2rem, 4vw, 3rem); }
+.notice > div { display: grid; grid-template-columns: 1fr 1.9fr; gap: .8rem clamp(1.5rem, 4vw, 4rem); border: 1px solid #d99a2b; border-radius: .75rem; padding: 1.2rem 1.4rem; background: color-mix(in oklab, #d99a2b 10%, var(--bg)); }
+.notice h2 { font-size: 1.25rem; letter-spacing: 0; line-height: 1.3; }
+.notice p { font-size: 1rem; margin-bottom: .6rem; max-width: 75ch; }
+.notice p:last-child { margin: 0; }
+
 .build { display: grid; grid-template-columns: 1fr 1.3fr; gap: 1.5rem clamp(1.5rem, 4vw, 4rem); align-items: start; }
 .build h2 { margin-bottom: 1rem; }
 .build > div { min-width: 0; }
@@ -120,12 +135,13 @@ footer p { margin: 0; }
 footer a { margin-right: 1.2rem; white-space: nowrap; }
 
 @media (max-width: 54rem) {
-  main > .hero, .split, .pair, .keep, main > .yours, .lead, .changes, .build { grid-template-columns: minmax(0, 1fr); }
+  main > .hero, .split, .pair, .keep, main > .yours, .lead, .changes, .download, .notice > div, .build { grid-template-columns: minmax(0, 1fr); }
   figcaption { min-height: 0; }
 }
 @media (max-width: 36rem) {
   .top nav a:nth-child(-n+2) { display: none; }
   dl div { grid-template-columns: 1fr; }
+  .files { grid-template-columns: 1fr; }
   .controls button { padding: .4rem .65rem; }
   .terminal pre { padding-top: 3.4rem; }
 }
