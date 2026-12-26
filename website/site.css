@@ -130,6 +130,17 @@ main > .notice { padding-top: clamp(2rem, 4vw, 3rem); }
 .terminal pre { margin: 0; padding: 1.2rem 1.4rem; overflow-x: auto; font: .98rem/1.8 ui-monospace, "Cascadia Code", "Noto Sans Mono", monospace; }
 .terminal button { position: absolute; top: .7rem; right: .7rem; font-size: .9rem; padding: .3rem .8rem; background: var(--bg); }
 
+.policy { max-width: 46rem; margin-inline: auto; padding: clamp(2.5rem, 6vw, 4.5rem) var(--gutter) 0; }
+.policy h1 { font-size: clamp(2.2rem, 5vw, 3.2rem); letter-spacing: -.03em; line-height: 1.1; }
+.policy h2 { font-size: 1.35rem; letter-spacing: 0; margin: 2.4rem 0 .6rem; }
+.policy .updated { color: var(--soft); margin: .6rem 0 1.6rem; }
+.policy .short { font-size: 1.15rem; }
+.policy ul { padding-left: 1.2rem; }
+.policy li { margin-bottom: .5rem; }
+.policy dl { margin-top: .6rem; }
+.policy dl div { grid-template-columns: 6rem 1fr; padding: .6rem 0; }
+.policy code { font: .92em ui-monospace, "Cascadia Code", "Noto Sans Mono", monospace; overflow-wrap: anywhere; }
+
 footer { max-width: 88rem; margin: clamp(3.5rem, 8vw, 6rem) auto 0; padding: 1.6rem var(--gutter) 2.5rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 3rem; color: var(--soft); font-size: .93rem; }
 footer p { margin: 0; }
 footer a { margin-right: 1.2rem; white-space: nowrap; }

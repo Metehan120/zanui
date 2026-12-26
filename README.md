@@ -30,6 +30,8 @@ Both need a CPU with AVX2 and a graphics driver compatible with `wgpu`.
 
 Your library, notes and settings stay on your computer, unless you choose to sync your lists with AniList. ZanUI connects to AniList for catalog data and artwork, and to the sites used by any provider plugins you install.
 
+[Read the full privacy policy](https://zanuiapp.moe/privacy.html)
+
 ## Highlights
 
 | Home · Light theme | Home · Dark theme |
@@ -116,4 +118,4 @@ I also develop [Yoru](https://github.com/metehan120/yoru). ZanUI gives the frame
 
 ## License
 
-ZanUI is [MIT-licensed](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled fonts and dependency licenses.
+ZanUI is [MIT-licensed](LICENSE). The [terms of service](https://zanuiapp.moe/terms.html) cover the app and the website. See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled fonts and dependency licenses.
