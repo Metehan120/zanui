@@ -44,7 +44,7 @@ ZanUI sends the key as the `X-API-Key` header on catalog GETs to the exact appro
 
 A v2 provider may return `{"get":"https://catalog.example.com/search?q=Demo","format":"html"}` to request one raw UTF-8 `text/html` response from its approved host. ZanUI passes the HTML to `zanui_response`, prefixed by one ASCII byte: `S` for search, `C` for chapters, or `P` for pages. The prefix counts toward the 512 KiB input limit. The provider parses the fragment in WASM and returns the same JSON result arrays as before. ZanUI does not render the HTML or run scripts. HTML requests do not support API keys, redirects, or custom headers.
 
-Existing JSON catalogs omit `format` (or set it to `"json"`) and receive the original JSON body without a prefix. See the [direct WeebCentral demo](example_plugings/weebcentral/README.md) for an example.
+Existing JSON catalogs omit `format` (or set it to `"json"`) and receive the original JSON body without a prefix.
 
 ### Optional title ratings
 
@@ -87,8 +87,8 @@ module files at 2 MiB, guest memory at 16 MiB, manifests and requests at 4 KiB,
 and responses at 256 KiB. Guest execution also has an instruction budget.
 
 **API v2** adds live catalogs. The manifest also declares `catalog_host`, a
-single bare public hostname such as `api.mangadex.org`. `zanui_request` returns
-`{"get":"https://api.mangadex.org/…"}` instead of the result array. After the user
+single bare public hostname such as `catalog.example.com`. `zanui_request` returns
+`{"get":"https://catalog.example.com/…"}` instead of the result array. After the user
 trusts the provider, ZanUI makes one HTTPS GET per operation, only to that
 exact hostname. By default it accepts up to 512 KiB of JSON and passes the raw bytes to
 `zanui_response(ptr: i32, len: i32) -> i64` in a fresh instance. Return the same
