@@ -120,6 +120,10 @@ I directed the frontend’s look, feel, and features, and used AI to assist with
 
 I also develop [Yoru](https://github.com/metehan120/yoru). ZanUI gives the framework a real workload: scrolling poster grids, wide title details, and large manga pages. In a matched Vulkan Home-scroll test, the Yoru frontend used **0.324–0.354 ms of whole-process CPU time per present**, versus **0.868–0.875 ms** for the old egui frontend, which has since been removed. [Why Yoru fits, how I measured it, and what the result doesn’t prove](docs/yoru-performance.md).
 
+## Take part
+
+See [how to contribute](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). To report a security problem, follow the [security policy](SECURITY.md) instead of opening an issue.
+
 ## License
 
 Copyright © 2026 Metehan

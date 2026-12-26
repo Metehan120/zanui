@@ -1,8 +1,10 @@
 # Contributing to ZanUI
 
-ZanUI is a personal hobby project. Bug reports, documentation fixes, translations, and focused patches are welcome. Open an issue before starting a large feature or refactor so we can discuss whether it fits the project.
+ZanUI is a personal hobby project. Bug reports, documentation fixes, translations, and focused patches are welcome. Open an issue before starting a large feature or refactor so we can discuss whether it fits the project. Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Report a bug
+
+For a security problem, don't open an issue. Follow the [security policy](SECURITY.md) instead.
 
 Check for an existing issue first. Include the ZanUI version or commit, your OS and desktop environment, steps to reproduce, and what you expected versus what happened. Screenshots or short log excerpts help when relevant. Remove account tokens, personal paths, and other private information before posting.
 
