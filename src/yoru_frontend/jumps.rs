@@ -36,7 +36,7 @@ destinations! {
     Spotlight => (Some(Route::Home), "in_the_spotlight", "spotlight"),
     ContinueWatching => (Some(Route::Home), "quick_switcher_continue_watching", "continue watching"),
     ContinueReading => (Some(Route::Home), "continue_reading", "continue reading"),
-    UpNext => (Some(Route::Home), "up_next", "up next"),
+    UpNext => (Some(Route::Library), "up_next", "up next"),
     Trending => (Some(Route::Home), "feed_trending", "trending"),
     Popular => (Some(Route::Home), "feed_popular", "popular"),
     Upcoming => (Some(Route::Home), "feed_upcoming", "upcoming"),
@@ -72,7 +72,7 @@ impl Jump {
     fn home_section(self) -> Option<HomeSection> {
         Some(match self {
             Self::Spotlight => HomeSection::Spotlight,
-            Self::ContinueWatching | Self::ContinueReading | Self::UpNext => HomeSection::Continue,
+            Self::ContinueWatching | Self::ContinueReading => HomeSection::Continue,
             Self::Trending => HomeSection::Trending,
             Self::Popular => HomeSection::Popular,
             Self::Upcoming => HomeSection::Upcoming,

@@ -31,6 +31,7 @@ A backend and performance update. Most of it is under the hood: ZanUI loads soon
 - **Hidden genres:** pick genres to leave out of Home, Discover and recommendations. Searching by name, or choosing the genre in the filters, still finds them.
 - **Spoilers:** keep them hidden, show them only for titles you've completed, or always show them.
 - **Count online chapters as progress**, in **Settings → Providers**: finishing an online chapter now counts in your library, as a local one does. AniList follows your sync settings. It's on by default.
+- **Up Next** moved from Home to its own tab in **My Library**.
 - **Refresh for characters and studios:** the top bar button and `F5` now load the lists, a character or a studio again from AniList.
 - **Compact**, in **Settings → Storage & network**, shrinks the cache file without deleting anything.
 

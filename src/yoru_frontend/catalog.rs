@@ -32,6 +32,7 @@ mod home;
 pub(super) mod home_layout;
 mod home_library;
 mod home_picks;
+pub(super) mod up_next;
 
 pub(super) use detail::links::{open as open_link, open_reporting as open_link_reporting};
 pub(super) use detail_hero::portrait;

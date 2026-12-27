@@ -436,7 +436,10 @@ impl Context {
 
     fn clipped_to(&self, clip: NodeId) -> Self {
         let mut cx = self.clone();
-        cx.clips.push(clip);
+        // Twice would count its scrolling twice.
+        if !cx.clips.contains(&clip) {
+            cx.clips.push(clip);
+        }
         cx
     }
 

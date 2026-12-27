@@ -266,7 +266,7 @@ mod tests {
         )]);
         let linked = BTreeSet::new();
         let next_pick = |library: &Library| {
-            up_next(library, &metadata, &linked, TIMESTAMP)
+            up_next(library, &metadata, &linked, None, TIMESTAMP)
                 .first()
                 .map(|(_, reason)| *reason)
         };
