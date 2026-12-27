@@ -34,6 +34,9 @@ pub(super) fn page_padding(window: f32) -> Padding {
     }
 }
 
+/// The least width for the title and its facts with the buttons beside them.
+const MIN_FACTS: f32 = 320.0;
+
 struct Geometry {
     width: f32,
     banner: f32,
@@ -71,8 +74,8 @@ impl Geometry {
         } else {
             width
         };
-        let tools =
-            (content >= 900.0 && content >= tools_width + HERO_GAP + 400.0).then_some(tools_width);
+        let tools = (content >= 900.0 && content >= tools_width + HERO_GAP + MIN_FACTS)
+            .then_some(tools_width);
         let facts = content - tools.map_or(0.0, |width| width + HERO_GAP);
         Self {
             width,

@@ -64,6 +64,9 @@ use zanui::backend::{
 };
 
 use theme::{accent, background, muted, rail};
+
+const WINDOW_SIZE: (f32, f32) = (1440.0, 810.0);
+const MIN_WINDOW_SIZE: (f32, f32) = (960.0, 700.0);
 const CLEAR: Color = Color::TRANSPARENT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -521,8 +524,8 @@ pub(super) fn run(
     let mut app = app
         .set_app_title("ZanUI — Yoru")
         .set_app_id("zanui")
-        .set_window_size(1280.0, 900.0)
-        .set_min_window_size(960.0, 700.0);
+        .set_window_size(WINDOW_SIZE.0, WINDOW_SIZE.1)
+        .set_min_window_size(WINDOW_SIZE.0, WINDOW_SIZE.1);
 
     let waker = app.waker();
     let system_light = Arc::new(AtomicBool::new(false));
@@ -532,6 +535,7 @@ pub(super) fn run(
     app.setup(move |ui| {
         let setup_started = std::time::Instant::now();
         app_icon::install(ui);
+        allow_smaller_window(ui);
         let log_runtime = runtime.clone();
         setup(ui, runtime, settings, notice, waker, system_light);
         log_startup(&log_runtime, started, setup_started);
@@ -541,6 +545,48 @@ pub(super) fn run(
         log::warn!("Could not close the cache: {error}");
     }
     result
+}
+
+/// Some desktops, like COSMIC, shrink a window as it opens, but not below its minimum size. So the
+/// window opens with its full size as the minimum, and this lowers that once it's up.
+fn allow_smaller_window(ui: &mut Ui) {
+    const OPENING: Duration = Duration::from_secs(1);
+    let hook = Rc::new(std::cell::Cell::new(None));
+    let remove = hook.clone();
+    let mut opened = None;
+    hook.set(Some(ui.add_on_draw(move |ui| {
+        let opened = *opened.get_or_insert_with(std::time::Instant::now);
+        if opened.elapsed() < OPENING {
+            return;
+        }
+        // SAFETY: only changes size limits, and Yoru follows the size through the resize event.
+        let Some(window) = (unsafe { ui.raw_window() }) else {
+            return;
+        };
+        let size = |(width, height)| yoru::winit::dpi::LogicalSize::<f32>::new(width, height);
+        window.set_min_surface_size(Some(size(MIN_WINDOW_SIZE).into()));
+        let screen = window
+            .current_monitor()
+            .and_then(|monitor| monitor.current_video_mode())
+            .map(|mode| mode.size().to_logical::<f32>(window.scale_factor()));
+        // On a small screen, leave room for panels and the title bar.
+        if let Some(screen) = screen
+            && !window.is_maximized()
+            && (screen.width < WINDOW_SIZE.0 || screen.height < WINDOW_SIZE.1)
+        {
+            let fit = (
+                WINDOW_SIZE.0.min(screen.width * 0.9).max(MIN_WINDOW_SIZE.0),
+                WINDOW_SIZE
+                    .1
+                    .min(screen.height * 0.85)
+                    .max(MIN_WINDOW_SIZE.1),
+            );
+            let _ = window.request_surface_size(size(fit).into());
+        }
+        if let Some(hook) = remove.take() {
+            ui.remove_on_draw(hook);
+        }
+    })));
 }
 
 // Appends one line per launch to <local data>/profiling/startup_time.log.
