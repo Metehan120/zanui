@@ -12,6 +12,7 @@ use yoru::{
     widgets::{ScrollAreaHandle, TextInputHandle, TextInputStyle},
 };
 use zanui::backend::{
+    anilist,
     cache::MediaKind,
     library::{Entry, Library, LibraryStore, ListStatus},
     settings::TitleLanguage,
@@ -38,6 +39,8 @@ enum Destination {
     Recent(u32),
     Title(u32),
     Suggestion(MediaKind, Source),
+    /// The first title AniList finds, without going through the search page.
+    Top(MediaKind),
     Search(MediaKind),
 }
 
@@ -48,7 +51,7 @@ impl Destination {
             Self::Page(_) | Self::Section(_) => "navigate",
             Self::Recent(_) => "quick_switcher_recently_viewed",
             Self::Title(_) => "your_library",
-            Self::Search(_) => "search_anilist",
+            Self::Top(_) | Self::Search(_) => "search_anilist",
         })
     }
 
@@ -57,7 +60,7 @@ impl Destination {
             Self::Page(route) => route,
             Self::Section(jump) => jump.icon(),
             Self::Recent(_) | Self::Title(_) => Route::Library,
-            Self::Search(_) | Self::Suggestion(..) => Route::Search,
+            Self::Top(_) | Self::Search(_) | Self::Suggestion(..) => Route::Search,
         }
     }
 }
@@ -118,6 +121,10 @@ struct Model {
     suggestions: Vec<Choice>,
     choices: Vec<Choice>,
     selected: usize,
+    /// Whether the selection was moved since the last edit. Until then it stays on the first row.
+    moved: bool,
+    /// Which top result for the query is on its way, to open it.
+    opening: Option<MediaKind>,
 }
 
 type SuggestionRows<'a> = Option<(Source, &'a [String])>;
@@ -135,6 +142,8 @@ impl Model {
             suggestions: Vec::new(),
             choices: Vec::new(),
             selected: 0,
+            moved: false,
+            opening: None,
         }
     }
 
@@ -146,6 +155,8 @@ impl Model {
         if self.query != query {
             self.query = query.to_owned();
             self.lookups.iter_mut().for_each(Lookup::clear);
+            self.moved = false;
+            self.opening = None;
         }
         self.typed = typed;
         true
@@ -185,13 +196,50 @@ impl Model {
         let drafts = self.scope.drafts(&self.query);
         let local = self.local_status(&drafts);
         let rows = self.matching_rows(&drafts);
-        collect_suggestions(
-            self.scope.media(),
-            rows,
-            self.library_loaded && !self.has_local_matches && local.iter().all(Option::is_some),
-            self.library_loaded
-                && fallback_allowed(self.typed, self.has_local_matches, local, rows),
-        )
+        let allow_online = self.library_loaded
+            && fallback_allowed(self.typed, self.has_local_matches, local, rows);
+        let exact = self.scope.media().into_iter().enumerate();
+        exact
+            .filter_map(|(i, kind)| {
+                let lookup = &self.lookups[i];
+                let (source, title) = lookup
+                    .matches(&drafts[i])
+                    .then(|| lookup.exact_title())
+                    .flatten()?;
+                (source != Source::Online || (i == 0 && allow_online))
+                    .then(|| (title.to_owned(), Destination::Suggestion(kind, source)))
+            })
+            .chain(collect_suggestions(
+                self.scope.media(),
+                rows,
+                self.library_loaded && !self.has_local_matches && local.iter().all(Option::is_some),
+                allow_online,
+            ))
+            .take(5)
+            .collect()
+    }
+
+    /// The media behind a suggestion.
+    fn suggested(&self, (title, destination): &Choice) -> Option<u32> {
+        let Destination::Suggestion(kind, _) = destination else {
+            return None;
+        };
+        let index = self.scope.media().iter().position(|media| media == kind)?;
+        self.lookups[index].id_of(title)
+    }
+
+    /// Suggestions that are not already listed from the library.
+    fn new_suggestions(&self, listed: &[Choice]) -> Vec<Choice> {
+        let known = |id| {
+            listed
+                .iter()
+                .any(|(_, row)| matches!(row, Destination::Title(old) if *old == id))
+        };
+        self.suggestions
+            .iter()
+            .filter(|&choice| !self.suggested(choice).is_some_and(known))
+            .cloned()
+            .collect()
     }
 }
 
@@ -282,19 +330,35 @@ fn media_label(media: MediaKind) -> &'static str {
     })
 }
 
+/// Opens the best match by name. Left out where the suggestions already start with it.
+fn top_result(query: &str, kind: MediaKind, suggestions: &[Choice]) -> Option<Choice> {
+    let shown = suggestions.iter().any(|(title, destination)| {
+        matches!(destination, Destination::Suggestion(media, source)
+            if *media == kind
+                && (*source == Source::Online || title.to_lowercase() == query.to_lowercase()))
+    });
+    // What AniList is asked for.
+    let searchable = (3..=80).contains(&query.chars().take(81).count());
+    (searchable && !shown).then(|| {
+        (
+            fill_search(tr("quick_switcher_top_result"), query, kind),
+            Destination::Top(kind),
+        )
+    })
+}
+
+fn fill_search(text: &str, query: &str, kind: MediaKind) -> String {
+    let media = tr(match kind {
+        MediaKind::Anime => "media_anime",
+        MediaKind::Manga => "media_manga",
+    });
+    text.replacen("{}", media, 1).replace("{input}", query)
+}
+
 fn raw_searches(query: &str, media: [MediaKind; 2]) -> [Choice; 2] {
     media.map(|kind| {
         (
-            tr("search_for_input")
-                .replacen(
-                    "{}",
-                    tr(match kind {
-                        MediaKind::Anime => "media_anime",
-                        MediaKind::Manga => "media_manga",
-                    }),
-                    1,
-                )
-                .replace("{input}", query),
+            fill_search(tr("search_for_input"), query, kind),
             Destination::Search(kind),
         )
     })
@@ -571,11 +635,17 @@ impl Screen {
         }
         model.has_local_matches = !rows.is_empty();
         model.suggestions = model.title_suggestions();
-        rows.extend(model.suggestions.iter().cloned());
+        rows.extend(model.new_suggestions(&rows));
         if !query.is_empty() {
             rows.extend(raw_searches(&model.query, scope.media()));
+            rows.extend(
+                scope
+                    .media()
+                    .into_iter()
+                    .filter_map(|kind| top_result(&model.query, kind, &model.suggestions)),
+            );
         }
-        model.selected = selection_after_refresh(old.as_ref(), &rows, reset);
+        model.selected = selection_after_refresh(old.as_ref(), &rows, reset || !model.moved);
         model.choices = rows;
         drop(model);
         self.draw(ui);
@@ -600,6 +670,9 @@ impl Screen {
             let label = match destination {
                 Destination::Suggestion(kind, _) => {
                     std::borrow::Cow::Owned(format!("{text} · {}", media_label(kind)))
+                }
+                Destination::Top(kind) if model.opening == Some(kind) => {
+                    tr("quick_switcher_finding").into()
                 }
                 _ => std::borrow::Cow::Borrowed(text.as_str()),
             };
@@ -634,6 +707,7 @@ impl Screen {
                 return;
             }
             let previous = model.selected;
+            model.moved = true;
             model.selected =
                 (previous as isize + delta).rem_euclid(model.choices.len() as isize) as usize;
             (previous, model.selected)
@@ -668,7 +742,12 @@ impl Screen {
             return;
         }
         let query = search_query(choice, &model.query).to_owned();
+        let suggested = model.suggested(choice);
         drop(model);
+        if let Destination::Top(kind) = choice.1 {
+            self.open_top(ui, query, kind);
+            return;
+        }
         self.cx.modals.close(ui);
         match choice.1 {
             Destination::Page(route) => self.cx.navigate(ui, route),
@@ -676,10 +755,45 @@ impl Screen {
             Destination::Recent(id) | Destination::Title(id) => {
                 self.cx.navigate(ui, Route::Detail(id))
             }
-            Destination::Search(media) | Destination::Suggestion(media, _) => {
-                catalog::search_as(ui, &self.cx, &query, media);
-            }
+            Destination::Search(media)
+            | Destination::Top(media)
+            | Destination::Suggestion(media, _) => match suggested {
+                Some(id) => self.cx.navigate(ui, Route::Detail(id)),
+                None => catalog::search_as(ui, &self.cx, &query, media),
+            },
         }
+    }
+
+    /// Asks AniList for the title and opens it, unless the switcher closes or the query changes
+    /// before that. Without a result, the search page says why.
+    fn open_top(&self, ui: &mut Ui, query: String, kind: MediaKind) {
+        if self.model.borrow_mut().opening.replace(kind) == Some(kind) {
+            return;
+        }
+        self.draw(ui);
+        let screen = self.clone();
+        let search = query.clone();
+        self.cx.task(
+            ui,
+            self.results.root,
+            async move { anilist::title_suggestions(&search, kind).await },
+            move |ui, found| {
+                {
+                    let model = screen.model.borrow();
+                    if model.opening != Some(kind) || model.query != query {
+                        return;
+                    }
+                }
+                let id = found
+                    .ok()
+                    .and_then(|titles| u32::try_from(titles.first()?.id).ok());
+                screen.cx.modals.close(ui);
+                match id {
+                    Some(id) => screen.cx.navigate(ui, Route::Detail(id)),
+                    None => catalog::search_as(ui, &screen.cx, &query, kind),
+                }
+            },
+        );
     }
 }
 
@@ -896,6 +1010,34 @@ mod tests {
         assert_eq!(model.query, "Trigun Stampede");
         assert!(!model.typed);
         assert!(model.title_suggestions().is_empty());
+    }
+
+    #[test]
+    fn the_top_result_is_offered_until_a_suggestion_already_names_it() {
+        let suggestion =
+            |title: &str, kind, source| [(title.to_owned(), Destination::Suggestion(kind, source))];
+        let offered = |query, rows: &[Choice]| top_result(query, Anime, rows).is_some();
+        assert!(offered("trigun", &[]));
+        assert!(!offered("tr", &[]));
+        // A manga of the same name does not stand in for the anime, or the other way around.
+        let anime = suggestion("Trigun", Anime, Source::Online);
+        assert!(top_result("trigun", Manga, &anime).is_some());
+        assert!(offered(
+            "trigun",
+            &suggestion("Trigun Stampede", Anime, Source::Cached)
+        ));
+        assert!(offered(
+            "trigun",
+            &suggestion("Trigun", Manga, Source::Cached)
+        ));
+        assert!(!offered(
+            "trigun",
+            &suggestion("Trigun", Anime, Source::Cached)
+        ));
+        assert!(!offered(
+            "trigun",
+            &suggestion("Trigun Stampede", Anime, Source::Online)
+        ));
     }
 
     #[test]

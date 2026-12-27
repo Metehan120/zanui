@@ -21,6 +21,10 @@ The checks contact GitHub and zanuiapp.moe. The [privacy policy](https://zanuiap
 
 - Anime pages have a **Where to watch** button. It lists the official streaming services on AniList, such as Crunchyroll or Netflix, and opens them in your browser. ZanUI doesn't stream anything itself.
 
+### Quick Switcher
+
+- It can open the page of any anime or manga, even if it isn't in your library. **Open the top … result**, under the searches, finds it on AniList. Suggestions open their page too, instead of a search.
+
 ### Notifications
 
 - The list and popups are redesigned, with an icon for each kind of notification.

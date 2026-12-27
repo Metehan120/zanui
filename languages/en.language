@@ -2,6 +2,8 @@
   "quick_switcher_continue_watching": "Continue Watching",
   "copy_anilist_link": "Copy AniList link",
   "quick_switcher_recently_viewed": "Recently viewed",
+  "quick_switcher_top_result": "Open the top {} result for ‘{input}’",
+  "quick_switcher_finding": "Finding the top result…",
   "discover_saved_filters": "Saved filters",
   "discover_preset_name": "Preset name",
   "discover_save_current_filters": "Save current filters",

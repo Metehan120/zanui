@@ -2,6 +2,8 @@
   "quick_switcher_continue_watching": "視聴を続ける",
   "copy_anilist_link": "AniList のリンクをコピー",
   "quick_switcher_recently_viewed": "最近見た作品",
+  "quick_switcher_top_result": "「{input}」の{}検索で最初の作品を開く",
+  "quick_switcher_finding": "最初の検索結果を取得しています…",
   "discover_saved_filters": "保存済みフィルター",
   "discover_preset_name": "プリセット名",
   "discover_save_current_filters": "現在のフィルターを保存",

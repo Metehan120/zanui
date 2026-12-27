@@ -2,6 +2,8 @@
   "quick_switcher_continue_watching": "İzlemeye devam et",
   "copy_anilist_link": "AniList bağlantısını kopyala",
   "quick_switcher_recently_viewed": "Son görüntülenenler",
+  "quick_switcher_top_result": "‘{input}’ için ilk {} sonucunu aç",
+  "quick_switcher_finding": "İlk sonuç aranıyor…",
   "discover_saved_filters": "Kayıtlı filtreler",
   "discover_preset_name": "Ön ayar adı",
   "discover_save_current_filters": "Geçerli filtreleri kaydet",

@@ -72,6 +72,10 @@ impl IndexedTitle {
     }
 }
 
+fn media_id(title: &CachedTitle) -> u32 {
+    u32::try_from(title.id).unwrap_or_default()
+}
+
 fn label(title: &CachedTitle, language: TitleLanguage) -> &str {
     language.select(
         &title.title,
@@ -84,8 +88,11 @@ fn label(title: &CachedTitle, language: TitleLanguage) -> &str {
 #[derive(Default)]
 pub(in crate::yoru_frontend) struct Local {
     rows: Vec<String>,
+    /// The media of each row.
+    ids: Vec<u32>,
     correction: bool,
     exact: bool,
+    exact_title: Option<(String, u32)>,
 }
 
 fn rank(titles: &[IndexedTitle], draft: &Draft) -> Local {
@@ -105,6 +112,10 @@ fn rank(titles: &[IndexedTitle], draft: &Draft) -> Local {
         let key = &row.keys[language];
         if *key == query {
             result.exact = true;
+            result.exact_title.get_or_insert_with(|| {
+                let name = label(&row.title, draft.language);
+                (name.into(), media_id(&row.title))
+            });
         } else if let Some(rank) = literal_rank(&query, key, &row.aliases) {
             let name = label(&row.title, draft.language);
             // Prefer starts of displayed titles, then starts of alternate titles.
@@ -116,30 +127,35 @@ fn rank(titles: &[IndexedTitle], draft: &Draft) -> Local {
                 rank + 1
             };
             let score = (rank, name.len(), name);
-            let at = best.partition_point(|&old| old < score);
-            if at < MAX_ROWS && best.get(at) != Some(&score) {
-                best.insert(at, score);
+            let at = best.partition_point(|&(old, _)| old < score);
+            if at < MAX_ROWS && best.get(at).is_none_or(|&(old, _)| old != score) {
+                best.insert(at, (score, media_id(&row.title)));
                 best.truncate(MAX_ROWS);
             }
         }
     }
-    result.rows = best.into_iter().map(|(_, _, name)| name.into()).collect();
+    (result.rows, result.ids) = best
+        .into_iter()
+        .map(|((_, _, name), id)| (name.to_owned(), id))
+        .unzip();
     if !result.rows.is_empty() || result.exact {
         return result;
     }
     if let Some(typo) = TypoQuery::new(&query) {
-        if let Some((_, _, name)) = candidates()
+        if let Some((_, _, name, id)) = candidates()
             .filter_map(|row| {
                 let name = label(&row.title, draft.language);
                 Some((
                     typo_distance(&typo, &row.keys[language], &row.aliases)?,
                     name.len(),
                     name,
+                    media_id(&row.title),
                 ))
             })
             .min()
         {
             result.rows.push(name.into());
+            result.ids.push(id);
             result.correction = true;
         }
     }
@@ -164,6 +180,9 @@ pub(in crate::yoru_frontend) struct OnlineEntry {
     draft: Draft,
     expires: Instant,
     rows: Vec<String>,
+    /// The media of each row.
+    ids: Vec<u32>,
+    exact_title: Option<(String, u32)>,
 }
 
 #[derive(Default)]
@@ -252,11 +271,40 @@ impl Lookup {
         if local.exact {
             return None;
         }
-        let entry = self
-            .online
-            .iter()
-            .find(|entry| entry.draft == current.draft && entry.expires > Instant::now())?;
+        let entry = self.online_entry(current)?;
         (!entry.rows.is_empty()).then_some((Source::Online, &entry.rows))
+    }
+
+    fn online_entry(&self, current: &Current) -> Option<&OnlineEntry> {
+        self.online
+            .iter()
+            .find(|entry| entry.draft == current.draft && entry.expires > Instant::now())
+    }
+
+    /// The media behind one of `rows`, or the title that is exactly what was typed.
+    pub(in crate::yoru_frontend) fn id_of(&self, title: &str) -> Option<u32> {
+        let current = self.current.as_ref()?;
+        let local = current.local.as_ref()?;
+        let online = self.online_entry(current);
+        let shown = std::iter::once((&local.rows, &local.ids, &local.exact_title))
+            .chain(online.map(|entry| (&entry.rows, &entry.ids, &entry.exact_title)));
+        shown
+            .flat_map(|(rows, ids, exact)| {
+                let exact = exact.iter().map(|(name, id)| (name, *id));
+                exact.chain(rows.iter().zip(ids.iter().copied()))
+            })
+            .find_map(|(name, id)| (name == title && id != 0).then_some(id))
+    }
+
+    /// The title that is exactly what was typed, which `rows` leaves out.
+    pub(in crate::yoru_frontend) fn exact_title(&self) -> Option<(Source, &str)> {
+        let current = self.current.as_ref()?;
+        let local = current.local.as_ref()?;
+        if let Some((title, _)) = &local.exact_title {
+            return Some((Source::Cached, title));
+        }
+        let (title, _) = self.online_entry(current)?.exact_title.as_ref()?;
+        Some((Source::Online, title))
     }
 
     pub(in crate::yoru_frontend) fn local_exact(&self) -> Option<bool> {
@@ -350,18 +398,24 @@ impl Lookup {
                 async move {
                     let result = anilist::title_suggestions(&draft.query, draft.kind).await;
                     let ttl = if result.is_ok() { 300 } else { 30 };
-                    let mut rows = Vec::new();
+                    let (mut rows, mut ids) = (Vec::new(), Vec::new());
+                    let mut exact_title = None;
                     let query = draft.query.to_lowercase();
                     for row in result.unwrap_or_default() {
                         let title = label(&row, draft.language);
-                        if title.to_lowercase() != query && !rows.iter().any(|old| old == title) {
+                        if title.to_lowercase() == query {
+                            exact_title.get_or_insert((title.to_owned(), media_id(&row)));
+                        } else if !rows.iter().any(|old| old == title) {
                             rows.push(title.to_owned());
+                            ids.push(media_id(&row));
                         }
                     }
                     Outcome::Online(OnlineEntry {
                         draft,
                         expires: Instant::now() + Duration::from_secs(ttl),
                         rows,
+                        ids,
+                        exact_title,
                     })
                 },
                 move |_, outcome| receive(outcome),
@@ -469,6 +523,8 @@ mod tests {
         let exact = rank(&rows, &draft("Frieren", MediaKind::Anime));
         assert!(exact.exact);
         assert!(exact.rows.is_empty());
+        assert_eq!(exact.exact_title, Some(("Frieren".into(), 1)));
+        assert_eq!(correction.ids, [1]);
     }
 
     #[test]
@@ -479,7 +535,7 @@ mod tests {
         let local = || Local {
             rows: vec!["Frieren".into()],
             correction: true,
-            exact: false,
+            ..Default::default()
         };
         let mut lookup = Lookup {
             current: Some(Current {
@@ -551,6 +607,8 @@ mod tests {
             draft: manga.clone(),
             expires: Instant::now() + Duration::from_secs(1),
             rows: vec!["Trigun".into()],
+            ids: vec![7],
+            exact_title: Some(("Trigu".into(), 8)),
         }));
         assert!(lookup.rows().is_none());
         let current = &mut lookup.current.as_mut().unwrap().draft;
@@ -566,5 +624,12 @@ mod tests {
         assert!(lookup.rows().is_none());
         lookup.current.as_mut().unwrap().draft = manga;
         assert_eq!(lookup.rows().unwrap().1, ["Trigun"]);
+        assert_eq!(lookup.id_of("Trigun"), Some(7));
+        assert_eq!(lookup.id_of("Trigu"), Some(8));
+        assert_eq!(lookup.id_of("Frieren"), None);
+        assert!(matches!(
+            lookup.exact_title(),
+            Some((Source::Online, "Trigu"))
+        ));
     }
 }
