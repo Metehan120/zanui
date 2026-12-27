@@ -8,6 +8,7 @@ mod catalog;
 mod chrome;
 mod controls;
 mod drag_scroll;
+mod failure;
 mod fonts;
 mod i18n;
 mod jumps;

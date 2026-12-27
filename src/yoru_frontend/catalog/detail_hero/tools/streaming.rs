@@ -12,9 +12,10 @@ use yoru::{
 use zanui::backend::community::{self, StreamingService};
 
 use crate::yoru_frontend::{
-    Context, action,
-    catalog::{detail::links, replace, slot, styled_text_block, wrapped},
+    Context,
+    catalog::{detail::links, replace, slot, styled_text_block},
     controls::Button,
+    failure,
     i18n::tr,
     modal::close_style,
     page,
@@ -80,7 +81,7 @@ fn load(ui: &mut Ui, cx: &Context, results: NodeId, notice: NodeId, footer: Node
         async move {
             tokio::time::timeout(Duration::from_secs(70), community::media_streaming(id))
                 .await
-                .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+                .map_err(|_| tr("anilist_took_too_long").to_owned())?
         },
         move |ui, result| {
             // Nothing to open, so nothing to explain.
@@ -103,9 +104,10 @@ fn load(ui: &mut Ui, cx: &Context, results: NodeId, notice: NodeId, footer: Node
                     });
                 }
                 Err(error) => {
-                    wrapped(ui, &error);
-                    action(ui, tr("retry"), 84.0, move |ui| {
-                        load(ui, &context, results, notice, footer, id)
+                    failure::page(ui, tr("anilist_load_failed"), &error, |ui| {
+                        failure::retry(ui, true, move |ui| {
+                            load(ui, &context, results, notice, footer, id)
+                        })
                     });
                 }
             });

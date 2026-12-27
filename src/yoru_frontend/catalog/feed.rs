@@ -9,10 +9,10 @@ use yoru::{NodeId, Ui, layout::GridLayout, raw_elements::frame::Frame, utils::Si
 use zanui::backend::cache::SearchPage;
 
 use super::{
-    Context, PageTarget, Update, action, cards, hidden_genres, hide_slot, label, optional_slot,
-    replace, show_slot, wrapped,
+    Context, PageTarget, Update, cards, hidden_genres, hide_slot, label, optional_slot, replace,
+    show_slot,
 };
-use crate::yoru_frontend::{CLEAR, page};
+use crate::yoru_frontend::{CLEAR, failure, page};
 
 pub(super) mod rail;
 
@@ -170,7 +170,7 @@ impl Feed {
                             ui,
                             crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
                             "AniList",
-                            error.to_string(),
+                            failure::reason(&error),
                         );
                     }
                     feed.failed(ui, page, refresh, &error);
@@ -329,11 +329,13 @@ impl Feed {
             } else {
                 tr("could_not_load_more_titles")
             };
-            wrapped(ui, &format!("{message}: {error}"));
             let feed = self.clone();
-            action(ui, tr("retry"), 84.0, move |ui| {
-                feed.load(ui, page, refresh)
-            });
+            let retry = move |ui: &mut Ui| feed.load(ui, page, refresh);
+            if page == 1 && matches!(self.surface, Surface::Grid(_)) {
+                failure::page(ui, message, error, |ui| failure::retry(ui, true, retry));
+            } else {
+                failure::note(ui, message, error, |ui| failure::retry(ui, false, retry));
+            }
         });
     }
 }

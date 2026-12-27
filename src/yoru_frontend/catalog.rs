@@ -88,7 +88,7 @@ fn show_slot(ui: &mut Ui, id: NodeId, content: impl FnOnce(&mut Ui)) {
     replace(ui, id, content);
 }
 
-fn replace(ui: &mut Ui, id: NodeId, content: impl FnOnce(&mut Ui)) {
+pub(super) fn replace(ui: &mut Ui, id: NodeId, content: impl FnOnce(&mut Ui)) {
     if ui.clear_children(id) {
         ui.child_of(id, content);
     }

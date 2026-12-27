@@ -13,9 +13,10 @@ use zanui::backend::{
     cache::{AnimePage, MediaKind, SearchPage},
 };
 
-use super::super::{cards, format_name, home, kind_name, label, media_id, poster, title};
-use super::{Context, PageTarget, Update, action, detail_hero, replace, section_note, slot};
+use super::super::{cards, format_name, home, kind_name, media_id, poster, title};
+use super::{Context, PageTarget, Update, detail_hero, replace, section_note, slot};
 use crate::yoru_frontend::{
+    failure,
     i18n::tr,
     jumps::{Anchor, Jump},
     skeleton::Skeleton,
@@ -183,18 +184,19 @@ impl Relations {
             } else if loading {
                 section_note(ui, tr("loading_story_connections"));
             }
-            for (index, row) in rows.iter().enumerate() {
-                if let Some(error) = &row.error {
-                    theme::text(tr("story_connections_unavailable"))
-                        .font_size(12.0)
-                        .color(theme::gold())
-                        .build(ui);
-                    let view = self.clone();
-                    action(ui, tr("retry_connections"), 145.0, move |ui| {
-                        view.load(ui, index)
-                    });
-                    label(ui, error);
-                }
+            // One line for all of them, which asks again for each that failed.
+            if let Some(error) = rows.iter().find_map(|row| row.error.as_ref()) {
+                let failed: Vec<_> = (0..rows.len())
+                    .filter(|&index| rows[index].error.is_some())
+                    .collect();
+                let view = self.clone();
+                failure::note(ui, tr("story_connections_unavailable"), error, |ui| {
+                    failure::retry(ui, false, move |ui| {
+                        for &index in &failed {
+                            view.load(ui, index);
+                        }
+                    })
+                });
             }
         });
     }

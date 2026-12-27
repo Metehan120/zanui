@@ -22,10 +22,10 @@ use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
 use super::{
     Context, PageTarget, Route, Update, browser, detail, format_name, home_library, home_picks,
-    kind_name, label, media_id, poster, replace, slot, title, wrapped,
+    kind_name, label, media_id, poster, replace, slot, title,
 };
 use crate::yoru_frontend::{
-    CLEAR, calendar,
+    CLEAR, calendar, failure,
     jumps::{Anchor, Jump, Sections},
     modal, motion, page, rail_width, theme, topbar,
 };
@@ -373,11 +373,7 @@ fn load_library(
                     if let Some(node) = activity.map(|(node, _)| node).or(recommendations) {
                         replace(ui, node, |ui| {
                             space(ui, home_library::SPACE_ABOVE);
-                            wrapped(
-                                ui,
-                                &tr("home_library_load_failed")
-                                    .replace("{error}", &error.to_string()),
-                            );
+                            failure::note(ui, tr("home_library_load_failed"), &error, |_| {});
                         });
                     }
                 }
@@ -452,7 +448,7 @@ impl SpotlightFeed {
                                     ui,
                                     crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
                                     "AniList",
-                                    error,
+                                    failure::reason(&error),
                                 );
                                 return;
                             }
@@ -619,19 +615,18 @@ impl Shelf {
                         ui,
                         crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
                         "AniList",
-                        error.to_string(),
+                        failure::reason(&error),
                     );
                     if shelf.loaded_at.get().is_none() {
                         shelf.rail.viewport.clear(ui);
                         shelf.rail.set_height(ui, 0.0);
                     }
                     replace(ui, shelf.status, |ui| {
-                        wrapped(
-                            ui,
-                            &tr("anilist_unreachable").replace("{error}", &error.to_string()),
-                        );
+                        let what = tr("could_not_load_titles");
                         let shelf = shelf.clone();
-                        super::action(ui, tr("try_again"), 92.0, move |ui| shelf.load(ui, refresh));
+                        failure::note(ui, what, &error, |ui| {
+                            failure::retry(ui, false, move |ui| shelf.load(ui, refresh))
+                        });
                     });
                 }
             },
@@ -686,13 +681,10 @@ impl Shelf {
                 Update::Finished(Err(error)) => {
                     shelf.busy.set(false);
                     replace(ui, shelf.status, |ui| {
-                        wrapped(
-                            ui,
-                            &format!("{}: {error}", tr("could_not_load_more_titles")),
-                        );
+                        let what = tr("could_not_load_more_titles");
                         let shelf = shelf.clone();
-                        super::action(ui, tr("try_again"), 92.0, move |ui| {
-                            shelf.load_more(ui, page)
+                        failure::note(ui, what, &error, |ui| {
+                            failure::retry(ui, false, move |ui| shelf.load_more(ui, page))
                         });
                     });
                 }

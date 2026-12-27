@@ -26,7 +26,7 @@ use zanui::backend::{
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
 use super::{
-    CLEAR, Context, Route, action, action_button, heading,
+    CLEAR, Context, Route, action, action_button, failure, heading,
     i18n::{fill, tr},
     label, markdown, motion, page,
     parts::{self, Update},
@@ -257,8 +257,9 @@ impl Appearances {
 
     fn fail(&self, ui: &mut Ui, error: &str, retry: impl Fn(&mut Ui) + 'static) {
         refill(ui, &self.status, |ui| {
-            label(ui, error);
-            action(ui, tr("retry"), 82.0, retry);
+            failure::note(ui, tr("could_not_load_more_titles"), error, |ui| {
+                failure::retry(ui, false, retry)
+            });
         });
     }
 }
@@ -650,7 +651,7 @@ impl Browser {
                 let fetch = pending.fetch(kind, favorites, include_adult, false, on_part);
                 tokio::time::timeout(REQUEST_TIMEOUT, fetch)
                     .await
-                    .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+                    .map_err(|_| tr("anilist_took_too_long").to_owned())?
             },
             move |ui, update| {
                 let (result, more) = match update {
@@ -677,14 +678,10 @@ impl Browser {
                 ui.child_of(scope, |ui| match result {
                     Ok(data) => open = browser.draw(ui, data, more),
                     Err(error) => {
-                        heading(ui, tr("anilist_load_failed"));
-                        browser.paragraph(ui, &error);
-                        row(ui, |ui| {
+                        failure::page(ui, tr("anilist_load_failed"), &error, |ui| {
                             let retry = browser.clone();
                             let failed = request.clone();
-                            action(ui, tr("retry"), 82.0, move |ui| {
-                                retry.load(ui, failed.clone())
-                            });
+                            failure::retry(ui, true, move |ui| retry.load(ui, failed.clone()));
                             if matches!(&request, Request::Character(_)) {
                                 browser.back(ui);
                             }
@@ -724,7 +721,7 @@ impl Browser {
                 let fetch = request.fetch(kind, favorites, include_adult, true, |_| ());
                 tokio::time::timeout(REQUEST_TIMEOUT, fetch)
                     .await
-                    .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+                    .map_err(|_| tr("anilist_took_too_long").to_owned())?
             },
             move |ui, result| {
                 let data = match result {
@@ -732,7 +729,8 @@ impl Browser {
                     Err(error) => {
                         browser.feed.borrow_mut().busy = false;
                         let title = tr("detail_refresh_failed");
-                        browser.cx.notifications.push(ui, title, error);
+                        let reason = failure::reason(&error);
+                        browser.cx.notifications.push(ui, title, reason);
                         return;
                     }
                 };
@@ -831,7 +829,7 @@ impl Browser {
                     pending.fetch(kind, favorites, include_adult, fresh, |_| ()),
                 )
                 .await
-                .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+                .map_err(|_| tr("anilist_took_too_long").to_owned())?
             },
             move |ui, result| {
                 ui.clear_children(status);
@@ -841,9 +839,10 @@ impl Browser {
                     Err(error) => {
                         let retry = browser.clone();
                         ui.child_of(status, |ui| {
-                            label(ui, &error);
-                            action(ui, tr("retry"), 82.0, move |ui| {
-                                retry.load_more(ui, request.clone())
+                            failure::note(ui, tr("anilist_load_failed"), &error, |ui| {
+                                failure::retry(ui, false, move |ui| {
+                                    retry.load_more(ui, request.clone())
+                                })
                             });
                         });
                     }
@@ -1429,10 +1428,6 @@ impl Browser {
             listing.page = 1;
         }
         Ok(saved)
-    }
-
-    fn paragraph(&self, ui: &mut Ui, text: &str) {
-        super::catalog::wrapped(ui, text);
     }
 
     fn favorite(&self, ui: &mut Ui, id: u32) {

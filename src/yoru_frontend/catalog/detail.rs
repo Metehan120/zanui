@@ -1,4 +1,5 @@
 use crate::yoru_frontend::{
+    failure,
     i18n::tr,
     jumps::{Anchor, Jump, Sections},
     markdown, theme,
@@ -13,8 +14,8 @@ use zanui::backend::{
 };
 
 use super::{
-    Context, PageTarget, Route, Update, action, cache_then_parts, detail_hero, feed, label, link,
-    media_id, replace, slot, styled_text_block, wrapped,
+    Context, PageTarget, Route, Update, cache_then_parts, detail_hero, feed, label, link, media_id,
+    replace, slot, styled_text_block, wrapped,
 };
 
 pub(super) mod links;
@@ -122,14 +123,21 @@ impl Detail {
                     Update::Finished(Err(error)) => {
                         view.loading.set(false);
                         replace(ui, view.notice, |ui| {
-                            let prefix = if view.rendered.get().is_some() {
-                                tr("detail_refresh_failed")
+                            let retry = view.clone();
+                            let retry = move |ui: &mut Ui| retry.load(ui, force);
+                            if view.rendered.get().is_some() {
+                                let what = tr("detail_refresh_failed");
+                                // The story above ends right where this starts.
+                                detail_hero::spacer(ui, 12.0);
+                                failure::note(ui, what, &error, |ui| {
+                                    failure::retry(ui, false, retry)
+                                });
                             } else {
-                                tr("detail_load_failed")
-                            };
-                            wrapped(ui, &format!("{prefix}: {error}"));
-                            let view = view.clone();
-                            action(ui, tr("retry"), 84.0, move |ui| view.load(ui, force));
+                                let what = tr("detail_load_failed");
+                                failure::page(ui, what, &error, |ui| {
+                                    failure::retry(ui, true, retry)
+                                });
+                            }
                         });
                     }
                 },

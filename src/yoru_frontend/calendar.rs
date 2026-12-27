@@ -27,7 +27,7 @@ use zanui::backend::{
 use crate::yoru_frontend::controls::Button;
 
 use super::{
-    CLEAR, Context, Route, action, action_button, heading, label, motion, page,
+    CLEAR, Context, Route, action, action_button, failure, heading, label, motion, page,
     parts::{self, Update},
     row, theme,
 };
@@ -73,6 +73,7 @@ type Airings = BTreeMap<NaiveDate, Vec<Episode>>;
 struct Data {
     airings: Option<Airings>,
     message: String,
+    error: Option<String>,
     loading: bool,
 }
 
@@ -154,6 +155,7 @@ impl Calendar {
                         Scope::All => tr("calendar_loading_public"),
                     }
                     .into(),
+                    error: None,
                     loading: true,
                 })),
             };
@@ -265,11 +267,8 @@ impl MonthView {
                     data.message.clear();
                 }
                 Err(error) => {
-                    data.message = if data.airings.is_some() {
-                        tr("calendar_update_failed").replace("{error}", &error)
-                    } else {
-                        tr("calendar_load_failed").replace("{error}", &error)
-                    };
+                    data.message.clear();
+                    data.error = Some(error);
                 }
             }
         }
@@ -366,6 +365,19 @@ impl MonthView {
             );
             if !data.message.is_empty() {
                 label(ui, &data.message);
+            }
+            if let Some(error) = &data.error {
+                let what = if data.airings.is_some() {
+                    tr("calendar_update_failed")
+                } else {
+                    tr("calendar_load_failed")
+                };
+                let calendar = self.calendar.clone();
+                failure::note(ui, what, error, |ui| {
+                    failure::retry(ui, false, move |ui| {
+                        calendar.open(ui, selection.scope == Scope::All)
+                    })
+                });
             }
             self.grid(ui, selection.day, today, data.airings.as_ref());
             self.agenda(ui, selection.day, data.airings.as_ref());

@@ -22,7 +22,7 @@ use super::{
     label, poster, replace, slot,
 };
 use crate::yoru_frontend::{
-    CLEAR,
+    CLEAR, failure,
     i18n::{fill as fill_template, tr},
     page, theme,
     workspace::{completed, submit_library},
@@ -66,8 +66,9 @@ pub(in crate::yoru_frontend) fn mount(
         let library = match result {
             Ok(library) => library,
             Err(error) => {
-                let error = tr("home_library_load_failed").replace("{error}", &error);
-                return replace(ui, root, |ui| super::wrapped(ui, &error));
+                return replace(ui, root, |ui| {
+                    failure::note(ui, tr("home_library_load_failed"), &error, |_| {})
+                });
             }
         };
         let anime: Vec<_> = library
