@@ -118,6 +118,7 @@ impl Request {
         kind: Kind,
         favorites: Vec<u32>,
         include_adult: bool,
+        force: bool,
         on_part: impl Fn(Data) + Send + Sync,
     ) -> Result<Data, String> {
         match self {
@@ -127,45 +128,59 @@ impl Request {
                     page,
                 },
             ) => {
-                let credits = community::media_characters(id, page).await?;
+                let credits = if force {
+                    community::refresh_media_characters(id, page).await?
+                } else {
+                    community::media_characters(id, page).await?
+                };
                 Ok(Data::Characters(list, credits))
             }
             Self::List(list) => match kind {
                 Kind::Characters => {
                     let page = match &list.source {
+                        Source::Search(query) if force => {
+                            community::refresh_characters(query, list.page).await?
+                        }
                         Source::Search(query) => community::characters(query, list.page).await?,
                         Source::Cast(_) => unreachable!(),
                         Source::Favorites if favorites.is_empty() => CharacterPage::default(),
                         Source::Favorites => {
-                            community::favorite_characters(&favorites, list.page, false).await?
+                            community::favorite_characters(&favorites, list.page, force).await?
                         }
                     };
                     Ok(Data::Characters(list, page))
                 }
                 Kind::Studios => {
                     let page = match &list.source {
+                        Source::Search(query) if force => {
+                            studios::refresh_studios(query, list.page).await?
+                        }
                         Source::Search(query) => studios::search_studios(query, list.page).await?,
                         Source::Cast(_) => unreachable!(),
                         Source::Favorites if favorites.is_empty() => StudioPage::default(),
                         Source::Favorites => {
-                            studios::favorite_studios(&favorites, list.page, false).await?
+                            studios::favorite_studios(&favorites, list.page, force).await?
                         }
                     };
                     Ok(Data::Studios(list, page))
                 }
             },
+            Self::Character(id) if force => {
+                community::refresh_character(id).await.map(Data::Character)
+            }
             Self::Character(id) => {
                 let part = |character: &Character| on_part(Data::Character(character.clone()));
                 community::character(id, part).await.map(Data::Character)
             }
-            Self::Studio(listing) => studios::studio_catalog(
-                listing.id,
-                listing.page as i32,
-                include_adult,
-                listing.sort,
-            )
-            .await
-            .map(|catalog| Data::Studio(catalog, listing)),
+            Self::Studio(listing) => {
+                let StudioListing { id, page, sort } = listing;
+                let catalog = if force {
+                    studios::refresh_studio_catalog(id, page as i32, include_adult, sort).await?
+                } else {
+                    studios::studio_catalog(id, page as i32, include_adult, sort).await?
+                };
+                Ok(Data::Studio(catalog, listing))
+            }
         }
     }
 }
@@ -204,6 +219,10 @@ struct Feed {
     status: Option<NodeId>,
     next: Option<Request>,
     loading: bool,
+    /// The first page is loading, or being refreshed.
+    busy: bool,
+    /// It was refreshed, so the pages after it are too.
+    fresh: bool,
 }
 
 /// The titles a character is in, which may still be loading.
@@ -360,16 +379,22 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
                 .or_else(|| studio.map(|id| Request::Studio(StudioListing::new(id))))
                 .unwrap_or(Request::List(listing));
             browser.load(ui, request);
+            let feed = browser.feed.clone();
+            cx.refresh_action(
+                ui,
+                move || feed.borrow().busy,
+                move |ui| browser.refresh(ui),
+            );
         });
     });
 }
 
-/// The search field takes the toolbar's width minus the Search, Refresh and Clear buttons.
+/// The search field takes the toolbar's width minus the Search and Clear buttons.
 fn input_width(ui: &Ui, tab: bool) -> f32 {
     let window = ui.window_size().x();
     let page = window - super::rail_width(window) - 2.0 * super::chrome::page_inset(window);
-    // Three buttons, the favorites tab and the gaps around them.
-    (page - (78.0 + 90.0 + 72.0) - 3.0 * 8.0 - if tab { 218.0 } else { 0.0 }).max(120.0)
+    // Two buttons, the favorites tab and the gaps around them.
+    (page - (78.0 + 72.0) - 2.0 * 8.0 - if tab { 218.0 } else { 0.0 }).max(120.0)
 }
 
 impl Browser {
@@ -485,12 +510,6 @@ impl Browser {
                 let (page, input) = (self.clone(), field.clone());
                 action(ui, tr("search"), 78.0, move |ui| {
                     page.search(ui, &input.text())
-                });
-                let (page, input) = (self.clone(), field.clone());
-                action(ui, tr("refresh"), 90.0, move |ui| {
-                    let list = page.listing.borrow().clone();
-                    input.set_text(ui, "");
-                    page.load(ui, Request::List(Listing { page: 1, ..list }));
                 });
                 let (page, input) = (self.clone(), field.clone());
                 action(ui, tr("clear"), 72.0, move |ui| {
@@ -614,6 +633,7 @@ impl Browser {
         });
         *self.feed.borrow_mut() = Feed {
             scope: Some(scope),
+            busy: true,
             ..Feed::default()
         };
         let kind = self.kind;
@@ -626,7 +646,8 @@ impl Browser {
             &self.cx,
             scope,
             move |parts| async move {
-                let fetch = pending.fetch(kind, favorites, include_adult, |data| parts.show(data));
+                let on_part = |data| parts.show(data);
+                let fetch = pending.fetch(kind, favorites, include_adult, false, on_part);
                 tokio::time::timeout(REQUEST_TIMEOUT, fetch)
                     .await
                     .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
@@ -636,6 +657,7 @@ impl Browser {
                     Update::Preview(data) => (Ok(data), true),
                     Update::Finished(result) => (result, false),
                 };
+                browser.feed.borrow_mut().busy = more;
                 if let Some(open) = &open {
                     match result {
                         Ok(Data::Character(character)) => open.set(ui, character.media, more),
@@ -653,12 +675,7 @@ impl Browser {
                     return;
                 }
                 ui.child_of(scope, |ui| match result {
-                    Ok(Data::Characters(list, page)) => browser.characters(ui, list, page),
-                    Ok(Data::Studios(list, page)) => browser.studios(ui, list, page),
-                    Ok(Data::Character(character)) => {
-                        open = Some(browser.character(ui, character, more));
-                    }
-                    Ok(Data::Studio(catalog, page)) => browser.studio(ui, catalog, page),
+                    Ok(data) => open = browser.draw(ui, data, more),
                     Err(error) => {
                         heading(ui, tr("anilist_load_failed"));
                         browser.paragraph(ui, &error);
@@ -674,6 +691,67 @@ impl Browser {
                         });
                     }
                 });
+            },
+        );
+    }
+
+    fn draw(&self, ui: &mut Ui, data: Data, more: bool) -> Option<Appearances> {
+        match data {
+            Data::Characters(list, page) => self.characters(ui, list, page),
+            Data::Studios(list, page) => self.studios(ui, list, page),
+            Data::Studio(catalog, page) => self.studio(ui, catalog, page),
+            Data::Character(character) => return Some(self.character(ui, character, more)),
+        }
+        None
+    }
+
+    /// Asks AniList again. What is on screen stays until the answer is there.
+    fn refresh(&self, ui: &mut Ui) {
+        let Some(scope) = self.feed.borrow().scope else {
+            return;
+        };
+        let detail = self.visit.detail.borrow().clone();
+        let is_list = detail.is_none();
+        let request = detail.unwrap_or_else(|| Request::List(self.listing.borrow().clone()));
+        self.feed.borrow_mut().busy = true;
+        let (favorites, include_adult) = self.fetch_args(&request);
+        let kind = self.kind;
+        let browser = self.clone();
+        self.cx.task(
+            ui,
+            scope,
+            async move {
+                let fetch = request.fetch(kind, favorites, include_adult, true, |_| ());
+                tokio::time::timeout(REQUEST_TIMEOUT, fetch)
+                    .await
+                    .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+            },
+            move |ui, result| {
+                let data = match result {
+                    Ok(data) => data,
+                    Err(error) => {
+                        browser.feed.borrow_mut().busy = false;
+                        let title = tr("detail_refresh_failed");
+                        browser.cx.notifications.push(ui, title, error);
+                        return;
+                    }
+                };
+                let root = browser.scroll.root;
+                let scroll = super::page_scroll::position(ui, root);
+                // A new screen also drops a next page that is still loading for the old one.
+                let scope = browser.screen(ui, |_| {});
+                *browser.feed.borrow_mut() = Feed {
+                    scope: Some(scope),
+                    fresh: true,
+                    ..Feed::default()
+                };
+                ui.child_of(scope, |ui| {
+                    browser.draw(ui, data, false);
+                });
+                // A list starts over with its first page.
+                if !is_list {
+                    super::page_scroll::restore(ui, root, scroll);
+                }
             },
         );
     }
@@ -730,10 +808,10 @@ impl Browser {
     }
 
     fn load_more(&self, ui: &mut Ui, request: Request) {
-        let (scope, status) = {
+        let (scope, status, fresh) = {
             let mut feed = self.feed.borrow_mut();
             feed.loading = true;
-            (feed.scope, feed.status)
+            (feed.scope, feed.status, feed.fresh)
         };
         let (Some(scope), Some(status)) = (scope, status) else {
             return;
@@ -750,7 +828,7 @@ impl Browser {
             async move {
                 tokio::time::timeout(
                     REQUEST_TIMEOUT,
-                    pending.fetch(kind, favorites, include_adult, |_| ()),
+                    pending.fetch(kind, favorites, include_adult, fresh, |_| ()),
                 )
                 .await
                 .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?

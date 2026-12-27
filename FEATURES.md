@@ -19,7 +19,7 @@
 | `Ctrl+Shift+K` | Focus Search |
 | `Alt+1` through `Alt+9` | Home, Discover, Library, Characters, Statistics, Account, Search, Studios, Settings, respectively |
 | `Alt+←` / `Alt+→` | Back / Forward |
-| `F5` | Refresh the current view where supported |
+| `F5` | Refresh the current view where supported, including characters and studios |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous page where supported |
 
 For bindings shown with `Ctrl`, use `⌘` on macOS.
