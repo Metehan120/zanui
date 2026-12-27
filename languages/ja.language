@@ -623,7 +623,7 @@
   "view_staff_info": "スタッフ情報を見る",
   "characters_and_staff": "キャラクターとスタッフ",
   "merge_credits": "キャラクターとスタッフをまとめる",
-  "merge_credits_hint": "ライブラリにある作品のページで、2つのボタンを1つのメニューにまとめます。",
+  "merge_credits_hint": "ライブラリにあるアニメのページで、2つのボタンを1つのメニューにまとめます。",
   "where_to_watch": "配信サービス",
   "where_to_watch_go": "見る",
   "where_to_watch_hint": "ブラウザーで開きます。視聴できる作品は国や地域によって異なります。",
