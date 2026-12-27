@@ -6,8 +6,6 @@ What changed in each version of ZanUI, newest first. Your library and settings c
 
 ## ZanUI 2.1 (`0.2.1`)
 
-*Not released yet.*
-
 ### Updates and policies
 
 - ZanUI tells you when there's a new version, with a button to download it. It never installs anything by itself.
