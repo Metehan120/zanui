@@ -1,4 +1,4 @@
-// Runs before the page is drawn: applies the theme, accent color and language chosen on the home page.
+// Runs before the page is drawn: applies the theme, accent color and language the visitor chose.
 // They stay in this browser and are never sent anywhere.
 const look = {
   get(key) {
@@ -19,7 +19,7 @@ const look = {
   if (/^#[0-9a-f]{6}$/i.test(accent)) root.style.setProperty('--pick', accent);
 }
 
-// The home page is also in Turkish and Japanese. Its plain address opens in the chosen language, or else the browser's.
+// The home and features pages are also in Turkish and Japanese. Their plain addresses open in the chosen language, or else the browser's.
 // The addresses in /tr/ and /ja/ always stay in their own.
 const languages = ['en', 'tr', 'ja'];
 const browserLanguage = (navigator.languages ?? [navigator.language])
@@ -41,7 +41,7 @@ if (document.querySelector('link[hreflang="tr"]')) {
   const language = languages.includes(picked) ? picked : current();
   if (document.documentElement.lang === 'en' && language !== 'en') {
     document.documentElement.style.visibility = 'hidden';
-    location.replace(`${language}/index.html${location.hash}`);
+    location.replace(`${language}/${location.pathname.split('/').pop() || 'index.html'}${location.hash}`);
   }
   addEventListener('click', (event) => {
     const menu = document.querySelector('.lang');
