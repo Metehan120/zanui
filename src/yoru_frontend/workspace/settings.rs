@@ -1128,11 +1128,7 @@ pub(super) fn preference_panel<T>(
     title: &str,
     body: impl FnOnce(&mut Ui) -> T,
 ) -> T {
-    let panel = ui.frame(
-        Frame::new(Size::Fill, Size::Auto, theme::surface())
-            .border(1.0, theme::border())
-            .radius(theme::radius(10)),
-    );
+    let panel = ui.frame(super::super::page::card(Size::Fill, Size::Auto));
     let mut result = None;
     ui.child_of(panel, |ui| {
         ui.stack(

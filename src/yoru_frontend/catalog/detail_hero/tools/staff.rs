@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use yoru::{NodeId, Ui, layout::StackLayout, raw_elements::frame::Frame, utils::Size};
+use yoru::{NodeId, Ui, layout::StackLayout, utils::Size};
 use zanui::backend::community::{self, Staff};
 
 use crate::yoru_frontend::{
@@ -8,7 +8,7 @@ use crate::yoru_frontend::{
     catalog::{detail::links, replace, slot, styled_text_block, wrapped},
     failure,
     i18n::tr,
-    label, markdown,
+    label, markdown, page,
     parts::{self, Update},
     people,
     skeleton::Skeleton,
@@ -89,19 +89,13 @@ fn load(ui: &mut Ui, cx: &Context, results: NodeId, id: u32) {
     );
 }
 
-fn surface() -> Frame {
-    Frame::new(Size::Fill, Size::Auto, theme::surface())
-        .border(1.0, theme::border())
-        .radius(theme::radius(10))
-}
-
 fn placeholders(ui: &mut Ui, cx: &Context) {
     let mut skeleton = Skeleton::default();
     let root = ui.stack(
         StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
         |ui| {
             for _ in 0..PLACEHOLDERS {
-                let card = ui.frame(surface());
+                let card = ui.frame(page::inner(Size::Fill, Size::Auto));
                 ui.child_of(card, |ui| {
                     ui.stack(
                         StackLayout::horizontal(Size::Fill, Size::Auto)
@@ -126,7 +120,7 @@ fn placeholders(ui: &mut Ui, cx: &Context) {
 }
 
 fn credit(ui: &mut Ui, cx: &Context, staff: Staff) {
-    let card = ui.frame(surface());
+    let card = ui.frame(page::inner(Size::Fill, Size::Auto));
     ui.child_of(card, |ui| {
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto)

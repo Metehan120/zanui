@@ -4,10 +4,10 @@ use yoru::{
     NodeId, Ui,
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Icon, Size, TextAlign},
+    utils::{Color, Icon, Size, TextAlign, Vec2},
 };
 
-use super::{catalog::styled_text_block, controls, theme};
+use super::{catalog::styled_text_block, controls, modal, theme};
 
 /// Small, since the top bar has space of its own below it.
 pub(super) const TOP: f32 = 4.0;
@@ -19,6 +19,29 @@ pub(super) const SECTION: f32 = 36.0;
 /// The text size of the heading of a part.
 pub(super) const HEADING: f32 = 20.0;
 const HEAD_GAP: f32 = 10.0;
+
+/// A card on a page.
+pub(super) fn card(width: Size, height: Size) -> Frame {
+    Frame::new(width, height, theme::card_fill())
+        .radius(theme::radius(12))
+        .border(1.0, theme::border())
+}
+
+/// A row or a box inside a dialog.
+pub(super) fn inner(width: Size, height: Size) -> Frame {
+    Frame::new(width, height, theme::surface())
+        .radius(theme::radius(8))
+        .border(1.0, theme::border())
+}
+
+/// Something that floats above the page, like a menu or a notification.
+pub(super) fn floating(width: Size, height: Size) -> Frame {
+    Frame::new(width, height, modal::opaque_surface())
+        .radius(theme::radius(12))
+        .border(1.0, theme::border())
+        .shadow(Vec2::new(0.0, 6.0), 20.0, Color::rgba(0, 0, 0, 48))
+        .block_input(true)
+}
 
 /// The name of a page and a line about it. Returns where the line is, for `set_about`.
 pub(super) fn title(ui: &mut Ui, title: &str, about: &str) -> NodeId {

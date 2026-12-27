@@ -212,10 +212,9 @@ fn grid_size(available: f32) -> (usize, f32) {
 /// A connection card without its title.
 fn placeholder(ui: &mut Ui, cx: &Context, width: f32) {
     let mut skeleton = Skeleton::default();
-    let panel = ui.frame(home::panel(
+    let panel = ui.frame(crate::yoru_frontend::page::card(
         Size::Px(width),
         Size::Auto,
-        home::panel_fill(cx),
     ));
     ui.child_of(panel, |ui| {
         ui.stack(
@@ -239,7 +238,7 @@ fn placeholder(ui: &mut Ui, cx: &Context, width: f32) {
 }
 
 fn card(ui: &mut Ui, cx: &Context, page: &AnimePage, kind: usize) {
-    let panel = ui.frame(home::panel(Size::Fill, Size::Auto, home::panel_fill(cx)));
+    let panel = ui.frame(crate::yoru_frontend::page::card(Size::Fill, Size::Auto));
     if let Some(id) = media_id(page.id) {
         home::open_on_click(ui, panel, cx, id);
         crate::yoru_frontend::motion::poster_hover(ui, panel, &cx.settings);

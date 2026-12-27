@@ -22,10 +22,10 @@ pub(super) use preview::install as install_context_menu;
 
 use super::{
     Context, format_name,
-    home::{open_on_click, panel, space},
+    home::{open_on_click, space},
     kind_name, media_id, title,
 };
-use crate::yoru_frontend::{CLEAR, chrome::page_inset, rail_width, theme};
+use crate::yoru_frontend::{CLEAR, chrome::page_inset, page, rail_width, theme};
 
 thread_local! {
     static POSTERS: Cell<PosterSize> = const { Cell::new(PosterSize::Medium) };
@@ -90,7 +90,7 @@ pub(super) fn mount(
 ) -> NodeId {
     super::remember(page);
     let cover_width = pixels - INSET * 2.0;
-    let card = shell(ui, cx, width, pixels);
+    let card = shell(ui, width, pixels);
     if let Some(id) = media_id(page.id) {
         open_on_click(ui, card, cx, id);
     }
@@ -161,17 +161,8 @@ pub(super) fn mount(
 }
 
 /// The empty panel of a card.
-fn shell(ui: &mut Ui, cx: &Context, width: Size, pixels: f32) -> NodeId {
-    let fill = if cx.settings.borrow().glass_home_page {
-        theme::alpha(theme::rail(), 170)
-    } else {
-        theme::surface()
-    };
-    ui.frame(
-        panel(width, Size::Px(height(pixels)), fill)
-            .border(1.0, theme::border())
-            .clip(true),
-    )
+fn shell(ui: &mut Ui, width: Size, pixels: f32) -> NodeId {
+    ui.frame(page::card(width, Size::Px(height(pixels))).clip(true))
 }
 
 fn cover(

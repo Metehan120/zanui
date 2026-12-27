@@ -394,7 +394,7 @@ fn load_library(
 
 /// The calendar loads once it is about to be seen.
 fn mount_calendar(ui: &mut Ui, cx: &Context, scroll: NodeId, anchor: Anchor) -> NodeId {
-    let month = ui.frame(panel(Size::Fill, Size::Px(CALENDAR_HEIGHT), panel_fill(cx)).clip(true));
+    let month = ui.frame(page::card(Size::Fill, Size::Px(CALENDAR_HEIGHT)).clip(true));
     let cx = cx.clipped_to(month);
     let mut mounted = false;
     ui.on_update(month, move |ui, node| {
@@ -916,7 +916,7 @@ impl Spotlight {
         media: MediaKind,
         background: Option<(Context, NodeId)>,
     ) -> Self {
-        let root = ui.frame(spotlight_panel(cx));
+        let root = ui.frame(page::card(Size::Fill, Size::Auto).clip(true));
         let view = Self {
             cx: cx.clone(),
             root,
@@ -1153,7 +1153,7 @@ impl Spotlight {
         }
         // Yoru does not expose subtree opacity. Use a passive wash that dissolves
         // over the entering content and leaves the carousel controls stationary.
-        let fade = panel_fill(&self.cx);
+        let fade = theme::card_fill();
         let mut overlay = None;
         ui.child_of(node, |ui| {
             let mut frame = Frame::new(Size::Fill, Size::Fill, theme::alpha(fade, 156));
@@ -1363,38 +1363,12 @@ pub(super) fn section_title(ui: &mut Ui, text: &str, width: Size) {
     page::section(ui, text, width);
 }
 
-fn spotlight_panel(cx: &Context) -> Frame {
-    let glass = cx.settings.borrow().glass_home_page;
-    panel(Size::Fill, Size::Auto, panel_fill(cx))
-        .radius(theme::radius(if glass { 12 } else { 16 }))
-        .border(1.0, theme::border())
-        .clip(true)
-}
-
 pub(super) fn eyebrow(ui: &mut Ui, text: &str) {
     theme::text(text)
         .font_size(10.0)
         .color(theme::accent())
         .selectable(false)
         .build(ui);
-}
-
-pub(super) fn panel_fill(cx: &Context) -> Color {
-    let glass = cx.settings.borrow().glass_home_page;
-    theme::alpha(
-        if glass {
-            theme::rail()
-        } else {
-            theme::surface()
-        },
-        if glass { 170 } else { 190 },
-    )
-}
-
-pub(super) fn panel(width: Size, height: Size, fill: Color) -> Frame {
-    Frame::new(width, height, fill)
-        .radius(theme::radius(12))
-        .border(1.0, theme::border())
 }
 
 pub(super) fn space(ui: &mut Ui, height: f32) -> NodeId {

@@ -404,8 +404,8 @@ pub(super) fn panel(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
 }
 
 pub(super) fn surface(ui: &mut Ui, height: Size, padding: f32, body: impl FnOnce(&mut Ui)) {
-    Panel::new(Size::Fill, height, theme::surface())
-        .radius(theme::radius(10))
+    Panel::new(Size::Fill, height, theme::card_fill())
+        .radius(theme::radius(12))
         .border(1.0, theme::border())
         .build(ui, |ui| {
             ui.stack(

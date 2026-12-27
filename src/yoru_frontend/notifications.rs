@@ -17,7 +17,7 @@ use crate::yoru_frontend::controls::{Button, compact_button};
 use super::{
     catalog::{styled_text_block, wrapping},
     i18n::tr,
-    modal, theme, welcome,
+    modal, page, theme, welcome,
 };
 
 const HISTORY_LIMIT: usize = 100;
@@ -462,13 +462,7 @@ fn toast_card(ui: &mut Ui, parent: NodeId, entry: &Entry) -> NodeId {
     let width = (ui.window_size().x() - 64.0).clamp(1.0, TOAST_WIDTH);
     let mut card = parent;
     ui.child_of(parent, |ui| {
-        card = ui.frame(
-            Frame::new(Size::Px(width), Size::Auto, modal::opaque_surface())
-                .radius(theme::radius(12))
-                .border(1.0, theme::border())
-                .shadow(Vec2::new(0.0, 6.0), 18.0, Color::rgba(0, 0, 0, 90))
-                .block_input(true),
-        );
+        card = ui.frame(page::floating(Size::Px(width), Size::Auto));
         ui.child_of(card, |ui| {
             ui.stack(
                 StackLayout::horizontal(Size::Fill, Size::Auto)

@@ -1247,12 +1247,7 @@ impl Browser {
         favorite_id: u32,
         open: impl Fn(&mut Ui) + 'static,
     ) {
-        let glass = self.cx.settings.borrow().glass_home_page;
-        let mut shell = surface();
-        if glass {
-            shell.style.color = theme::alpha(theme::rail(), 85);
-            shell.style.border_color = theme::border();
-        }
+        let mut shell = page::card(Size::Fill, Size::Auto);
         let open = Rc::new(open);
         let click = Rc::clone(&open);
         shell.cursor = Some(Cursor::Click);
@@ -1545,7 +1540,7 @@ fn placeholders(ui: &mut Ui, cx: &Context, kind: Kind, request: &Request) {
 
 fn card_placeholder(ui: &mut Ui, grid: NodeId, padding: f32, body: impl FnOnce(&mut Ui)) {
     ui.child_of(grid, |ui| {
-        let card = ui.frame(surface());
+        let card = ui.frame(page::card(Size::Fill, Size::Auto));
         ui.child_of(card, |ui| {
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto)
@@ -1562,12 +1557,6 @@ fn placeholder_count(ui: &Ui, minimum: f32) -> usize {
     let window = ui.window_size().x();
     let width = window - super::rail_width(window) - 2.0 * super::chrome::page_inset(window);
     ((width + GRID_GAP) / (minimum + GRID_GAP)).max(1.0) as usize * 2
-}
-
-fn surface() -> Frame {
-    Frame::new(Size::Fill, Size::Auto, theme::surface())
-        .radius(theme::radius(12))
-        .border(1.0, theme::border())
 }
 
 fn grid(ui: &mut Ui, minimum: f32) -> NodeId {

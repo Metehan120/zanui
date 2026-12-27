@@ -24,10 +24,7 @@ use crate::yoru_frontend::{
 
 use super::{
     feed::rail::Rail,
-    home::{
-        SLOT_GAP, arrows, follow, home_width, open_on_click, panel, panel_fill, section_title,
-        space,
-    },
+    home::{SLOT_GAP, arrows, follow, home_width, open_on_click, section_title, space},
 };
 
 pub(super) const SPACE_ABOVE: f32 = page::SECTION - SLOT_GAP;
@@ -449,17 +446,7 @@ fn total(entry: &Entry) -> Option<u32> {
 
 fn continue_card(ui: &mut Ui, view: &View, entry: &Entry, width: f32) -> NodeId {
     let cx = &view.cx;
-    let glass = cx.settings.borrow().glass_home_page;
-    let (fill, border) = if glass {
-        (panel_fill(cx), theme::border())
-    } else {
-        (theme::surface(), theme::border())
-    };
-    let card = ui.frame(
-        panel(Size::Px(width), Size::Px(CARD_HEIGHT), fill)
-            .border(1.0, border)
-            .clip(true),
-    );
+    let card = ui.frame(page::card(Size::Px(width), Size::Px(CARD_HEIGHT)).clip(true));
     open_on_click(ui, card, cx, entry.media_id);
     super::cards::install_context_menu(ui, cx, card, &page_of(entry));
     super::super::motion::poster_hover(ui, card, &cx.settings);

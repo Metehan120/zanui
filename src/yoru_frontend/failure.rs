@@ -126,7 +126,7 @@ fn details(ui: &mut Ui, error: &str) {
 
 /// A line among things that did load, or in the place of a single part of a page.
 pub(super) fn note(ui: &mut Ui, what: &str, error: &str, more: impl FnOnce(&mut Ui)) {
-    Panel::new(Size::Fill, Size::Auto, theme::surface())
+    Panel::new(Size::Fill, Size::Auto, theme::card_fill())
         .radius(theme::radius(12))
         .border(1.0, theme::border())
         .build(ui, |ui| {

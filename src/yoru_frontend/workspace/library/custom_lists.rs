@@ -1,12 +1,14 @@
 use crate::yoru_frontend::i18n::tr;
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
-use yoru::{NodeId, Ui, utils::Vec2};
+use yoru::{
+    NodeId, Ui,
+    layout::StackLayout,
+    utils::{Size, Vec2},
+};
 use zanui::backend::library::{CustomList, Entry, Library};
 
-use super::{
-    Screen as LibraryScreen, Shelf, caption, editor, entry_title, panel, search::TitleQuery,
-};
+use super::{Screen as LibraryScreen, Shelf, caption, editor, entry_title, search::TitleQuery};
 use crate::yoru_frontend::{
     Route, action,
     catalog::{styled_text_block, wrapped},
@@ -23,6 +25,18 @@ struct View {
     adding: bool,
     query: String,
     saving: bool,
+}
+
+fn boxed(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let frame = ui.frame(page::inner(Size::Fill, Size::Auto));
+    ui.child_of(frame, |ui| {
+        ui.stack(
+            StackLayout::vertical(Size::Fill, Size::Auto)
+                .padding(page::GAP)
+                .gap(6.0),
+            body,
+        );
+    });
 }
 
 impl View {
@@ -131,7 +145,7 @@ impl Screen {
                 editor::message(ui, status, notice);
             }
             let Some(index) = index else {
-                panel(ui, |ui| wrapped(ui, tr("cl_first_list")));
+                boxed(ui, |ui| wrapped(ui, tr("cl_first_list")));
                 return;
             };
             let selector = theme::dropdown(
@@ -175,7 +189,7 @@ impl Screen {
 
         ui.clear_children(root);
         ui.child_of(root, |ui| {
-            panel(ui, |ui| {
+            boxed(ui, |ui| {
                 styled_text_block(ui, &list.name, 19.0, |text| text.bold());
                 let count = list.media_ids.len();
                 caption(
@@ -264,7 +278,7 @@ impl Screen {
     fn title_row(&self, ui: &mut Ui, entry: &Entry, list: u64, adding: bool, status: NodeId) {
         let cx = &self.parent.cx;
         let language = cx.settings.borrow().title_language;
-        panel(ui, |ui| {
+        boxed(ui, |ui| {
             styled_text_block(ui, entry_title(entry, language), 15.0, |text| text.bold());
             caption(
                 ui,

@@ -340,11 +340,9 @@ impl Host {
         let native = anchor.is_none() && !palette;
         let width = Size::Px(area.size.x());
         let height = Size::Px(area.size.y());
-        let radius = theme::radius(if menu {
-            8
-        } else if page {
+        let radius = theme::radius(if page {
             24
-        } else if anchor.is_some() {
+        } else if menu || anchor.is_some() {
             12
         } else {
             16

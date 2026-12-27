@@ -17,7 +17,7 @@ pub(in crate::yoru_frontend::catalog) fn mount(
 ) -> Vec<NodeId> {
     let mut skeleton = Skeleton::default();
     let cards: Vec<_> = (0..count)
-        .map(|_| card(ui, cx, width, pixels, &mut skeleton))
+        .map(|_| card(ui, width, pixels, &mut skeleton))
         .collect();
     if let Some(&first) = cards.first() {
         skeleton.pulse(ui, first, &cx.settings, on_screen);
@@ -25,8 +25,8 @@ pub(in crate::yoru_frontend::catalog) fn mount(
     cards
 }
 
-fn card(ui: &mut Ui, cx: &Context, width: Size, pixels: f32, skeleton: &mut Skeleton) -> NodeId {
-    let card = shell(ui, cx, width, pixels);
+fn card(ui: &mut Ui, width: Size, pixels: f32, skeleton: &mut Skeleton) -> NodeId {
+    let card = shell(ui, width, pixels);
     let inner = pixels - INSET * 2.0;
     let mut block = |ui: &mut Ui, percent: f32, height: f32, radius: u32| {
         skeleton.block(ui, Size::Percent(percent), height, radius);

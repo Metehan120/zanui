@@ -137,7 +137,7 @@ fn row(ui: &mut Ui, cx: &Context, notice: NodeId, service: StreamingService) {
     let shell = ui.frame(
         Frame::new(Size::Fill, Size::Px(ROW_HEIGHT), style.background)
             .border(1.0, theme::border())
-            .radius(theme::radius(12)),
+            .radius(theme::radius(8)),
     );
     if let Some(mut frame) = ui.frame_mut(shell) {
         frame.cursor = Some(Cursor::Click);

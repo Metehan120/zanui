@@ -17,7 +17,7 @@ use zanui::backend::{
 
 use super::{
     Context, Route, Update, cache_then_parts,
-    home::{eyebrow, open_on_click, panel, panel_fill},
+    home::{eyebrow, open_on_click},
     home_library::{self, Metadata, active, cover, entry_title, latest, valid},
     label, poster, replace, slot,
 };
@@ -379,7 +379,7 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
         ),
         Reason::Backlog => (tr("home_tag_backlog"), tr("home_backlog_hint").into()),
     };
-    let card = ui.frame(panel(Size::Fill, Size::Px(160.0), panel_fill(cx)).clip(true));
+    let card = ui.frame(page::card(Size::Fill, Size::Px(160.0)).clip(true));
     if !matches!(reason, Reason::Release(_)) {
         open_on_click(ui, card, cx, entry.media_id);
     }

@@ -57,17 +57,13 @@ pub(super) fn connected(ui: &mut Ui, screen: &Screen, profile: &super::operation
 
 /// What the sync buttons do, closed until it is asked for.
 fn sync_help(ui: &mut Ui) {
-    let panel = ui.frame(
-        Frame::new(Size::Fill, Size::Auto, theme::surface())
-            .border(1.0, theme::border())
-            .radius(theme::radius(10)),
-    );
+    let panel = ui.frame(page::card(Size::Fill, Size::Auto));
     let style = CollapsibleStyle {
         header: transparent(),
         hover: theme::alpha(theme::accent(), 20),
         text: theme::foreground(),
         chevron: theme::muted(),
-        radius: theme::radius(10),
+        radius: theme::radius(12),
         height: 48.0,
         gap: 10.0,
         padding: Padding {

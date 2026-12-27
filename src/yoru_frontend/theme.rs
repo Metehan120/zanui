@@ -235,6 +235,15 @@ pub(super) fn set_glass_controls(glass: bool) -> bool {
     GLASS_CONTROLS.replace(glass) != glass
 }
 
+/// What cards on a page are filled with. Not for dialogs, which are never glass.
+pub(super) fn card_fill() -> Color {
+    if GLASS_CONTROLS.get() {
+        alpha(rail(), 170)
+    } else {
+        surface()
+    }
+}
+
 pub(super) fn control_hover() -> Color {
     surface().lerp(accent(), 0.07)
 }
@@ -373,7 +382,7 @@ pub(super) fn dropdown_on<T: Into<String>>(
     Dropdown::new(options, width).style(DropdownStyle {
         background: control.background,
         hover: control.hover,
-        list: alpha(surface(), 242),
+        list: alpha(surface(), 255),
         selected: surface().lerp(accent(), 0.17),
         selected_text: foreground(),
         text: foreground(),
