@@ -29,14 +29,6 @@ use storage::{CACHE_TTL, Storage, now};
 
 pub(super) const MEDIA_QUERY_PREFIX: &str = "query:v2:";
 
-#[derive(Debug, Clone, Default, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
-pub enum ImageType {
-    #[default]
-    Missing,
-    CachedImage(String),
-    ImageUrl(String),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ID(u64);
 
@@ -116,7 +108,8 @@ pub struct AnimePage {
     pub title: String,
     pub id: usize,
     pub url: String,
-    pub image: ImageType,
+    /// The address of the cover. Never empty, like `banner`.
+    pub image: Option<String>,
     pub description: String,
     pub genres: Vec<String>,
     pub title_romaji: Option<String>,
@@ -127,7 +120,7 @@ pub struct AnimePage {
     pub media_type: Option<MediaKind>,
     pub format: Option<Format>,
     pub status: Option<Status>,
-    pub banner: Option<ImageType>,
+    pub banner: Option<String>,
     pub season: Option<Season>,
     pub season_year: Option<i32>,
     pub episodes: Option<i32>,

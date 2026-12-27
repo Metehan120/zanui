@@ -18,7 +18,7 @@ use yoru::{
     widgets::{ScrollArea, ScrollAreaHandle},
 };
 use zanui::backend::{
-    cache::{ImageType, storage::now},
+    cache::storage::now,
     library::{Library, LibraryStore},
     settings::TitleLanguage,
     week,
@@ -615,13 +615,6 @@ fn month_weeks(first: NaiveDate, end: NaiveDate) -> u64 {
     ((end - first).num_days() as u64).div_ceil(7)
 }
 
-fn artwork_url(image: &ImageType) -> Option<&str> {
-    match image {
-        ImageType::CachedImage(url) | ImageType::ImageUrl(url) if !url.is_empty() => Some(url),
-        _ => None,
-    }
-}
-
 fn month_name(date: NaiveDate) -> &'static str {
     i18n::month_long(date.month0())
 }
@@ -703,9 +696,8 @@ fn airing_days(
                     page.title_native.as_deref(),
                 ),
                 page.banner
-                    .as_ref()
-                    .and_then(artwork_url)
-                    .or_else(|| artwork_url(&page.image))
+                    .as_deref()
+                    .or(page.image.as_deref())
                     .unwrap_or_default(),
             );
         }

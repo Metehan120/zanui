@@ -11,7 +11,7 @@ use std::{
 use arc_swap::ArcSwapOption;
 use serde::{Deserialize, Serialize};
 
-use super::cache::{AnimePage, ImageType, MediaKind};
+use super::cache::{AnimePage, MediaKind};
 
 mod store;
 
@@ -246,10 +246,7 @@ impl Entry {
             title_english: page.title_english.clone(),
             title_romaji: page.title_romaji.clone(),
             title_native: page.title_native.clone(),
-            image: match &page.image {
-                ImageType::CachedImage(url) | ImageType::ImageUrl(url) => url.clone(),
-                ImageType::Missing => String::new(),
-            },
+            image: page.image.clone().unwrap_or_default(),
             episodes: page
                 .episodes
                 .and_then(|episodes| u32::try_from(episodes).ok())

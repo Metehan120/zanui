@@ -22,7 +22,7 @@ use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
 use super::{
     Context, PageTarget, Route, Update, browser, detail, format_name, home_library, home_picks,
-    image_url, kind_name, label, media_id, poster, replace, slot, title, wrapped,
+    kind_name, label, media_id, poster, replace, slot, title, wrapped,
 };
 use crate::yoru_frontend::{
     CLEAR, calendar,
@@ -971,13 +971,8 @@ impl Spotlight {
         let url = state
             .items
             .first()
-            .and_then(|page| {
-                page.banner
-                    .as_ref()
-                    .and_then(image_url)
-                    .or_else(|| image_url(&page.image))
-            })
-            .map(str::to_owned);
+            .and_then(|page| page.banner.as_ref().or(page.image.as_ref()))
+            .cloned();
         if state.backdrop_url == url {
             return;
         }
@@ -1098,7 +1093,8 @@ impl Spotlight {
                         let art_slot =
                             ui.frame(Frame::new(Size::Px(cover), Size::Px(cover * 1.42), CLEAR));
                         ui.child_of(art_slot, |ui| {
-                            let art = poster(ui, &self.cx, &page.image, cover, cover * 1.42);
+                            let art =
+                                poster(ui, &self.cx, page.image.as_deref(), cover, cover * 1.42);
                             if let Some(mut frame) = ui.frame_mut(art) {
                                 frame.style.radius = yoru::utils::Corners::from(theme::radius(10));
                                 frame.style.border = 1.0;

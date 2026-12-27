@@ -17,7 +17,7 @@ use yoru::{
     widgets::{ButtonStyle, ScrollArea, ScrollAreaHandle, Text, TextInputHandle},
 };
 use zanui::backend::{
-    cache::{AnimePage, ImageType, MediaKind},
+    cache::{AnimePage, MediaKind},
     community::{self, Character, CharacterMedia, CharacterPage},
     settings::{Settings, SettingsStore},
     studios::{self, StudioAnimeSort, StudioCatalog, StudioPage},
@@ -916,10 +916,7 @@ impl Browser {
                 entry.title_romaji.as_deref(),
                 entry.title_native.as_deref(),
             );
-            let image = match &entry.image {
-                ImageType::ImageUrl(url) | ImageType::CachedImage(url) => url,
-                _ => "",
-            };
+            let image = entry.image.as_deref().unwrap_or_default();
             if let Ok(id) = u32::try_from(entry.id) {
                 self.title_item(ui, id, title, tr("anime"), image);
             }

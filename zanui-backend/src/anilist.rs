@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::backend::cache::{
-    ANIME_PAGE_CACHE, AnimePage, Cache, ID, ImageType, MediaKind, SearchPage,
+    ANIME_PAGE_CACHE, AnimePage, Cache, ID, MediaKind, SearchPage,
     image::{IMAGE_CACHE, ImageCache},
     service::CacheService,
     storage::{CACHE_TTL, CacheEpoch, SEARCH_CACHE_TTL},
@@ -578,9 +578,9 @@ impl Client {
                                 message: "AniList returned a mismatched media ID".into(),
                             });
                         }
-                        let mut page = AnimePage::from(media);
+                        let page = AnimePage::from(media);
                         on_part(&page);
-                        cache_page_images(&mut page, self.images.as_deref(), force, artwork_epoch)
+                        cache_page_images(&page, self.images.as_deref(), force, artwork_epoch)
                             .await;
                         Ok(page)
                     },
@@ -593,29 +593,14 @@ impl Client {
 }
 
 async fn cache_page_images(
-    page: &mut AnimePage,
+    page: &AnimePage,
     images: Option<&ImageCache>,
     force: bool,
     epoch: CacheEpoch,
 ) {
     let images = images.unwrap_or_else(|| &IMAGE_CACHE);
-    for image in std::iter::once(&mut page.image).chain(page.banner.iter_mut()) {
-        if !matches!(image, ImageType::ImageUrl(_)) {
-            continue;
-        }
-        let ImageType::ImageUrl(url) = image else {
-            unreachable!();
-        };
-        let url = url.clone();
-        let result = images
-            .load_for_parent(&url, force, epoch)
-            .await
-            .map(|(_, _, admitted)| {
-                if admitted {
-                    *image = ImageType::CachedImage(url);
-                }
-            });
-        if let Err(error) = result {
+    for url in page.image.iter().chain(&page.banner) {
+        if let Err(error) = images.load_for_parent(url, force, epoch).await {
             eprintln!("Could not cache image for media {}: {error}", page.id);
         }
     }

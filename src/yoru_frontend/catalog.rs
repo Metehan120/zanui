@@ -8,7 +8,7 @@ use yoru::{
 use zanui::backend::{
     anilist::{ANILIST_CLIENT, RelationKind},
     cache::{
-        AnimePage, Format, ImageType, MediaKind, SearchPage,
+        AnimePage, Format, MediaKind, SearchPage,
         storage::{CACHE_TTL, SEARCH_CACHE_TTL, now},
     },
     settings::TitleLanguage,
@@ -129,21 +129,14 @@ fn title(page: &AnimePage, language: TitleLanguage) -> &str {
     )
 }
 
-fn image_url(image: &ImageType) -> Option<&str> {
-    match image {
-        ImageType::ImageUrl(url) | ImageType::CachedImage(url) if !url.is_empty() => Some(url),
-        _ => None,
-    }
-}
-
 fn media_id(raw: usize) -> Option<u32> {
     u32::try_from(raw)
         .ok()
         .filter(|id| (1..=i32::MAX as u32).contains(id))
 }
 
-fn poster(ui: &mut Ui, cx: &Context, image: &ImageType, width: f32, height: f32) -> NodeId {
-    if let Some(url) = image_url(image) {
+fn poster(ui: &mut Ui, cx: &Context, url: Option<&str>, width: f32, height: f32) -> NodeId {
+    if let Some(url) = url {
         cx.artwork(ui, url, width, height)
     } else {
         let frame = ui.frame(
@@ -377,7 +370,7 @@ pub(super) fn remember(page: &AnimePage) {
 
 /// The poster of a title seen this session.
 pub(super) fn seen_poster(id: u32) -> Option<String> {
-    SEEN.with_borrow(|seen| image_url(&seen.get(&id)?.image).map(str::to_owned))
+    SEEN.with_borrow(|seen| seen.get(&id)?.image.clone())
 }
 
 pub(super) fn recall(id: u32) -> Option<AnimePage> {

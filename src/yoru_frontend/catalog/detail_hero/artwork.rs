@@ -10,9 +10,7 @@ use zanui::backend::cache::{
     image::{IMAGE_CACHE, ImageCache},
 };
 
-use super::super::{
-    Context, action, detail::links::context_anchor, image_url, replace, row, slot, wrapped,
-};
+use super::super::{Context, action, detail::links::context_anchor, replace, row, slot, wrapped};
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
@@ -42,11 +40,11 @@ impl Kind {
         if page.is_adult == Some(true) {
             return None;
         }
-        image_url(match self {
-            Self::Poster => &page.image,
-            Self::Banner => page.banner.as_ref()?,
-            Self::Portrait => return None,
-        })
+        match self {
+            Self::Poster => page.image.as_deref(),
+            Self::Banner => page.banner.as_deref(),
+            Self::Portrait => None,
+        }
     }
 
     pub(super) fn install(self, ui: &mut Ui, cx: &Context, node: NodeId, page: &AnimePage) {
@@ -318,7 +316,7 @@ async fn original(cache: &ImageCache, url: &str) -> Result<(Vec<u8>, image::Imag
 mod tests {
     use super::*;
     use std::sync::Arc;
-    use zanui::backend::cache::{ImageType, storage::Storage};
+    use zanui::backend::cache::storage::Storage;
 
     #[tokio::test]
     async fn export_uses_original_cached_bytes_without_rewriting_the_image() {
@@ -348,12 +346,12 @@ mod tests {
     #[test]
     fn artwork_actions_do_not_expose_missing_or_adult_images() {
         let mut page = AnimePage {
-            image: ImageType::CachedImage("https://s4.anilist.co/poster.png".into()),
+            image: Some("https://s4.anilist.co/poster.png".into()),
             ..Default::default()
         };
         assert!(Kind::Poster.url(&page).is_some());
         assert!(Kind::Banner.url(&page).is_none());
-        page.banner = Some(page.image.clone());
+        page.banner = page.image.clone();
         assert!(Kind::Banner.url(&page).is_some());
         page.is_adult = Some(true);
         assert!(Kind::Poster.url(&page).is_none());

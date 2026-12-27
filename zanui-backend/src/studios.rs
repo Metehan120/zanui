@@ -310,7 +310,7 @@ pub async fn studio_catalog(
     let _activity = crate::backend::timing::span(crate::backend::timing::Category::Api);
     let variables = anime_variables(id, page, sort)?;
     let key = format!(
-        "studio:v3:anime:{id}:{page}:{include_adult}:{}",
+        "studio:v4:anime:{id}:{page}:{include_adult}:{}",
         sort.graphql()
     );
     load(
@@ -332,7 +332,7 @@ pub async fn refresh_studio_catalog(
     let _activity = crate::backend::timing::span(crate::backend::timing::Category::Api);
     let variables = anime_variables(id, page, sort)?;
     let key = format!(
-        "studio:v3:anime:{id}:{page}:{include_adult}:{}",
+        "studio:v4:anime:{id}:{page}:{include_adult}:{}",
         sort.graphql()
     );
     load_mode(
@@ -363,7 +363,7 @@ pub fn cached_studio_catalog(
     let _activity = crate::backend::timing::span(crate::backend::timing::Category::Cache);
     anime_variables(id, page, sort).ok()?;
     let key = format!(
-        "studio:v3:anime:{id}:{page}:{include_adult}:{}",
+        "studio:v4:anime:{id}:{page}:{include_adult}:{}",
         sort.graphql()
     );
     CacheService::read_archived(&APP_STORAGE, &key, CACHE_TTL, true).map(|(catalog, _)| catalog)

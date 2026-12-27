@@ -95,7 +95,10 @@ pub(super) fn chapter_number(label: &str) -> Option<u32> {
             return Some(number);
         }
         let volume = after.trim_start_matches(['.', ' ']).starts_with("cilt");
-        if start == 0 && !volume && !after.starts_with(char::is_alphabetic) {
+        // In "2023 Special" or "3 Years Later", the number belongs to the title.
+        let titled =
+            !rest[..length].ends_with('.') && after.trim_start().starts_with(char::is_alphabetic);
+        if start == 0 && !volume && !titled {
             leading = Some(number);
         }
     }
@@ -161,6 +164,10 @@ mod tests {
             ("#18", Some(18)),
             ("c012", Some(12)),
             ("014 - Return", Some(14)),
+            ("5. The Return", Some(5)),
+            ("12 [END]", Some(12)),
+            ("2023 Christmas Special", None),
+            ("3 Years Later", None),
             ("第3巻 第12話", Some(12)),
             ("2. Cilt 5. Bölüm", Some(5)),
             ("Bölüm 9", Some(9)),

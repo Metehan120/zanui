@@ -14,7 +14,7 @@ use yoru::{
     utils::Size,
 };
 use zanui::backend::{
-    cache::{AnimePage, ImageType, MediaKind, storage::now},
+    cache::{AnimePage, MediaKind, storage::now},
     chapters::ChapterStore,
     library::{Entry, Library, LibraryStore, ListStatus},
     settings::{ContinueWatchingSort, TitleLanguage},
@@ -679,7 +679,7 @@ fn page_of(entry: &Entry) -> AnimePage {
         title_romaji: entry.title_romaji.clone(),
         title_native: entry.title_native.clone(),
         media_type: Some(entry.media_kind),
-        image: cover(entry),
+        image: cover(entry).map(str::to_owned),
         episodes: count(entry.episodes),
         chapters: count(entry.chapters),
         volumes: count(entry.volumes),
@@ -687,12 +687,8 @@ fn page_of(entry: &Entry) -> AnimePage {
     }
 }
 
-fn cover(entry: &Entry) -> ImageType {
-    if entry.image.trim().is_empty() {
-        ImageType::Missing
-    } else {
-        ImageType::ImageUrl(entry.image.clone())
-    }
+fn cover(entry: &Entry) -> Option<&str> {
+    Some(entry.image.as_str()).filter(|url| !url.trim().is_empty())
 }
 
 fn total(entry: &Entry) -> Option<u32> {
@@ -744,7 +740,7 @@ fn continue_card(ui: &mut Ui, view: &View, entry: &Entry, width: f32) -> NodeId 
                 ui.stack(
                     StackLayout::horizontal(Size::Fill, Size::Px(104.0)).gap(GAP),
                     |ui| {
-                        poster(ui, cx, &cover(entry), 66.0, 94.0);
+                        poster(ui, cx, cover(entry), 66.0, 94.0);
                         ui.stack(
                             StackLayout::vertical(Size::Fill, Size::Fill).gap(3.0),
                             |ui| {
@@ -1019,7 +1015,7 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
                     ui.stack(
                         StackLayout::horizontal(Size::Fill, Size::Auto).gap(12.0),
                         |ui| {
-                            poster(ui, cx, &cover(entry), 60.0, 85.0);
+                            poster(ui, cx, cover(entry), 60.0, 85.0);
                             ui.stack(
                                 StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
                                 |ui| {

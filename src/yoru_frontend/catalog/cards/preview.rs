@@ -252,7 +252,7 @@ fn overview(ui: &mut Ui, cx: &Context, page: &AnimePage, width: f32) {
     ui.stack(
         StackLayout::new(axis, Size::Fill, Size::Auto).gap(16.0),
         |ui| {
-            let art = super::cover(ui, cx, &page.image, name, cover_width, 10);
+            let art = super::cover(ui, cx, page.image.as_deref(), name, cover_width, 10);
             super::adult_badge(ui, art, page);
             // Side by side, the text column is capped at the cover's height; the synopsis scrolls.
             let column = if axis == Axis::Horizontal {

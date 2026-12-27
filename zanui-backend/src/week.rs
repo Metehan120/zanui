@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::{
     cache::{
-        AnimePage, ImageType, MediaKind,
+        AnimePage, MediaKind,
         service::{CacheService, graphql_data},
         storage::now,
     },
@@ -100,12 +100,8 @@ impl Airing {
                 .cover_image
                 .as_ref()
                 .and_then(|cover| cover.large.clone())
-                .map_or(ImageType::Missing, ImageType::ImageUrl),
-            banner: media
-                .banner_image
-                .as_ref()
-                .filter(|url| !url.is_empty())
-                .map(|url| ImageType::ImageUrl(url.clone())),
+                .filter(|url| !url.is_empty()),
+            banner: media.banner_image.clone().filter(|url| !url.is_empty()),
             url: format!("https://anilist.co/anime/{}", media.id),
             media_type: Some(MediaKind::Anime),
             is_adult: Some(false),

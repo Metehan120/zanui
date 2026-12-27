@@ -249,7 +249,7 @@ fn card(ui: &mut Ui, cx: &Context, page: &AnimePage, kind: usize) {
                 .padding(12.0)
                 .gap(12.0),
             |ui| {
-                let art = poster(ui, cx, &page.image, 72.0, 103.0);
+                let art = poster(ui, cx, page.image.as_deref(), 72.0, 103.0);
                 if let Some(mut frame) = ui.frame_mut(art) {
                     frame.style.radius = yoru::utils::Corners::from(theme::radius(10));
                 }

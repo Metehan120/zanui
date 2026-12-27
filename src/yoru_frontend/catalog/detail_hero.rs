@@ -10,7 +10,7 @@ use yoru::{
 use zanui::backend::cache::{AnimePage, MediaKind, Season, Status};
 
 use super::{
-    Context, cards, detail::links, format_name, image_url, kind_name, poster, replace, slot,
+    Context, cards, detail::links, format_name, kind_name, poster, replace, slot,
     styled_text_block, title,
 };
 use crate::yoru_frontend::{
@@ -112,7 +112,7 @@ fn page_width(ui: &Ui) -> f32 {
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> NodeId {
-    let banner_url = page.banner.as_ref().and_then(image_url);
+    let banner_url = page.banner.as_deref();
     let geometry = Geometry::new(page_width(ui), banner_url.is_some(), f32::INFINITY);
     let hero = ui.frame(Frame::new(Size::Fill, Size::Auto, CLEAR));
     let mut banner = None;
@@ -154,8 +154,13 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
                 cover = Some(ui.stack(
                     StackLayout::vertical(Size::Px(geometry.cover), Size::Auto).gap(12.0),
                     |ui| {
-                        let image =
-                            poster(ui, cx, &page.image, geometry.cover, geometry.cover * 1.42);
+                        let image = poster(
+                            ui,
+                            cx,
+                            page.image.as_deref(),
+                            geometry.cover,
+                            geometry.cover * 1.42,
+                        );
                         if let Some(mut frame) = ui.frame_mut(image) {
                             frame.style.radius = Corners::from(theme::radius(10));
                         }

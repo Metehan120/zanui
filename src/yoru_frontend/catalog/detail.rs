@@ -13,8 +13,8 @@ use zanui::backend::{
 };
 
 use super::{
-    Context, PageTarget, Route, Update, action, cache_then_parts, detail_hero, feed, image_url,
-    label, link, media_id, replace, slot, styled_text_block, wrapped,
+    Context, PageTarget, Route, Update, action, cache_then_parts, detail_hero, feed, label, link,
+    media_id, replace, slot, styled_text_block, wrapped,
 };
 
 pub(super) mod links;
@@ -151,8 +151,7 @@ impl Detail {
         if !force && previous == Some((page.fetched_at, blocked)) {
             return;
         }
-        self.has_banner
-            .set(page.banner.as_ref().and_then(image_url).is_some());
+        self.has_banner.set(page.banner.is_some());
         let mut sections = Sections::new(self.scroll, 0.0, detail_hero::PAGE_TOP - 12.0);
         sections.track(self.request);
         let overview_anchor = sections.next();

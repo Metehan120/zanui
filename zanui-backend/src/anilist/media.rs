@@ -6,7 +6,7 @@ use anilist_moe::{
 };
 
 use crate::backend::cache::{
-    AnimePage, Format, ImageType, MediaKind, NextAiring, SearchPage, Season, Status, StudioLink,
+    AnimePage, Format, MediaKind, NextAiring, SearchPage, Season, Status, StudioLink,
 };
 
 fn fuzzy_date(date: Option<anilist_moe::objects::common::FuzzyDate>) -> Option<String> {
@@ -72,15 +72,11 @@ impl From<Media> for AnimePage {
             .or_else(|| title_romaji.clone())
             .or_else(|| title_native.clone())
             .unwrap_or_else(|| format!("Media {}", media.id));
-        let image = media
-            .cover_image
-            .and_then(|image| {
-                nonempty(image.extra_large)
-                    .or_else(|| nonempty(image.large))
-                    .or_else(|| nonempty(image.medium))
-            })
-            .map(ImageType::ImageUrl)
-            .unwrap_or(ImageType::Missing);
+        let image = media.cover_image.and_then(|image| {
+            nonempty(image.extra_large)
+                .or_else(|| nonempty(image.large))
+                .or_else(|| nonempty(image.medium))
+        });
         let media_type = match media.media_type {
             Some(MediaType::Anime) => Some(MediaKind::Anime),
             Some(MediaType::Manga) => Some(MediaKind::Manga),
@@ -162,7 +158,7 @@ impl From<Media> for AnimePage {
                 Some(MediaStatus::Cancelled) => Some(Status::Cancelled),
                 _ => None,
             },
-            banner: nonempty(media.banner_image).map(ImageType::ImageUrl),
+            banner: nonempty(media.banner_image),
             season: match media.season {
                 Some(MediaSeason::Winter) => Some(Season::Winter),
                 Some(MediaSeason::Spring) => Some(Season::Spring),
