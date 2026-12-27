@@ -16,7 +16,8 @@ use zanui::backend::{
 };
 
 use super::{
-    Context, FIELD_WIDTH, Range, action, button, divider, row, setting_row, slider, summary,
+    Context, FIELD_WIDTH, Range, action, button, divider, number_and_unit, row, setting_row,
+    slider, summary,
 };
 use crate::yoru_frontend::{catalog::styled_text_block, i18n::tr, modal, theme};
 
@@ -36,6 +37,20 @@ fn describe(gib: f64) -> String {
         let text = format!("{gib:.2}");
         format!("{} GiB", text.trim_end_matches('0').trim_end_matches('.'))
     }
+}
+
+fn parse(text: &str) -> Option<f64> {
+    if text.trim().to_lowercase() == tr("cache_size_infinite").to_lowercase() {
+        return Some(INFINITE_CACHE_SIZE_GIB);
+    }
+    let (number, unit) = number_and_unit(text)?;
+    let gib = match unit.as_str() {
+        "" | "g" | "gb" | "gib" => number,
+        "m" | "mb" | "mib" => number / 1024.0,
+        _ => return None,
+    };
+    // As many digits as `describe` shows.
+    Some(normalize_cache_size_gib((gib * 100.0).round() / 100.0))
 }
 
 fn small(ui: &mut Ui, text: &str) {
@@ -163,6 +178,7 @@ impl Section {
                             normalize_cache_size_gib((gib / 0.25).round() * 0.25)
                         },
                         describe,
+                        parse: Some(parse),
                         default: DEFAULT_CACHE_SIZE_GIB as f64,
                     },
                     self.draft.get(),
@@ -420,6 +436,27 @@ fn show_usage(ui: &mut Ui, usage: Usage) {
                     frame.geometry.set_px((total * fraction).max(1.0), 4.0);
                 }
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_cache_limits_are_read_and_limited() {
+        for (text, gib) in [
+            ("7", Some(7.0)),
+            ("1,5 GiB", Some(1.5)),
+            ("512 MiB", Some(0.5)),
+            ("0", Some(MIN_CACHE_SIZE_GIB)),
+            ("500", Some(INFINITE_CACHE_SIZE_GIB)),
+            (tr("cache_size_infinite"), Some(INFINITE_CACHE_SIZE_GIB)),
+            ("", None),
+            ("lots", None),
+        ] {
+            assert_eq!(parse(text), gib, "{text}");
         }
     }
 }

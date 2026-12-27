@@ -499,6 +499,7 @@ fn mount_panes(
                                             .clamp(SCALE_MIN, SCALE_MAX)
                                     },
                                     describe: |scale| format!("{scale:.2}×"),
+                                    parse: None,
                                     default: 1.0,
                                 },
                                 initial.interface_scale,
@@ -1199,6 +1200,7 @@ const SCALE_STEP: f32 = 0.05;
 // Dragging only previews the value. It is applied and saved once the slider rests.
 const SETTLE: Duration = Duration::from_millis(350);
 const SLIDER_VALUE: f32 = 58.0;
+const SLIDER_INPUT: f32 = 88.0;
 const SLIDER_RESET: f32 = 58.0;
 
 /// How a setting maps to the 0 to 1 of its slider.
@@ -1207,6 +1209,8 @@ struct Range<T> {
     fraction: fn(T) -> f32,
     value: fn(f32) -> T,
     describe: fn(T) -> String,
+    /// Reads a typed value. Without it, the value is only a label.
+    parse: Option<fn(&str) -> Option<T>>,
     default: T,
 }
 
@@ -1219,25 +1223,39 @@ fn slider<T: Copy + 'static>(
     preview: impl Fn(&mut Ui, T) + 'static,
 ) -> Rc<Cell<T>> {
     let committed = Rc::new(Cell::new(initial));
+    let current = Rc::new(Cell::new(initial));
     let generation = Rc::new(Cell::new(0u64));
-    ui.stack(
+    let preview = Rc::new(preview);
+    let (mut typed, mut track) = (None, None);
+    let row = ui.stack(
         StackLayout::horizontal(Size::Fill, Size::Auto)
             .gap(8.0)
             .align(Align::Center),
         |ui| {
-            let value = theme::text(&(range.describe)(initial))
-                .font_size(13.0)
-                .width(Size::Px(SLIDER_VALUE))
-                .selectable(false)
-                .build(ui);
-            let settled = committed.clone();
+            let text = (range.describe)(initial);
+            let (value, width) = if range.parse.is_some() {
+                let field = theme::input(SLIDER_INPUT).build(ui);
+                field.set_text(ui, &text);
+                typed = Some(field.clone());
+                (Value::Field(field), SLIDER_INPUT)
+            } else {
+                let label = theme::text(&text)
+                    .font_size(13.0)
+                    .width(Size::Px(SLIDER_VALUE))
+                    .selectable(false)
+                    .build(ui);
+                (Value::Label(label), SLIDER_VALUE)
+            };
+            let (settled, current) = (committed.clone(), current.clone());
+            let (preview, generation) = (preview.clone(), generation.clone());
             let change = Rc::new(move |ui: &mut Ui, next: T| {
-                Text::set_text(ui, value, &(range.describe)(next));
+                value.set(ui, &(range.describe)(next));
+                current.set(next);
                 preview(ui, next);
                 let ticket = generation.get() + 1;
                 generation.set(ticket);
                 let (settled, generation) = (settled.clone(), generation.clone());
-                ui.after(value, SETTLE, move |_, _| {
+                ui.after(value.node(), SETTLE, move |_, _| {
                     if generation.get() == ticket {
                         settled.set(next);
                     }
@@ -1246,7 +1264,7 @@ fn slider<T: Copy + 'static>(
             let drag = change.clone();
             // The width given to a slider is its track; the whole is a knob wider.
             let knob = SliderStyle::default().knob_size;
-            let slider = Slider::new(FIELD_WIDTH - SLIDER_VALUE - SLIDER_RESET - 16.0 - knob)
+            let slider = Slider::new(FIELD_WIDTH - width - SLIDER_RESET - 16.0 - knob)
                 .value((range.fraction)(initial).clamp(0.0, 1.0))
                 .style(SliderStyle {
                     track: theme::border().lerp(theme::muted(), 0.25),
@@ -1256,13 +1274,92 @@ fn slider<T: Copy + 'static>(
                 })
                 .on_change(move |ui, position| drag(ui, (range.value)(position)))
                 .build(ui);
+            track = Some(slider.clone());
             action(ui, tr("reset"), SLIDER_RESET, move |ui| {
                 slider.set_value(ui, (range.fraction)(range.default).clamp(0.0, 1.0));
                 change(ui, range.default);
             });
         },
     );
+    if let (Some(parse), Some(field), Some(slider)) = (range.parse, typed, track) {
+        let show = preview.clone();
+        field.set_on_change(move |ui, text| {
+            if let Some(next) = parse(text) {
+                show(ui, next);
+            }
+        });
+        let settled = committed.clone();
+        let input = field.clone();
+        // Takes what was typed, or puts the value back if it can't be read.
+        let accept = Rc::new(move |ui: &mut Ui| {
+            let text = input.text();
+            // The text is rounded, so without an edit the value has to stay as it is.
+            if text != (range.describe)(current.get())
+                && let Some(next) = parse(&text)
+            {
+                current.set(next);
+                // A slider that was still settling must not undo this.
+                generation.set(generation.get() + 1);
+                settled.set(next);
+                slider.set_value(ui, (range.fraction)(next).clamp(0.0, 1.0));
+            }
+            input.set_text(ui, &(range.describe)(current.get()));
+            preview(ui, current.get());
+        });
+        let submit = accept.clone();
+        field.set_on_submit(move |ui, _| submit(ui));
+        let mut editing = false;
+        ui.on_update(row, move |ui, _| {
+            let focused = ui.focused() == Some(field.root);
+            if std::mem::replace(&mut editing, focused) && !focused {
+                accept(ui);
+            }
+        });
+    }
     committed
+}
+
+/// Shows the value of a slider.
+#[derive(Clone)]
+enum Value {
+    Label(NodeId),
+    Field(yoru::widgets::TextInputHandle),
+}
+
+impl Value {
+    fn node(&self) -> NodeId {
+        match self {
+            Self::Label(label) => *label,
+            Self::Field(field) => field.root,
+        }
+    }
+
+    fn set(&self, ui: &mut Ui, text: &str) {
+        match self {
+            Self::Label(label) => Text::set_text(ui, *label, text),
+            Self::Field(field) => field.set_text(ui, text),
+        }
+    }
+}
+
+/// Splits "1,5 GiB" into 1.5 and "gib".
+fn number_and_unit(text: &str) -> Option<(f64, String)> {
+    let text = text.trim().to_lowercase().replace(',', ".");
+    let end = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let number = text[..end].parse().ok()?;
+    Some((number, text[end..].trim().to_owned()))
+}
+
+fn parse_request_interval(text: &str) -> Option<u64> {
+    let (number, unit) = number_and_unit(text)?;
+    let ms = match unit.as_str() {
+        "" | "ms" => number,
+        "s" => number * 1000.0,
+        _ => return None,
+    };
+    Some(ms.min(f64::from(max_request_interval())).round() as u64)
 }
 
 const REQUEST_STEP: f32 = 50.0;
@@ -1291,6 +1388,7 @@ fn request_spacing(ui: &mut Ui, initial: u64) -> Rc<Cell<u64>> {
                         ((raw / REQUEST_STEP).round() * REQUEST_STEP) as u64
                     },
                     describe: |ms| format!("{ms} ms"),
+                    parse: Some(parse_request_interval),
                     default: DEFAULT_REQUEST_INTERVAL.as_millis() as u64,
                 },
                 initial,
@@ -1658,6 +1756,22 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_request_intervals_are_read_and_limited() {
+        for (text, ms) in [
+            ("725", Some(725)),
+            (" 725 MS ", Some(725)),
+            ("1,5 s", Some(1500)),
+            ("0", Some(0)),
+            ("99999", Some(10_000)),
+            ("", None),
+            ("-5", None),
+            ("5 min", None),
+        ] {
+            assert_eq!(parse_request_interval(text), ms, "{text}");
+        }
+    }
 
     #[test]
     fn interface_language_and_title_language_are_independent() {
