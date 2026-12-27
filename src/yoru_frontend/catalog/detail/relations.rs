@@ -16,7 +16,7 @@ use zanui::backend::{
 use super::super::{cards, format_name, home, kind_name, media_id, poster, title};
 use super::{Context, PageTarget, Update, detail_hero, replace, section_note, slot};
 use crate::yoru_frontend::{
-    failure,
+    cancel, failure,
     i18n::tr,
     jumps::{Anchor, Jump},
     skeleton::Skeleton,
@@ -107,6 +107,8 @@ impl Relations {
                             row.busy = false;
                             match result {
                                 Ok(data) => row.data = Some(data),
+                                // What was saved is still there.
+                                Err(error) if cancel::is(&error) && row.data.is_some() => (),
                                 Err(error) => row.error = Some(error),
                             }
                         }

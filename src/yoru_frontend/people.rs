@@ -1,5 +1,6 @@
 //! Native character and studio discovery backed by AniList's shared catalog cache.
 
+use crate::yoru_frontend::cancel;
 use crate::yoru_frontend::theme;
 use std::{
     cell::{Cell, RefCell},
@@ -383,7 +384,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
             let feed = browser.feed.clone();
             cx.refresh_action(
                 ui,
-                move || feed.borrow().busy,
+                move || super::Work::loading(feed.borrow().busy),
                 move |ui| browser.refresh(ui),
             );
         });
@@ -625,6 +626,7 @@ impl Browser {
             self.detail_header(ui, None);
             self.show_head(ui, !matches!(request, Request::Character(_)));
         }
+        let mut stop = cancel::PAGE.listen();
         let (favorites, include_adult) = self.fetch_args(&request);
         let scope = self.screen(ui, |ui| {
             if matches!(&request, Request::Character(_)) {
@@ -649,9 +651,12 @@ impl Browser {
             move |parts| async move {
                 let on_part = |data| parts.show(data);
                 let fetch = pending.fetch(kind, favorites, include_adult, false, on_part);
-                tokio::time::timeout(REQUEST_TIMEOUT, fetch)
-                    .await
-                    .map_err(|_| tr("anilist_took_too_long").to_owned())?
+                stop.guard(async {
+                    tokio::time::timeout(REQUEST_TIMEOUT, fetch)
+                        .await
+                        .map_err(|_| tr("anilist_took_too_long").to_owned())?
+                })
+                .await
             },
             move |ui, update| {
                 let (result, more) = match update {
@@ -711,6 +716,7 @@ impl Browser {
         let is_list = detail.is_none();
         let request = detail.unwrap_or_else(|| Request::List(self.listing.borrow().clone()));
         self.feed.borrow_mut().busy = true;
+        let mut stop = cancel::PAGE.listen();
         let (favorites, include_adult) = self.fetch_args(&request);
         let kind = self.kind;
         let browser = self.clone();
@@ -719,15 +725,21 @@ impl Browser {
             scope,
             async move {
                 let fetch = request.fetch(kind, favorites, include_adult, true, |_| ());
-                tokio::time::timeout(REQUEST_TIMEOUT, fetch)
-                    .await
-                    .map_err(|_| tr("anilist_took_too_long").to_owned())?
+                stop.guard(async {
+                    tokio::time::timeout(REQUEST_TIMEOUT, fetch)
+                        .await
+                        .map_err(|_| tr("anilist_took_too_long").to_owned())?
+                })
+                .await
             },
             move |ui, result| {
                 let data = match result {
                     Ok(data) => data,
                     Err(error) => {
                         browser.feed.borrow_mut().busy = false;
+                        if cancel::is(&error) {
+                            return;
+                        }
                         let title = tr("detail_refresh_failed");
                         let reason = failure::reason(&error);
                         browser.cx.notifications.push(ui, title, reason);

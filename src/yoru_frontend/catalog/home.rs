@@ -1,4 +1,5 @@
 use crate::yoru_frontend::i18n::tr;
+use crate::yoru_frontend::{Work, cancel};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -188,6 +189,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
             let mut spotlight = None;
             let mut activity = None;
             let mut recommendations = None;
+            let mut calendar = None;
             let mut shelves = Vec::new();
             let mut above = None;
             for section in layout.visible() {
@@ -233,7 +235,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                     HomeSection::Calendar => {
                         sections.mark(ui, &cx, Jump::AiringCalendar);
                         let anchor = sections.next();
-                        sections.track(mount_calendar(ui, &cx, scroll.root, anchor));
+                        let month = mount_calendar(ui, &cx, scroll.root, anchor);
+                        calendar = Some(sections.track(month));
                     }
                 }
             }
@@ -274,7 +277,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                 .collect::<Vec<_>>();
             cx.refresh_action(
                 ui,
-                move || loading.iter().any(|busy| busy.get()),
+                move || Work::loading(loading.iter().any(|busy| busy.get())),
                 move |ui| {
                     if let Some(reload) = &reload_library {
                         reload(ui);
@@ -284,6 +287,9 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                     }
                     if let Some(feed) = &own_feed {
                         feed.load(ui, true);
+                    }
+                    if let Some(calendar) = calendar {
+                        failure::retry_all(ui, calendar);
                     }
                 },
             );
@@ -443,6 +449,7 @@ impl SpotlightFeed {
                         feed.busy.set(false);
                         match result {
                             Ok(page) => page,
+                            Err(error) if cancel::is(&error) => return,
                             Err(error) => {
                                 feed.spotlight.cx.notifications.push_event(
                                     ui,
@@ -611,12 +618,18 @@ impl Shelf {
                 }
                 Update::Finished(Err(error)) => {
                     shelf.busy.set(false);
-                    shelf.cx.notifications.push_event(
-                        ui,
-                        crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
-                        "AniList",
-                        failure::reason(&error),
-                    );
+                    let cancelled = cancel::is(&error);
+                    if cancelled && shelf.loaded_at.get().is_some() {
+                        return;
+                    }
+                    if !cancelled {
+                        shelf.cx.notifications.push_event(
+                            ui,
+                            crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
+                            "AniList",
+                            failure::reason(&error),
+                        );
+                    }
                     if shelf.loaded_at.get().is_none() {
                         shelf.rail.viewport.clear(ui);
                         shelf.rail.set_height(ui, 0.0);

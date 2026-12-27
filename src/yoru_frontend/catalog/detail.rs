@@ -1,3 +1,4 @@
+use crate::yoru_frontend::{Work, cancel};
 use crate::yoru_frontend::{
     failure,
     i18n::tr,
@@ -69,7 +70,14 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32) {
         };
         detail.load(ui, false);
         let loading = detail.loading.clone();
-        cx.refresh_action(ui, move || loading.get(), move |ui| detail.load(ui, true));
+        cx.refresh_action(
+            ui,
+            move || Work::loading(loading.get()),
+            move |ui| {
+                failure::retry_all(ui, detail.related);
+                detail.load(ui, true);
+            },
+        );
     });
 }
 
@@ -122,6 +130,10 @@ impl Detail {
                     }
                     Update::Finished(Err(error)) => {
                         view.loading.set(false);
+                        if cancel::is(&error) && view.rendered.get().is_some() {
+                            ui.clear_children(view.notice);
+                            return;
+                        }
                         replace(ui, view.notice, |ui| {
                             let retry = view.clone();
                             let retry = move |ui: &mut Ui| retry.load(ui, force);

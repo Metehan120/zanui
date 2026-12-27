@@ -1,3 +1,4 @@
+use crate::yoru_frontend::cancel;
 use crate::yoru_frontend::i18n::tr;
 use std::{
     cell::RefCell,
@@ -215,6 +216,7 @@ impl Picks {
                         view.install(ui, picks);
                     }
                     replace(ui, view.status, |ui| match (&error, empty) {
+                        (Some(error), false) if cancel::is(error) => (),
                         (Some(error), empty) => {
                             let what = if empty {
                                 tr("picks_load_failed")

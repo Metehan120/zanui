@@ -1,3 +1,4 @@
+use crate::yoru_frontend::Work;
 use crate::yoru_frontend::theme;
 pub(in crate::yoru_frontend) mod card;
 mod collection;
@@ -113,7 +114,16 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, head: NodeId, area: ScrollAreaHan
     if shelf == Shelf::Catalog {
         mount_sync(ui, &screen);
     }
-    cx.refresh_action(ui, move || loading.get(), move |ui| screen.load(ui));
+    let work = move || {
+        if loading.get() {
+            Work::Busy
+        } else if shelf == Shelf::Catalog {
+            super::sync::work()
+        } else {
+            Work::Idle
+        }
+    };
+    cx.refresh_action(ui, work, move |ui| screen.load(ui));
 }
 
 /// A "Sync" button with a menu of one-shot variants beside Refresh, as in the old GUI.

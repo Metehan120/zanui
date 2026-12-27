@@ -1,3 +1,4 @@
+use crate::yoru_frontend::cancel;
 use crate::yoru_frontend::i18n::tr;
 use std::{
     cell::{Cell, RefCell},
@@ -47,6 +48,7 @@ struct Feed {
 
 struct PagePreview {
     fetched_at: u64,
+    has_next: bool,
     cards: Vec<(usize, NodeId)>,
 }
 
@@ -142,6 +144,7 @@ impl Feed {
                     let cards = feed.append(ui, &data);
                     *feed.preview.borrow_mut() = Some(PagePreview {
                         fetched_at: data.fetched_at,
+                        has_next: data.has_next_page,
                         cards,
                     });
                     feed.summary(ui, data.has_next_page);
@@ -165,6 +168,14 @@ impl Feed {
                 }
                 Update::Finished(Err(error)) => {
                     feed.first_load.set(false);
+                    if cancel::is(&error) {
+                        // What was saved is as good as loaded then.
+                        let saved = feed.preview.borrow_mut().take();
+                        if let Some(saved) = saved {
+                            feed.finish(ui, page, saved.has_next);
+                            return;
+                        }
+                    }
                     if feed.preview.borrow().is_some() {
                         feed.cx.notifications.push_event(
                             ui,

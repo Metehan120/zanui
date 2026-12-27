@@ -1,3 +1,4 @@
+use crate::yoru_frontend::cancel;
 use crate::yoru_frontend::i18n::tr;
 use crate::yoru_frontend::theme;
 use std::{future::Future, time::Duration};
@@ -202,6 +203,7 @@ fn cache_then_parts<T, F>(
     F: Future<Output = Result<T, String>> + Send + 'static,
 {
     let context = cx.clone();
+    let mut stop = cancel::PAGE.listen();
     cx.task(ui, scope, cached, move |ui, preview| {
         if let Some(preview) = preview {
             apply(ui, Update::Preview(preview));
@@ -209,9 +211,12 @@ fn cache_then_parts<T, F>(
         let fetch = move |parts| {
             let fetch = fetch(parts);
             async move {
-                tokio::time::timeout(Duration::from_secs(40), fetch)
-                    .await
-                    .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+                stop.guard(async {
+                    tokio::time::timeout(Duration::from_secs(40), fetch)
+                        .await
+                        .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+                })
+                .await
             }
         };
         parts::load(ui, &context, scope, fetch, apply);
@@ -228,6 +233,7 @@ fn load_with_preview<T: Send + 'static>(
     mut apply: impl FnMut(&mut Ui, Update<T>) + 'static,
 ) {
     let context = cx.clone();
+    let mut stop = cancel::PAGE.listen();
     cx.task(ui, scope, cached, move |ui, preview| {
         if let Some(preview) = preview {
             if is_final(&preview) {
@@ -240,9 +246,12 @@ fn load_with_preview<T: Send + 'static>(
             ui,
             scope,
             async move {
-                tokio::time::timeout(Duration::from_secs(40), fetch)
-                    .await
-                    .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+                stop.guard(async {
+                    tokio::time::timeout(Duration::from_secs(40), fetch)
+                        .await
+                        .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+                })
+                .await
             },
             move |ui, result| apply(ui, Update::Finished(result)),
         );

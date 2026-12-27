@@ -1,4 +1,5 @@
 use super::super::{ACCOUNT_IO, LIBRARY_IO, Queue, completed, sync::Progress};
+use crate::yoru_frontend::cancel::Listener;
 use crate::yoru_frontend::i18n::tr;
 use std::{
     collections::BTreeMap,
@@ -233,6 +234,7 @@ pub(super) async fn sync(
     owner: u32,
     push: bool,
     restore: Removed,
+    stop: &mut Listener,
     progress: impl Fn(Progress),
 ) -> Result<usize, String> {
     let client = session().identity(owner)?.client;
@@ -248,7 +250,11 @@ pub(super) async fn sync(
     .await?;
 
     progress(Progress::Verifying);
-    request(client.verify_owner(owner), tr("acct_verify_failed_refresh")).await?;
+    stop.guard(request(
+        client.verify_owner(owner),
+        tr("acct_verify_failed_refresh"),
+    ))
+    .await?;
     let total = pending.len();
     for (index, (id, revision)) in pending.into_iter().enumerate() {
         progress(Progress::Uploading {
@@ -262,7 +268,9 @@ pub(super) async fn sync(
         })
         .await?;
         let Some(entry) = entry else { continue };
-        request(client.save_entry(&entry), tr("acct_upload_failed")).await?;
+        // Cancelled halfway, the edit stays pending and is sent again next time.
+        stop.guard(request(client.save_entry(&entry), tr("acct_upload_failed")))
+            .await?;
         catalog(owner, move |library| {
             let unchanged = pending_at(library, id, revision).is_some();
             if unchanged {
@@ -274,8 +282,11 @@ pub(super) async fn sync(
     }
 
     progress(Progress::Pulling);
-    let remote = request(client.list(owner), tr("acct_pull_failed")).await?;
+    let remote = stop
+        .guard(request(client.list(owner), tr("acct_pull_failed")))
+        .await?;
     let count = remote.len();
+    stop.check()?;
     progress(Progress::Merging);
     catalog(owner, move |library| {
         // Merge only a completed pull, into the current catalog. The backend

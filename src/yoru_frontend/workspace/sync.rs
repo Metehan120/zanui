@@ -1,7 +1,7 @@
 //! App-lifetime scheduling for the same operation used by Account's Sync and Pull.
 
 use super::{Context, LIBRARY_IO, account, completed};
-use crate::yoru_frontend::{chrome, i18n::tr};
+use crate::yoru_frontend::{Work, cancel, chrome, i18n::tr};
 use std::{
     sync::{LazyLock, Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -44,6 +44,7 @@ impl Progress {
 enum Event {
     Started { push: bool },
     Finished { success: bool, detail: String },
+    Cancelled { title: String, push: bool },
     ProfileChanged { signed_out: bool },
 }
 
@@ -207,6 +208,16 @@ pub(in crate::yoru_frontend) fn start(ui: &mut Ui, cx: &Context) {
                 }),
                 detail,
             ),
+            Event::Cancelled { title, push } => context.notifications.push_as(
+                ui,
+                crate::yoru_frontend::notifications::Kind::Sync,
+                &title,
+                tr(if push {
+                    "sync_cancelled_push"
+                } else {
+                    "sync_cancelled_pull"
+                }),
+            ),
             Event::ProfileChanged { signed_out } => {
                 if signed_out {
                     context.notifications.clear(ui);
@@ -262,6 +273,16 @@ pub(super) fn progress(owner: u32) -> Option<Progress> {
         .map(|(_, progress)| progress)
 }
 
+/// Whether a sync or pull is running, for the Refresh button.
+pub(super) fn work() -> Work {
+    match schedule().progress {
+        None => Work::Idle,
+        // The library is being saved. That takes a moment and must not stop halfway.
+        Some((_, Progress::Merging)) => Work::Busy,
+        Some(_) => Work::Cancellable(&cancel::SYNC),
+    }
+}
+
 fn advance(owner: u32, progress: Progress) {
     let mut state = schedule();
     state.progress = Some((owner, progress));
@@ -275,10 +296,6 @@ pub(super) async fn manual(
     push: bool,
     restore: account::Removed,
 ) -> Result<usize, String> {
-    let cooldown = schedule().not_before;
-    if let Some(at) = cooldown {
-        time::sleep_until(at.into()).await;
-    }
     let result = perform(owner, push, restore, false).await;
     WAKE.notify_one();
     result
@@ -355,10 +372,27 @@ async fn perform(
     restore: account::Removed,
     automatic: bool,
 ) -> Result<usize, String> {
+    let mut stop = cancel::SYNC.listen();
     advance(owner, Progress::Preparing);
     schedule().event(Event::Started { push });
-    let result =
-        account::sync_lists(owner, push, restore, |progress| advance(owner, progress)).await;
+    let cooldown = schedule().not_before;
+    let ready = stop
+        .guard(async {
+            if let Some(at) = cooldown {
+                time::sleep_until(at.into()).await;
+            }
+            Ok(())
+        })
+        .await;
+    let result = match ready {
+        Ok(()) => {
+            account::sync_lists(owner, push, restore, &mut stop, |progress| {
+                advance(owner, progress)
+            })
+            .await
+        }
+        Err(error) => Err(error),
+    };
     schedule().finished(Instant::now());
     report(push, automatic, &result);
     result
@@ -371,7 +405,9 @@ fn report(push: bool, automatic: bool, result: &Result<usize, String>) {
         (false, true) => tr("sync"),
         (false, false) => tr("pull"),
     };
+    let cancelled = result.as_ref().is_err_and(|error| cancel::is(error));
     let message = match result {
+        Err(_) if cancelled => tr("sync_report_cancelled").replace("{action}", action),
         Ok(count) => tr("sync_report_complete")
             .replace("{action}", action)
             .replace("{count}", &count.to_string()),
@@ -389,9 +425,16 @@ fn report(push: bool, automatic: bool, result: &Result<usize, String>) {
     if automatic {
         state.result = Some(message.clone());
     }
-    state.event(Event::Finished {
-        success: result.is_ok(),
-        detail: message,
+    state.event(if cancelled {
+        Event::Cancelled {
+            title: message,
+            push,
+        }
+    } else {
+        Event::Finished {
+            success: result.is_ok(),
+            detail: message,
+        }
     });
 }
 

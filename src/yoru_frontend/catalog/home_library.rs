@@ -1,3 +1,4 @@
+use crate::yoru_frontend::cancel;
 use crate::yoru_frontend::i18n::{fill as fill_template, tr};
 use std::{cell::RefCell, cmp::Reverse, collections::BTreeMap, rc::Rc, time::Duration};
 
@@ -208,7 +209,8 @@ pub(super) fn mount(
                             Update::Preview(items) => Some(items),
                             Update::Finished(result) => {
                                 state.loading = false;
-                                state.ranking_error = result.is_err();
+                                state.ranking_error =
+                                    result.as_ref().is_err_and(|error| !cancel::is(error));
                                 result.ok()
                             }
                         };

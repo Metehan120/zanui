@@ -1,9 +1,9 @@
 //! What to show when something doesn't load: what is missing, why in plain words, and a way to try again.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use yoru::{
-    Ui,
+    NodeId, Ui,
     layout::{Align, Padding, StackLayout},
     utils::{Icon, Size, TextAlign},
     widgets::{ButtonStyle, Panel},
@@ -162,7 +162,40 @@ fn line(ui: &mut Ui, text: &str, strong: bool) {
 
 /// The button for `page` and `note`; it stands out where it is the only thing to do.
 pub(super) fn retry(ui: &mut Ui, emphasis: bool, f: impl FnMut(&mut Ui) + 'static) {
-    detail_action(ui, tr("retry"), Icon::RotateCcw, emphasis, true).set_on_click(ui, f);
+    let button = detail_action(ui, tr("retry"), Icon::RotateCcw, emphasis, true);
+    let again: Again = Rc::new(RefCell::new(f));
+    let click = Rc::clone(&again);
+    button.set_on_click(ui, move |ui| (click.borrow_mut())(ui));
+    RETRIES.with_borrow_mut(|retries| {
+        retries.retain(|(button, _)| ui.root_of(*button).is_some());
+        retries.push((button.root, again));
+    });
+}
+
+type Again = Rc<RefCell<dyn FnMut(&mut Ui)>>;
+
+thread_local! {
+    static RETRIES: RefCell<Vec<(NodeId, Again)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Presses every Retry button inside `area`, for a refresh that doesn't load that part again.
+pub(super) fn retry_all(ui: &mut Ui, area: NodeId) {
+    let mut inside = vec![area];
+    let mut next = 0;
+    while let Some(&node) = inside.get(next) {
+        inside.extend_from_slice(ui.children(node));
+        next += 1;
+    }
+    let failed: Vec<_> = RETRIES.with_borrow(|retries| {
+        let here = retries.iter().filter(|(button, _)| inside.contains(button));
+        here.cloned().collect()
+    });
+    for (button, again) in failed {
+        // An earlier one may have replaced it.
+        if ui.root_of(button).is_some() {
+            (again.borrow_mut())(ui);
+        }
+    }
 }
 
 #[cfg(test)]

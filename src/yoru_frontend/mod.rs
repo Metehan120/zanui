@@ -4,6 +4,7 @@ mod app_icon;
 mod artwork;
 mod artwork_accent;
 mod calendar;
+mod cancel;
 mod catalog;
 mod chrome;
 mod controls;
@@ -132,15 +133,41 @@ struct Context {
     clips: Vec<NodeId>,
 }
 
+/// What a page is doing, for its Refresh button.
+#[derive(Clone, Copy)]
+enum Work {
+    Idle,
+    /// Too short to cancel, or not safe to.
+    Busy,
+    Cancellable(&'static cancel::Cancel),
+}
+
+impl Work {
+    /// For a page that only waits for AniList.
+    fn loading(loading: bool) -> Self {
+        if loading {
+            Self::Cancellable(&cancel::PAGE)
+        } else {
+            Self::Idle
+        }
+    }
+}
+
 struct Refresh {
-    busy: Box<dyn Fn() -> bool>,
+    work: Box<dyn Fn() -> Work>,
     callback: RefCell<Box<dyn FnMut(&mut Ui)>>,
 }
 
 impl Refresh {
     fn invoke(&self, ui: &mut Ui) {
-        if !(self.busy)() {
+        if matches!((self.work)(), Work::Idle) {
             self.callback.borrow_mut()(ui);
+        }
+    }
+
+    fn cancel(&self) {
+        if let Work::Cancellable(cancel) = (self.work)() {
+            cancel.stop();
         }
     }
 }
@@ -304,12 +331,12 @@ impl Context {
     fn refresh_action(
         &self,
         ui: &mut Ui,
-        busy: impl Fn() -> bool + 'static,
+        work: impl Fn() -> Work + 'static,
         callback: impl FnMut(&mut Ui) + 'static,
     ) {
         let mut nav = self.navigation.borrow_mut();
         let refresh: Rc<Refresh> = Rc::new(Refresh {
-            busy: Box::new(busy),
+            work: Box::new(work),
             callback: RefCell::new(Box::new(callback)),
         });
         nav.refresh = Some(Rc::downgrade(&refresh));
