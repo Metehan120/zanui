@@ -13,7 +13,7 @@ const words = {
     'Appearance settings, with theme, accent color and font': 'Görünüm ayarları: tema, vurgu rengi ve yazı tipi',
     'Screenshot at full size': 'Tam boyutlu ekran görüntüsü',
     Close: 'Kapat', Copy: 'Kopyala', Copied: 'Kopyalandı', 'Couldn’t copy': 'Kopyalanamadı',
-    'Your own color': 'Kendi renginiz',
+    'Your own color': 'Kendi rengin',
     Mint: 'Nane yeşili', Blue: 'Mavi', Purple: 'Mor', Pink: 'Pembe', Red: 'Kırmızı', Orange: 'Turuncu', Yellow: 'Sarı', Green: 'Yeşil',
   },
   ja: {
