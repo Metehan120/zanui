@@ -26,7 +26,8 @@ ENV PATH="/root/.cargo/bin:$PATH"
 EOF
     mkdir -p target/container target/bundle
     # Compiled files are kept apart, as those of another system don't mix with these.
-    podman run --rm --security-opt label=disable \
+    # --init makes Ctrl+C stop it.
+    podman run --rm --init --security-opt label=disable \
         -v "$root:/src" -w /src \
         -v zanui-build-registry:/root/.cargo/registry \
         -e CARGO_TARGET_DIR=/src/target/container \
