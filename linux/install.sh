@@ -1,11 +1,18 @@
 #!/bin/sh
 # Installs ZanUI for the current user, with its icon and an entry in the app menu.
-# Usage: linux/install.sh [path to the zanui binary]
+# Works from the release archive and from the source code.
+# Usage: install.sh [path to the zanui binary]
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-binary=${1:-"$here/../target/release/zanui"}
-icons="$here/../docs/icons"
+if [ -d "$here/icons" ]; then
+    binary="$here/zanui"
+    icons="$here/icons"
+else
+    binary="$here/../target/release/zanui"
+    icons="$here/../docs/icons"
+fi
+binary=${1:-"$binary"}
 data=${XDG_DATA_HOME:-"$HOME/.local/share"}
 bin="$HOME/.local/bin"
 

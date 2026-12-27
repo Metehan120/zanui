@@ -18,6 +18,14 @@ Cargo builds for `x86_64` use the `x86-64-v3` baseline by default. The resulting
 
 **Windows:** The build puts `docs/icons/zanui.ico` in the `.exe`. This needs a resource compiler: `rc.exe` from the Windows SDK for MSVC builds, or `windres` from MinGW-w64 for GNU builds, including those made on Linux.
 
+## Linux release archive
+
+```sh
+linux/bundle.sh
+```
+
+This makes a release build and packs it as `target/bundle/zanui-linux-x86-64.tar.gz`, with `install.sh`, `uninstall.sh`, the icons, the app menu entry and the licenses. Options are passed on to `cargo build`. At the end it shows the oldest glibc the build runs on. That depends on the system you build on, so use an older distribution to support more of them.
+
 ## Allocator selection
 
 The default build uses `jemalloc`, except on Windows, where it uses the system allocator. Compiling `jemalloc` needs a C compiler and `make`. To use another allocator, disable the default features and enable just one allocator:

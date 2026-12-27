@@ -38,7 +38,7 @@ The checks contact GitHub and zanuiapp.moe. The [privacy policy](https://zanuiap
 ### Look
 
 - Miso the cat is the new logo, and the app has an icon in the window, the taskbar and the Windows `.exe`.
-- On Linux, `linux/install.sh` adds ZanUI to your app menu, and `linux/uninstall.sh` removes it without touching your library.
+- The Linux download has an `install.sh` that adds ZanUI to your app menu, and an `uninstall.sh` that removes it without touching your library.
 
 ### Fixes
 

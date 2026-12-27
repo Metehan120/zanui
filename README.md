@@ -17,7 +17,7 @@ ZanUI is a desktop app for discovering anime and manga, tracking your library, a
 Get ZanUI 2.1 from the [release page](https://github.com/Metehan120/zanui/releases/latest):
 
 - **Windows:** open `zanui-windows-x86-64.exe`. It isn’t signed, so Windows may ask you to confirm.
-- **Linux:** extract `zanui-linux-x86-64.tar.gz` and run the file inside.
+- **Linux:** extract `zanui-linux-x86-64.tar.gz` and run `./zanui`, or run `./install.sh` to add it to your app menu. `./uninstall.sh` removes it again and keeps your library.
 
 Both need a CPU with AVX2 and a graphics driver compatible with `wgpu`.
 

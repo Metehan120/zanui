@@ -1,5 +1,5 @@
 #!/bin/sh
-# Removes what linux/install.sh installed. Your library and settings are kept.
+# Removes what install.sh installed. Your library and settings are kept.
 set -eu
 
 data=${XDG_DATA_HOME:-"$HOME/.local/share"}
