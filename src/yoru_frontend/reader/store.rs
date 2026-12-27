@@ -360,6 +360,26 @@ enum Job {
     Access(Box<dyn FnOnce() + Send>),
 }
 
+impl Job {
+    fn run(self) {
+        match self {
+            Self::Access(work) => work(),
+            Self::Save {
+                media,
+                save,
+                failures,
+                done,
+            } => {
+                let result = write(media, save, &failures);
+                if let Err(error) = &result {
+                    log::warn!("Reader progress/settings: {error}");
+                }
+                let _ = done.send(result);
+            }
+        }
+    }
+}
+
 // Serialize progress, link changes, and resume reads even across route removal.
 // Coalesce progress only after the newest access job, so an intervening read or
 // edit still observes the correct preceding writes.
@@ -429,21 +449,8 @@ fn enqueue(runtime: &Handle, job: Job) {
                         }
                     }
                 };
-                match job {
-                    Job::Access(work) => work(),
-                    Job::Save {
-                        media,
-                        save,
-                        failures,
-                        done,
-                    } => {
-                        let result = write(media, save, &failures);
-                        if let Err(error) = &result {
-                            log::warn!("Reader progress/settings: {error}");
-                        }
-                        let _ = done.send(result);
-                    }
-                }
+                // A panic must not leave `JOBS` looking busy: nothing would be saved again.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()));
             }
         });
     }
@@ -749,6 +756,17 @@ fn evict_position(prefs: &mut Preferences, keep: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_panicking_job_does_not_stop_the_queue() {
+        assert!(
+            ordered::<()>(|| panic!("expected by this test"))
+                .await
+                .is_err()
+        );
+        let next = tokio::time::timeout(std::time::Duration::from_secs(20), ordered(|| Ok(7)));
+        assert_eq!(next.await.expect("the queue stopped"), Ok(7));
+    }
 
     #[test]
     fn legacy_reader_settings_keep_presentation_and_last_chapter() {

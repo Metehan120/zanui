@@ -14,9 +14,7 @@ use zanui::backend::{
 };
 
 use super::super::{cards, format_name, home, kind_name, label, media_id, poster, title};
-use super::{
-    Context, PageTarget, Update, action, cache_first, detail_hero, replace, section_note, slot,
-};
+use super::{Context, PageTarget, Update, action, detail_hero, replace, section_note, slot};
 use crate::yoru_frontend::{
     i18n::tr,
     jumps::{Anchor, Jump},
@@ -92,12 +90,12 @@ impl Relations {
             include_adult: self.include_adult,
         };
         let view = self.clone();
-        cache_first(
+        crate::yoru_frontend::catalog::cache_first(
             ui,
             &self.cx,
             self.requests[index],
-            request.clone().cached(1),
-            request.fetch(1, false),
+            request.clone().cached(1, Vec::new()),
+            request.fetch(1, false, Vec::new()),
             move |ui, update| {
                 {
                     let mut rows = view.rows.borrow_mut();
@@ -251,7 +249,7 @@ fn card(ui: &mut Ui, cx: &Context, page: &AnimePage, kind: usize) {
                 .padding(12.0)
                 .gap(12.0),
             |ui| {
-                let art = poster(ui, cx, &page.image, 72.0, 103.0);
+                let art = poster(ui, cx, page.image.as_deref(), 72.0, 103.0);
                 if let Some(mut frame) = ui.frame_mut(art) {
                     frame.style.radius = yoru::utils::Corners::from(theme::radius(10));
                 }

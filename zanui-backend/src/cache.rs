@@ -43,14 +43,6 @@ impl ID {
     }
 }
 
-#[derive(Debug, Clone, Default, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
-pub enum ImageType {
-    #[default]
-    Missing,
-    CachedImage(String),
-    ImageUrl(String),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
 pub enum Status {
     Ended,
@@ -116,7 +108,8 @@ pub struct AnimePage {
     pub title: String,
     pub id: usize,
     pub url: String,
-    pub image: ImageType,
+    /// The address of the cover. Never empty, like `banner`.
+    pub image: Option<String>,
     pub description: String,
     pub genres: Vec<String>,
     pub title_romaji: Option<String>,
@@ -127,7 +120,7 @@ pub struct AnimePage {
     pub media_type: Option<MediaKind>,
     pub format: Option<Format>,
     pub status: Option<Status>,
-    pub banner: Option<ImageType>,
+    pub banner: Option<String>,
     pub season: Option<Season>,
     pub season_year: Option<i32>,
     pub episodes: Option<i32>,
@@ -321,9 +314,6 @@ impl<'a> Cache<'a> {
         if metadata_generation & 1 != 0 {
             return None;
         }
-        // A blocking read may outlive its request lease. Do not promote over
-        // any admission or clear since lookup began, even in the same generation.
-        let revision = memory.revision();
 
         let record = match memory.get(key, metadata_generation, ttl, allow_stale) {
             Some(record) => record,
@@ -339,7 +329,7 @@ impl<'a> Cache<'a> {
                 {
                     return None;
                 }
-                memory.insert_if_revision(key.to_owned(), record.clone(), revision);
+                memory.insert(key.to_owned(), record.clone());
                 record
             }
         };

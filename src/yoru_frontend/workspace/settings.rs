@@ -5,13 +5,13 @@ use super::{
 };
 use crate::yoru_frontend::{
     CLEAR,
-    catalog::styled_text_block,
+    catalog::{self, styled_text_block},
     chrome,
     controls::{self, Button},
     fonts,
     i18n::{language_name, tr},
     jumps::{self, Jump},
-    modal, motion, policies, sidebar, theme, updates,
+    markdown, modal, motion, policies, sidebar, theme, updates,
 };
 use std::{
     cell::Cell,
@@ -34,7 +34,7 @@ use zanui::backend::{
     settings::{
         Accent, Backdrop, ContinueWatchingSort, CornerStyle, DefaultAddMode, Look,
         MotionPreference, NOTIFICATION_POPUP_SECONDS, Page, PeriodicAction, PosterSize, Settings,
-        SettingsStore, SidebarMode, ThemeMode, TitleLanguage, UiLanguage,
+        SettingsStore, SidebarMode, Spoilers, ThemeMode, TitleLanguage, UiLanguage,
     },
 };
 
@@ -499,6 +499,7 @@ fn mount_panes(
                                             .clamp(SCALE_MIN, SCALE_MAX)
                                     },
                                     describe: |scale| format!("{scale:.2}×"),
+                                    parse: None,
                                     default: 1.0,
                                 },
                                 initial.interface_scale,
@@ -581,12 +582,23 @@ fn mount_panes(
                         initial.look.artwork_accent,
                     );
                     divider(ui);
-                    let credits = switch_row(
+                    let always_merged = initial.look.merge_all_credits;
+                    let all_credits = switch_row(
                         ui,
-                        tr("merge_credits"),
-                        tr("merge_credits_hint"),
-                        !initial.look.separate_credits,
+                        tr("merge_all_credits"),
+                        tr("merge_all_credits_hint"),
+                        always_merged,
                     );
+                    let (by_library, credits) = Dependent::mount(ui, !always_merged, |ui| {
+                        divider(ui);
+                        switch_row(
+                            ui,
+                            tr("merge_credits"),
+                            tr("merge_credits_hint"),
+                            !initial.look.separate_credits,
+                        )
+                    });
+                    all_credits.set_on_change(move |ui, on| by_library.show(ui, !on));
                     divider(ui);
                     let glass = switch_row(
                         ui,
@@ -633,7 +645,15 @@ fn mount_panes(
                         })
                     });
                     (
-                        glass, spotlight, tint, fades, corners, posters, artwork, credits,
+                        glass,
+                        spotlight,
+                        tint,
+                        fades,
+                        corners,
+                        posters,
+                        artwork,
+                        all_credits,
+                        credits,
                     )
                 });
                 let reader = preference_panel(ui, "", tr("reader_full_title"), |ui| {
@@ -700,15 +720,16 @@ fn mount_panes(
                     corners,
                     posters,
                     artwork_accent,
+                    merge_all_credits,
                     merge_credits,
                 ),
                 (custom, palette),
                 (sidebar_mode, start_page, left_off),
                 (backdrop, click_pages, page_number),
             ) = appearance;
-            let (title, sort, add_mode, adult) =
+            let (title, sort, add_mode, adult, marks, spoilers) =
                 pane(ui, &mut nodes, active, Jump::Content, |ui| {
-                    preference_panel(ui, "", "", |ui| {
+                    let (title, marks) = preference_panel(ui, "", tr("content_titles"), |ui| {
                         let title = setting_row(
                             ui,
                             tr("anime_title_language"),
@@ -723,6 +744,15 @@ fn mount_panes(
                             },
                         );
                         divider(ui);
+                        let marks = switch_row(
+                            ui,
+                            tr("library_marks"),
+                            tr("library_marks_hint"),
+                            initial.look.library_marks,
+                        );
+                        (title, marks)
+                    });
+                    let (sort, add_mode) = preference_panel(ui, "", tr("library"), |ui| {
                         let sort = setting_row(ui, tr("set_continue_order"), "", |ui| {
                             dropdown(
                                 ui,
@@ -745,6 +775,19 @@ fn mount_panes(
                                 )
                             },
                         );
+                        (sort, add_mode)
+                    });
+                    let (adult, spoilers) = preference_panel(ui, "", tr("content_hidden"), |ui| {
+                        hidden_genres_row(ui, cx);
+                        divider(ui);
+                        let spoilers = setting_row(ui, tr("spoilers"), tr("spoilers_hint"), |ui| {
+                            dropdown(
+                                ui,
+                                Spoilers::ALL.iter().copied(),
+                                initial.look.spoilers,
+                                spoilers_label,
+                            )
+                        });
                         divider(ui);
                         let adult = switch_row(
                             ui,
@@ -761,8 +804,9 @@ fn mount_panes(
                                 confirm_adult(ui, &context, move |ui| handle.set_on(ui, true));
                             }
                         });
-                        (title, sort, add_mode, adult)
-                    })
+                        (adult, spoilers)
+                    });
+                    (title, sort, add_mode, adult, marks, spoilers)
                 });
             let (request, (sync, periodic)) =
                 pane(ui, &mut nodes, active, Jump::StorageNetwork, |ui| {
@@ -905,6 +949,7 @@ fn mount_panes(
                     &title,
                     &sort,
                     &add_mode,
+                    &spoilers,
                     &periodic,
                     &popup_seconds,
                 ]
@@ -979,6 +1024,7 @@ fn mount_panes(
                         artwork_accent: artwork_accent.is_on(),
                         shelf_fades: shelf_fades.is_on(),
                         separate_credits: !merge_credits.is_on(),
+                        merge_all_credits: merge_all_credits.is_on(),
                         back_to_top: !left_off.is_on(),
                         corners: selected(
                             &corners,
@@ -1007,6 +1053,12 @@ fn mount_panes(
                         ),
                         reader_click_off: !click_pages.is_on(),
                         reader_page_number: page_number.is_on(),
+                        library_marks: marks.is_on(),
+                        spoilers: selected(
+                            &spoilers,
+                            Spoilers::ALL.iter().copied(),
+                            baseline.look.spoilers,
+                        ),
                         ..baseline.look.clone()
                     },
                     ..baseline.clone()
@@ -1155,6 +1207,7 @@ pub(super) fn commit(cx: &Context, before: &Settings, after: &Settings) -> Resul
             set_request_interval(Duration::from_millis(after.request_interval_ms));
         }
         super::sync::configure(&cx.settings.borrow());
+        markdown::set_spoilers(cx.settings.borrow().look.spoilers);
         if before.ui_language != after.ui_language {
             cx.waker.request_redraw();
         }
@@ -1168,6 +1221,7 @@ const SCALE_STEP: f32 = 0.05;
 // Dragging only previews the value. It is applied and saved once the slider rests.
 const SETTLE: Duration = Duration::from_millis(350);
 const SLIDER_VALUE: f32 = 58.0;
+const SLIDER_INPUT: f32 = 88.0;
 const SLIDER_RESET: f32 = 58.0;
 
 /// How a setting maps to the 0 to 1 of its slider.
@@ -1176,6 +1230,8 @@ struct Range<T> {
     fraction: fn(T) -> f32,
     value: fn(f32) -> T,
     describe: fn(T) -> String,
+    /// Reads a typed value. Without it, the value is only a label.
+    parse: Option<fn(&str) -> Option<T>>,
     default: T,
 }
 
@@ -1188,25 +1244,39 @@ fn slider<T: Copy + 'static>(
     preview: impl Fn(&mut Ui, T) + 'static,
 ) -> Rc<Cell<T>> {
     let committed = Rc::new(Cell::new(initial));
+    let current = Rc::new(Cell::new(initial));
     let generation = Rc::new(Cell::new(0u64));
-    ui.stack(
+    let preview = Rc::new(preview);
+    let (mut typed, mut track) = (None, None);
+    let row = ui.stack(
         StackLayout::horizontal(Size::Fill, Size::Auto)
             .gap(8.0)
             .align(Align::Center),
         |ui| {
-            let value = theme::text(&(range.describe)(initial))
-                .font_size(13.0)
-                .width(Size::Px(SLIDER_VALUE))
-                .selectable(false)
-                .build(ui);
-            let settled = committed.clone();
+            let text = (range.describe)(initial);
+            let (value, width) = if range.parse.is_some() {
+                let field = theme::input(SLIDER_INPUT).build(ui);
+                field.set_text(ui, &text);
+                typed = Some(field.clone());
+                (Value::Field(field), SLIDER_INPUT)
+            } else {
+                let label = theme::text(&text)
+                    .font_size(13.0)
+                    .width(Size::Px(SLIDER_VALUE))
+                    .selectable(false)
+                    .build(ui);
+                (Value::Label(label), SLIDER_VALUE)
+            };
+            let (settled, current) = (committed.clone(), current.clone());
+            let (preview, generation) = (preview.clone(), generation.clone());
             let change = Rc::new(move |ui: &mut Ui, next: T| {
-                Text::set_text(ui, value, &(range.describe)(next));
+                value.set(ui, &(range.describe)(next));
+                current.set(next);
                 preview(ui, next);
                 let ticket = generation.get() + 1;
                 generation.set(ticket);
                 let (settled, generation) = (settled.clone(), generation.clone());
-                ui.after(value, SETTLE, move |_, _| {
+                ui.after(value.node(), SETTLE, move |_, _| {
                     if generation.get() == ticket {
                         settled.set(next);
                     }
@@ -1215,7 +1285,7 @@ fn slider<T: Copy + 'static>(
             let drag = change.clone();
             // The width given to a slider is its track; the whole is a knob wider.
             let knob = SliderStyle::default().knob_size;
-            let slider = Slider::new(FIELD_WIDTH - SLIDER_VALUE - SLIDER_RESET - 16.0 - knob)
+            let slider = Slider::new(FIELD_WIDTH - width - SLIDER_RESET - 16.0 - knob)
                 .value((range.fraction)(initial).clamp(0.0, 1.0))
                 .style(SliderStyle {
                     track: theme::border().lerp(theme::muted(), 0.25),
@@ -1225,13 +1295,92 @@ fn slider<T: Copy + 'static>(
                 })
                 .on_change(move |ui, position| drag(ui, (range.value)(position)))
                 .build(ui);
+            track = Some(slider.clone());
             action(ui, tr("reset"), SLIDER_RESET, move |ui| {
                 slider.set_value(ui, (range.fraction)(range.default).clamp(0.0, 1.0));
                 change(ui, range.default);
             });
         },
     );
+    if let (Some(parse), Some(field), Some(slider)) = (range.parse, typed, track) {
+        let show = preview.clone();
+        field.set_on_change(move |ui, text| {
+            if let Some(next) = parse(text) {
+                show(ui, next);
+            }
+        });
+        let settled = committed.clone();
+        let input = field.clone();
+        // Takes what was typed, or puts the value back if it can't be read.
+        let accept = Rc::new(move |ui: &mut Ui| {
+            let text = input.text();
+            // The text is rounded, so without an edit the value has to stay as it is.
+            if text != (range.describe)(current.get())
+                && let Some(next) = parse(&text)
+            {
+                current.set(next);
+                // A slider that was still settling must not undo this.
+                generation.set(generation.get() + 1);
+                settled.set(next);
+                slider.set_value(ui, (range.fraction)(next).clamp(0.0, 1.0));
+            }
+            input.set_text(ui, &(range.describe)(current.get()));
+            preview(ui, current.get());
+        });
+        let submit = accept.clone();
+        field.set_on_submit(move |ui, _| submit(ui));
+        let mut editing = false;
+        ui.on_update(row, move |ui, _| {
+            let focused = ui.focused() == Some(field.root);
+            if std::mem::replace(&mut editing, focused) && !focused {
+                accept(ui);
+            }
+        });
+    }
     committed
+}
+
+/// Shows the value of a slider.
+#[derive(Clone)]
+enum Value {
+    Label(NodeId),
+    Field(yoru::widgets::TextInputHandle),
+}
+
+impl Value {
+    fn node(&self) -> NodeId {
+        match self {
+            Self::Label(label) => *label,
+            Self::Field(field) => field.root,
+        }
+    }
+
+    fn set(&self, ui: &mut Ui, text: &str) {
+        match self {
+            Self::Label(label) => Text::set_text(ui, *label, text),
+            Self::Field(field) => field.set_text(ui, text),
+        }
+    }
+}
+
+/// Splits "1,5 GiB" into 1.5 and "gib".
+fn number_and_unit(text: &str) -> Option<(f64, String)> {
+    let text = text.trim().to_lowercase().replace(',', ".");
+    let end = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let number = text[..end].parse().ok()?;
+    Some((number, text[end..].trim().to_owned()))
+}
+
+fn parse_request_interval(text: &str) -> Option<u64> {
+    let (number, unit) = number_and_unit(text)?;
+    let ms = match unit.as_str() {
+        "" | "ms" => number,
+        "s" => number * 1000.0,
+        _ => return None,
+    };
+    Some(ms.min(f64::from(max_request_interval())).round() as u64)
 }
 
 const REQUEST_STEP: f32 = 50.0;
@@ -1260,6 +1409,7 @@ fn request_spacing(ui: &mut Ui, initial: u64) -> Rc<Cell<u64>> {
                         ((raw / REQUEST_STEP).round() * REQUEST_STEP) as u64
                     },
                     describe: |ms| format!("{ms} ms"),
+                    parse: Some(parse_request_interval),
                     default: DEFAULT_REQUEST_INTERVAL.as_millis() as u64,
                 },
                 initial,
@@ -1371,6 +1521,39 @@ fn setting_row<T>(
         },
     );
     result.expect("settings control mounted")
+}
+
+fn spoilers_label(spoilers: Spoilers) -> &'static str {
+    tr(match spoilers {
+        Spoilers::Hidden => "spoilers_hidden",
+        Spoilers::Completed => "spoilers_completed",
+        Spoilers::Shown => "spoilers_shown",
+    })
+}
+
+/// Says how many genres are hidden, on the button that opens their dialog.
+fn hidden_genres_row(ui: &mut Ui, cx: &Context) {
+    let place = setting_row(ui, tr("hidden_genres"), tr("hidden_genres_about"), |ui| {
+        ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {})
+    });
+    draw_hidden_genres(ui, cx, place);
+}
+
+fn draw_hidden_genres(ui: &mut Ui, cx: &Context, place: NodeId) {
+    let title = match cx.settings.borrow().look.hidden_genres.len() {
+        0 => tr("hidden_genres_none").to_owned(),
+        count => tr("hidden_genres_count").replace("{count}", &count.to_string()),
+    };
+    ui.clear_children(place);
+    let cx = cx.clone();
+    ui.child_of(place, |ui| {
+        action(ui, &title, FIELD_WIDTH, move |ui| {
+            let again = cx.clone();
+            catalog::choose_hidden_genres(ui, &cx, move |ui| {
+                draw_hidden_genres(ui, &again, place);
+            });
+        });
+    });
 }
 
 /// Asks whether the user is an adult, and calls `confirmed` if they say so.
@@ -1518,11 +1701,10 @@ fn save_changes(before: &Settings, after: &Settings) -> Result<bool, String> {
     }
     // Saving only fields changed in this screen preserves presets, bookmarks,
     // custom themes and other settings not represented by its controls.
-    let store = SettingsStore::open()?;
-    let mut disk = store.load()?;
-    apply_changes(&mut disk, before, after);
-    store.save(&disk)?;
-    Ok(true)
+    SettingsStore::open()?.update(|disk| {
+        apply_changes(disk, before, after);
+        Ok(true)
+    })
 }
 
 fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
@@ -1574,6 +1756,7 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         poster_size,
         shelf_fades,
         separate_credits,
+        merge_all_credits,
         sidebar,
         hidden_pages,
         start_page,
@@ -1584,6 +1767,10 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         reader_page_number,
         reader_tips_seen,
         provider_adult_titles,
+        online_progress_off,
+        library_marks,
+        spoilers,
+        hidden_genres,
     );
     target.update_over_18();
 }
@@ -1591,6 +1778,22 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_request_intervals_are_read_and_limited() {
+        for (text, ms) in [
+            ("725", Some(725)),
+            (" 725 MS ", Some(725)),
+            ("1,5 s", Some(1500)),
+            ("0", Some(0)),
+            ("99999", Some(10_000)),
+            ("", None),
+            ("-5", None),
+            ("5 min", None),
+        ] {
+            assert_eq!(parse_request_interval(text), ms, "{text}");
+        }
+    }
 
     #[test]
     fn interface_language_and_title_language_are_independent() {

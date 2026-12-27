@@ -53,7 +53,10 @@ impl Browser {
                     view.preset_name_dialog(ui, None);
                 });
             } else {
-                wrapped(ui, &tr("presets_limit").replace("{count}", &MAX_FILTER_PRESETS.to_string()));
+                wrapped(
+                    ui,
+                    &tr("presets_limit").replace("{count}", &MAX_FILTER_PRESETS.to_string()),
+                );
             }
         });
     }
@@ -62,7 +65,10 @@ impl Browser {
         let (title, button) = if target.is_some() {
             (tr("presets_rename_title"), tr("save_name"))
         } else {
-            (tr("discover_save_current_filters"), tr("presets_save_preset"))
+            (
+                tr("discover_save_current_filters"),
+                tr("presets_save_preset"),
+            )
         };
         let dialog = self.context.modals.show(ui, None, title, 245.0);
         let mut input = None;
@@ -102,7 +108,10 @@ impl Browser {
     }
 
     fn delete_preset_dialog(&self, ui: &mut Ui, name: String) {
-        let dialog = self.context.modals.show(ui, None, tr("presets_delete_title"), 220.0);
+        let dialog = self
+            .context
+            .modals
+            .show(ui, None, tr("presets_delete_title"), 220.0);
         dialog.body.add(ui, |ui| {
             wrapped(ui, &tr("presets_delete_body").replace("{name}", &name));
         });
@@ -117,7 +126,9 @@ impl Browser {
                     })
                     .build(ui);
                 let view = self.clone();
-                action(ui, tr("presets_keep"), 104.0, move |ui| view.saved_filters(ui));
+                action(ui, tr("presets_keep"), 104.0, move |ui| {
+                    view.saved_filters(ui)
+                });
             });
         });
     }
@@ -345,19 +356,24 @@ fn edit_preset(
     mode: Mode,
     edit: PresetEdit<'_>,
 ) -> Result<Settings, String> {
-    let mut disk = store.load().map_err(storage_error)?;
-    match mode {
-        Mode::Search => edit_list(&mut disk.search_presets, edit, |p| &mut p.name, save_search)?,
-        Mode::Discover => edit_list(
-            &mut disk.discover_presets,
-            edit,
-            |p| &mut p.name,
-            save_discover,
-        )?,
-    }
-    let disk = disk.normalized();
-    store.save(&disk).map_err(storage_error)?;
-    Ok(disk)
+    // A refused edit is not a storage error, so it is passed on as the value.
+    let edited = store.update(|disk| {
+        let mut next = disk.clone();
+        let edited = match mode {
+            Mode::Search => edit_list(&mut next.search_presets, edit, |p| &mut p.name, save_search),
+            Mode::Discover => edit_list(
+                &mut next.discover_presets,
+                edit,
+                |p| &mut p.name,
+                save_discover,
+            ),
+        };
+        Ok(edited.map(|()| {
+            *disk = next.normalized();
+            disk.clone()
+        }))
+    });
+    edited.map_err(storage_error)?
 }
 
 fn edit_list<T>(
@@ -383,8 +399,9 @@ fn edit_list<T>(
         .map(|new| {
             let new = new.trim();
             if new.is_empty() || new.chars().count() > MAX_FILTER_PRESET_NAME {
-                return Err(tr("presets_name_length")
-                    .replace("{max}", &MAX_FILTER_PRESET_NAME.to_string()));
+                return Err(
+                    tr("presets_name_length").replace("{max}", &MAX_FILTER_PRESET_NAME.to_string())
+                );
             }
             if presets
                 .iter_mut()
@@ -399,7 +416,9 @@ fn edit_list<T>(
     match edit {
         PresetEdit::Save(_, criteria) => {
             if presets.len() >= MAX_FILTER_PRESETS {
-                return Err(tr("presets_too_many").replace("{max}", &MAX_FILTER_PRESETS.to_string()));
+                return Err(
+                    tr("presets_too_many").replace("{max}", &MAX_FILTER_PRESETS.to_string())
+                );
             }
             presets.push(make(new.expect("save name").to_owned(), criteria));
         }

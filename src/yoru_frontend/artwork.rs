@@ -6,8 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use image::{ImageReader, Limits};
-use tokio::runtime::Runtime;
+use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
+use image::{DynamicImage, ImageReader, Limits};
+use tokio::{runtime::Runtime, sync::Semaphore};
 use yoru::{
     Mailbox, NodeId, Ui,
     raw_elements::frame::Frame,
@@ -24,14 +25,16 @@ use super::{artwork_accent, i18n::tr, motion, theme};
 // Artwork residency budget, separate from Yoru's shared, growing GPU atlas.
 const BUDGET: usize = 96 * 1024 * 1024;
 const SIDE_BUDGET: usize = BUDGET / 2;
+/// Jobs at once in each `Lane`, and decodes at once in both together.
 const JOB_LIMIT: usize = 4;
+static DECODES: Semaphore = Semaphore::const_new(JOB_LIMIT);
 const MAX_EDGE: u32 = 1024;
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// The largest image a reader can import.
 pub(super) const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Source {
     Web(String),
     File(PathBuf),
@@ -48,8 +51,12 @@ struct Entry {
     decoded_size: Option<usize>,
     wanted: bool,
     resident: usize,
+    /// Shared with the frame while it shows them.
+    pixels: Option<SharedPixels>,
     revealed: bool,
     loading: bool,
+    /// Not on disk, so it waits for a download.
+    missing: bool,
     retry_at: Option<Instant>,
 }
 
@@ -73,13 +80,35 @@ impl Position {
 }
 
 type Pixels = (Vec<u8>, u32, u32);
-type Completion = (NodeId, Option<Pixels>);
+type SharedPixels = (Arc<Vec<u8>>, u32, u32);
+type Completion = (NodeId, Lane, Loaded);
+
+/// Artwork on disk never waits for slow downloads.
+#[derive(Clone, Copy)]
+enum Lane {
+    Disk,
+    Web,
+}
+
+enum Loaded {
+    Pixels(Pixels),
+    /// The disk has no copy; it has to be downloaded.
+    Missing,
+    Failed,
+}
+
+impl From<Option<Pixels>> for Loaded {
+    fn from(pixels: Option<Pixels>) -> Self {
+        pixels.map_or(Self::Failed, Self::Pixels)
+    }
+}
 
 pub(super) struct Artwork {
     runtime: Arc<Runtime>,
     mailbox: Option<Mailbox<Completion>>,
     entries: Vec<Entry>,
-    in_flight: usize,
+    /// By `Lane`.
+    in_flight: [usize; 2],
 }
 
 impl Artwork {
@@ -92,7 +121,7 @@ impl Artwork {
             runtime,
             mailbox: None,
             entries: Vec::new(),
-            in_flight: 0,
+            in_flight: [0; 2],
         });
         let received = artwork.clone();
         let mailbox = ui.on_message(move |ui, completion| {
@@ -143,6 +172,24 @@ impl Artwork {
         let Some(source) = source else {
             return node;
         };
+        // A page that is drawn again, such as with fresh details, keeps the artwork it had.
+        let before = self.entries.iter().rev().find(|entry| {
+            (entry.revealed || entry.resident != 0)
+                && entry.source == source
+                && !clips.is_empty()
+                && entry.clips.first() == clips.first()
+        });
+        let revealed = before.is_some();
+        // A file may have been replaced under the same name.
+        let pixels = before
+            .filter(|entry| {
+                matches!(source, Source::Web(_)) && entry.logical_edge == width.max(height)
+            })
+            .and_then(|entry| entry.pixels.clone())
+            .filter(|pixels| show(ui, node, pixels));
+        let size = pixels
+            .as_ref()
+            .map(|&(_, width, height)| texture_cost(width, height));
         self.entries.push(Entry {
             node,
             source,
@@ -151,11 +198,13 @@ impl Artwork {
             position: Position::default(),
             visible: false,
             nearby: None,
-            decoded_size: None,
+            decoded_size: size,
             wanted: false,
-            resident: 0,
-            revealed: false,
+            resident: size.unwrap_or(0),
+            pixels,
+            revealed,
             loading: false,
+            missing: false,
             retry_at: None,
         });
         node
@@ -248,6 +297,7 @@ impl Artwork {
             if !entry.wanted && entry.resident != 0 {
                 ui.unload_texture(entry.node);
                 entry.resident = 0;
+                entry.pixels = None;
             }
         }
     }
@@ -258,7 +308,7 @@ impl Artwork {
         settings: &SharedState<Settings>,
         completion: Completion,
     ) {
-        self.in_flight -= 1;
+        self.in_flight[completion.1 as usize] -= 1;
         self.entries
             .retain(|entry| ui.root_of(entry.node).is_some());
         self.apply_pixels(ui, settings, completion);
@@ -269,16 +319,21 @@ impl Artwork {
         &mut self,
         ui: &mut Ui,
         settings: &SharedState<Settings>,
-        (node, result): Completion,
+        (node, _, loaded): Completion,
     ) {
         let Some(index) = self.entries.iter().position(|entry| entry.node == node) else {
             return;
         };
         self.entries[index].loading = false;
-        let Some((rgba, width, height)) = result else {
-            self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
-            self.plan(ui);
-            return;
+        self.entries[index].missing = matches!(loaded, Loaded::Missing);
+        let (rgba, width, height) = match loaded {
+            Loaded::Pixels(pixels) => pixels,
+            Loaded::Missing => return,
+            Loaded::Failed => {
+                self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
+                self.plan(ui);
+                return;
+            }
         };
         let bytes = texture_cost(width, height);
         self.entries[index].decoded_size = Some(bytes);
@@ -292,14 +347,11 @@ impl Artwork {
             self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
             return;
         }
-        if ui.load_texture(node, rgba, width, height) {
-            if let Some(mut frame) = ui.frame_mut(node)
-                && let Some(texture) = &mut frame.texture
-            {
-                texture.fit = Fit::Cover;
-            }
+        let pixels = (Arc::new(rgba), width, height);
+        if show(ui, node, &pixels) {
             let entry = &mut self.entries[index];
             entry.resident = bytes;
+            entry.pixels = Some(pixels);
             if entry.visible && !std::mem::replace(&mut entry.revealed, true) {
                 motion::cover(ui, node, settings);
             }
@@ -330,11 +382,13 @@ impl Artwork {
             } else {
                 JOB_LIMIT - 1
             };
-            if self.in_flight >= limit {
-                break;
+            let lane = if entry.missing { Lane::Web } else { Lane::Disk };
+            let in_flight = &mut self.in_flight[lane as usize];
+            if *in_flight >= limit {
+                continue;
             }
             entry.loading = true;
-            self.in_flight += 1;
+            *in_flight += 1;
             let (node, source, target) = (
                 entry.node,
                 entry.source.clone(),
@@ -342,8 +396,12 @@ impl Artwork {
             );
             let mailbox = mailbox.clone();
             self.runtime.spawn(async move {
-                let result = load(source, target).await;
-                let _ = mailbox.send((node, result));
+                let loaded = match (source, lane) {
+                    (Source::File(path), _) => load_file(path, target).await.into(),
+                    (Source::Web(url), Lane::Disk) => load_cached(url, target).await,
+                    (Source::Web(url), Lane::Web) => download(url, target).await.into(),
+                };
+                let _ = mailbox.send((node, lane, loaded));
             });
         }
     }
@@ -394,6 +452,17 @@ impl PrefetchBudget {
     }
 }
 
+fn show(ui: &mut Ui, node: NodeId, (rgba, width, height): &SharedPixels) -> bool {
+    let Some(mut frame) = ui.frame_mut(node) else {
+        return false;
+    };
+    let shown = frame.load_texture(rgba.clone(), *width, *height);
+    if shown && let Some(texture) = &mut frame.texture {
+        texture.fit = Fit::Cover;
+    }
+    shown
+}
+
 fn texture_cost(width: u32, height: u32) -> usize {
     (width as usize + 2) * (height as usize + 2) * 4
 }
@@ -428,27 +497,31 @@ fn overlaps(clip: Bounds, image: Bounds) -> bool {
     size.x() > 0.0 && size.y() > 0.0
 }
 
-async fn load(source: Source, target: u32) -> Option<Pixels> {
-    let url = match source {
-        Source::Web(url) => url,
-        Source::File(path) => {
-            return tokio::task::spawn_blocking(move || {
-                decode(read_file(&path, MAX_FILE_BYTES).ok()??, target)
-            })
-            .await
-            .ok()?;
-        }
-    };
-    let bytes = tokio::time::timeout(Duration::from_secs(20), async {
-        // Both frontends use the same disk cache; an expired but usable local
-        // copy is enough for browsing. Only download on a cache miss.
-        match IMAGE_CACHE.cached_with_timestamp(&url).await {
-            Ok(Some((bytes, _))) => Some(bytes),
-            _ => IMAGE_CACHE.load(&url).await.ok(),
-        }
-    })
-    .await
-    .ok()??;
+async fn load_file(path: PathBuf, target: u32) -> Option<Pixels> {
+    let _slot = DECODES.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || decode(read_file(&path, MAX_FILE_BYTES).ok()??, target))
+        .await
+        .ok()?
+}
+
+/// An expired copy is enough for browsing.
+async fn load_cached(url: String, target: u32) -> Loaded {
+    match IMAGE_CACHE.cached_with_timestamp(&url).await {
+        Ok(Some((bytes, _))) => decode_poster(url, bytes, target).await.into(),
+        _ => Loaded::Missing,
+    }
+}
+
+async fn download(url: String, target: u32) -> Option<Pixels> {
+    let bytes = tokio::time::timeout(Duration::from_secs(20), IMAGE_CACHE.load(&url))
+        .await
+        .ok()?
+        .ok()?;
+    decode_poster(url, bytes, target).await
+}
+
+async fn decode_poster(url: String, bytes: Vec<u8>, target: u32) -> Option<Pixels> {
+    let _slot = DECODES.acquire().await.ok()?;
     tokio::task::spawn_blocking(move || {
         let pixels = decode(bytes, target)?;
         artwork_accent::record(url, &pixels.0);
@@ -491,13 +564,25 @@ fn decode(bytes: Vec<u8>, target: u32) -> Option<Pixels> {
     reader.limits(limits);
     let image = reader.decode().ok()?;
     let image = if image.width().max(image.height()) > target {
-        image.thumbnail(target, target)
+        shrink(&image, target)?
     } else {
         image
     }
     .into_rgba8();
     let (width, height) = image.dimensions();
     Some((image.into_raw(), width, height))
+}
+
+/// Fits the image in a square of `target` pixels.
+fn shrink(image: &DynamicImage, target: u32) -> Option<DynamicImage> {
+    let scale = f64::from(target) / f64::from(image.width().max(image.height()));
+    let edge = |length: u32| ((f64::from(length) * scale).round() as u32).max(1);
+    let mut small = DynamicImage::new(edge(image.width()), edge(image.height()), image.color());
+    let filter = ResizeAlg::Convolution(FilterType::CatmullRom);
+    Resizer::new()
+        .resize(image, &mut small, &ResizeOptions::new().resize_alg(filter))
+        .ok()?;
+    Some(small)
 }
 
 #[cfg(test)]

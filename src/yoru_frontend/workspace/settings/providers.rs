@@ -9,6 +9,7 @@ use yoru::{
 use zanui::backend::{
     account::Token,
     manga_plugins::{InstalledPlugin, MAX_API_KEY_BYTES, PluginStore},
+    settings::Look,
 };
 
 use super::{
@@ -22,7 +23,7 @@ use crate::yoru_frontend::{
     workspace::{Queue, storage_task},
 };
 
-static PROVIDER_IO: Queue = Queue(std::sync::Mutex::new(None));
+static PROVIDER_IO: Queue = Queue::new();
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context) {
     preference_panel(ui, "", "", |ui| {
@@ -35,6 +36,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
         .set_on_change(|_, enabled| provider_preferences::set_all_ages_only(enabled));
         divider(ui);
         adult_titles(ui, cx);
+        divider(ui);
+        online_progress(ui, cx);
         divider(ui);
         switch_row(
             ui,
@@ -101,10 +104,34 @@ fn adult_titles(ui: &mut Ui, cx: &Context) {
     });
 }
 
+fn online_progress(ui: &mut Ui, cx: &Context) {
+    let toggle = switch_row(
+        ui,
+        tr("online_reader_progress"),
+        tr("online_reader_progress_hint"),
+        !cx.settings.borrow().look.online_progress_off,
+    );
+    let (handle, cx) = (toggle.clone(), cx.clone());
+    toggle.set_on_change(move |ui, on| {
+        save(ui, &cx, &handle, on, |look| look.online_progress_off = !on)
+    });
+}
+
 fn save_adult_titles(ui: &mut Ui, cx: &Context, toggle: &ToggleHandle, on: bool) {
+    save(ui, cx, toggle, on, |look| look.provider_adult_titles = on);
+}
+
+/// Puts the switch back if the change could not be saved.
+fn save(
+    ui: &mut Ui,
+    cx: &Context,
+    toggle: &ToggleHandle,
+    on: bool,
+    change: impl FnOnce(&mut Look),
+) {
     let before = cx.settings.borrow().clone();
     let mut after = before.clone();
-    after.look.provider_adult_titles = on;
+    change(&mut after.look);
     let result = super::commit(cx, &before, &after);
     toggle.set_on(ui, on == result.is_ok());
     if let Err(error) = result {

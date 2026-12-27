@@ -9,8 +9,8 @@ use yoru::{NodeId, Ui, layout::GridLayout, raw_elements::frame::Frame, utils::Si
 use zanui::backend::cache::SearchPage;
 
 use super::{
-    Context, PageTarget, Update, action, cards, hide_slot, label, optional_slot, replace,
-    show_slot, wrapped,
+    Context, PageTarget, Update, action, cards, hidden_genres, hide_slot, label, optional_slot,
+    replace, show_slot, wrapped,
 };
 use crate::yoru_frontend::{CLEAR, page};
 
@@ -222,6 +222,11 @@ impl Feed {
     fn append(&self, ui: &mut Ui, data: &SearchPage) -> Vec<(usize, NodeId)> {
         self.remove_placeholders(ui);
         let allow_adult = self.cx.settings.borrow().enable_hentai;
+        // AniList leaves them out of everything else itself.
+        let hidden = match self.target {
+            PageTarget::Recommendations { .. } => hidden_genres::of(&self.cx.settings.borrow()),
+            _ => Vec::new(),
+        };
         let (parent, size, width) = match &self.surface {
             Surface::Grid(grid) => (
                 *grid,
@@ -237,7 +242,10 @@ impl Feed {
         let mut seen = self.seen.borrow_mut();
         ui.child_of(parent, |ui| {
             for page in &data.items {
-                if (allow_adult || page.is_adult != Some(true)) && seen.insert(page.id) {
+                if (allow_adult || page.is_adult != Some(true))
+                    && !hidden_genres::hides(&hidden, page)
+                    && seen.insert(page.id)
+                {
                     added.push((page.id, cards::mount(ui, &self.cx, page, size, width)));
                 }
             }

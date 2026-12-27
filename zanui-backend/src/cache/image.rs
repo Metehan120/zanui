@@ -4,7 +4,6 @@ use reqwest::{Client, Url, header::CONTENT_TYPE};
 use tokio::{sync::Semaphore, task::spawn_blocking};
 
 use super::{
-    ImageType,
     service::CacheService,
     storage::{APP_STORAGE, CacheEpoch, Storage, StorageError, now},
 };
@@ -104,20 +103,6 @@ impl ImageCache {
             timing.hit();
         }
         Ok(stored.map(|entry| (entry.bytes, entry.fetched_at)))
-    }
-
-    pub async fn cache(&self, image: &mut ImageType) -> Result<(), ImageCacheError> {
-        let (ImageType::ImageUrl(url) | ImageType::CachedImage(url)) = image else {
-            return Ok(());
-        };
-        let url = url.clone();
-        let (_, _, admitted) = self.load_entry(&url, false, None).await?;
-        *image = if admitted {
-            ImageType::CachedImage(url)
-        } else {
-            ImageType::ImageUrl(url)
-        };
-        Ok(())
     }
 
     fn validate_url(&self, url: &str) -> Result<Url, ImageCacheError> {

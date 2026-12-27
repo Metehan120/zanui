@@ -621,7 +621,7 @@ impl Screen {
                     active(MediaKind::Anime),
                     active(MediaKind::Manga),
                     !model.library.entries.is_empty(),
-                    catalog::has_home_picks(&model.library),
+                    catalog::has_home_picks(&model.library, &self.cx.settings.borrow()),
                 )
                 .into_iter()
                 .map(|(jump, label)| (label, Destination::Section(jump))),

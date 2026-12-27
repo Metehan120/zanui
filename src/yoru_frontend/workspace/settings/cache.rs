@@ -15,7 +15,10 @@ use zanui::backend::{
     },
 };
 
-use super::{Context, FIELD_WIDTH, Range, button, divider, row, setting_row, slider, summary};
+use super::{
+    Context, FIELD_WIDTH, Range, action, button, divider, number_and_unit, row, setting_row,
+    slider, summary,
+};
 use crate::yoru_frontend::{catalog::styled_text_block, i18n::tr, modal, theme};
 
 const MIB: f64 = 1024.0 * 1024.0;
@@ -34,6 +37,20 @@ fn describe(gib: f64) -> String {
         let text = format!("{gib:.2}");
         format!("{} GiB", text.trim_end_matches('0').trim_end_matches('.'))
     }
+}
+
+fn parse(text: &str) -> Option<f64> {
+    if text.trim().to_lowercase() == tr("cache_size_infinite").to_lowercase() {
+        return Some(INFINITE_CACHE_SIZE_GIB);
+    }
+    let (number, unit) = number_and_unit(text)?;
+    let gib = match unit.as_str() {
+        "" | "g" | "gb" | "gib" => number,
+        "m" | "mb" | "mib" => number / 1024.0,
+        _ => return None,
+    };
+    // As many digits as `describe` shows.
+    Some(normalize_cache_size_gib((gib * 100.0).round() / 100.0))
 }
 
 fn small(ui: &mut Ui, text: &str) {
@@ -108,6 +125,21 @@ impl Section {
             divider(ui);
             self.limit(ui);
             divider(ui);
+            // Without a file, the cache is in memory.
+            if usage.is_none_or(|usage| usage.file.is_some()) {
+                let section = self.clone();
+                setting_row(
+                    ui,
+                    tr("cache_compact_title"),
+                    tr("cache_compact_hint"),
+                    |ui| {
+                        action(ui, tr("cache_compact"), FIELD_WIDTH, move |ui| {
+                            section.compact(ui)
+                        });
+                    },
+                );
+                divider(ui);
+            }
             let section = self.clone();
             button(ui, tr("refresh_storage_details"), move |ui| {
                 let shown = !section.state.borrow().details;
@@ -146,6 +178,7 @@ impl Section {
                             normalize_cache_size_gib((gib / 0.25).round() * 0.25)
                         },
                         describe,
+                        parse: Some(parse),
                         default: DEFAULT_CACHE_SIZE_GIB as f64,
                     },
                     self.draft.get(),
@@ -186,10 +219,10 @@ impl Section {
                     APP_STORAGE
                         .set_max_cache_bytes(cache_size_bytes(gib))
                         .map_err(|error| error.to_string())?;
-                    let store = SettingsStore::open()?;
-                    let mut settings = store.load()?;
-                    settings.cache_size_gib = gib;
-                    store.save(&settings)
+                    SettingsStore::open()?.update(|settings| {
+                        settings.cache_size_gib = gib;
+                        Ok(())
+                    })
                 })
                 .await
                 .map_err(|error| error.to_string())?
@@ -204,6 +237,36 @@ impl Section {
                     }
                     Err(error) => section.say(ui, error),
                 }
+            },
+        );
+    }
+
+    fn compact(&self, ui: &mut Ui) {
+        if std::mem::replace(&mut self.state.borrow_mut().busy, true) {
+            return;
+        }
+        self.say(ui, tr("cache_compacting"));
+        let section = self.clone();
+        self.cx.task(
+            ui,
+            self.area.root,
+            async {
+                tokio::task::spawn_blocking(|| {
+                    APP_STORAGE.compact().map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())?
+            },
+            move |ui, result| {
+                section.state.borrow_mut().busy = false;
+                let message = match result {
+                    Ok(freed) if freed as f64 >= 0.05 * MIB => tr("cache_compacted")
+                        .replace("{mib}", &format!("{:.1}", freed as f64 / MIB)),
+                    Ok(_) => tr("cache_compact_nothing").into(),
+                    Err(error) => error,
+                };
+                section.say(ui, message);
+                section.inspect(ui);
             },
         );
     }
@@ -373,6 +436,27 @@ fn show_usage(ui: &mut Ui, usage: Usage) {
                     frame.geometry.set_px((total * fraction).max(1.0), 4.0);
                 }
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_cache_limits_are_read_and_limited() {
+        for (text, gib) in [
+            ("7", Some(7.0)),
+            ("1,5 GiB", Some(1.5)),
+            ("512 MiB", Some(0.5)),
+            ("0", Some(MIN_CACHE_SIZE_GIB)),
+            ("500", Some(INFINITE_CACHE_SIZE_GIB)),
+            (tr("cache_size_infinite"), Some(INFINITE_CACHE_SIZE_GIB)),
+            ("", None),
+            ("lots", None),
+        ] {
+            assert_eq!(parse(text), gib, "{text}");
         }
     }
 }

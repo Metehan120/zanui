@@ -10,7 +10,7 @@ use yoru::{
 use zanui::backend::cache::{AnimePage, MediaKind, Season, Status};
 
 use super::{
-    Context, cards, detail::links, format_name, image_url, kind_name, poster, replace, slot,
+    Context, cards, detail::links, format_name, kind_name, poster, replace, slot,
     styled_text_block, title,
 };
 use crate::yoru_frontend::{
@@ -33,6 +33,11 @@ pub(super) fn page_padding(window: f32) -> Padding {
         ..Padding::symmetric(chrome::page_inset(window), 0.0)
     }
 }
+
+/// The least width for the title and its facts beside the buttons.
+const MIN_FACTS: f32 = 400.0;
+/// Without room for one line of buttons beside the title, they wrap in a column this wide.
+const TOOLS_COLUMN: f32 = 356.0;
 
 struct Geometry {
     width: f32,
@@ -71,8 +76,9 @@ impl Geometry {
         } else {
             width
         };
-        let tools =
-            (content >= 900.0 && content >= tools_width + HERO_GAP + 400.0).then_some(tools_width);
+        let tools = [tools_width, TOOLS_COLUMN]
+            .into_iter()
+            .find(|tools| side_by_side && content >= tools + HERO_GAP + MIN_FACTS);
         let facts = content - tools.map_or(0.0, |width| width + HERO_GAP);
         Self {
             width,
@@ -112,7 +118,7 @@ fn page_width(ui: &Ui) -> f32 {
 }
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> NodeId {
-    let banner_url = page.banner.as_ref().and_then(image_url);
+    let banner_url = page.banner.as_deref();
     let geometry = Geometry::new(page_width(ui), banner_url.is_some(), f32::INFINITY);
     let hero = ui.frame(Frame::new(Size::Fill, Size::Auto, CLEAR));
     let mut banner = None;
@@ -154,8 +160,13 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
                 cover = Some(ui.stack(
                     StackLayout::vertical(Size::Px(geometry.cover), Size::Auto).gap(12.0),
                     |ui| {
-                        let image =
-                            poster(ui, cx, &page.image, geometry.cover, geometry.cover * 1.42);
+                        let image = poster(
+                            ui,
+                            cx,
+                            page.image.as_deref(),
+                            geometry.cover,
+                            geometry.cover * 1.42,
+                        );
                         if let Some(mut frame) = ui.frame_mut(image) {
                             frame.style.radius = Corners::from(theme::radius(10));
                         }
@@ -244,7 +255,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
             StackLayout::vertical(Size::Fill, Size::Auto).gap(5.0),
             |ui| {
                 section_heading(ui, tr("the_story"));
-                super::detail::story::mount(ui, cx, &page.description);
+                super::detail::story::mount(ui, cx, id, &page.description);
             },
         ));
     });
@@ -262,11 +273,11 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
     let mut last_layout = None;
     let mut layout = move |ui: &mut Ui| {
         let width = page_width(ui);
-        let tools_width = tools.preferred_width(ui);
-        if last_layout == Some((width, tools_width)) {
+        // New buttons come without the shared width of a pair, which shows in the row's width.
+        if last_layout == Some((width, tools.row_width(ui))) {
             return;
         }
-        last_layout = Some((width, tools_width));
+        let tools_width = tools.line_width(ui);
         let has_banner = banner.is_some();
         let rows = [
             subtitle.as_ref(),
@@ -347,6 +358,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
         }
         set_stack_width(ui, facts, Size::Px(g.facts));
         tools.layout(ui, g.tools, g.tools.unwrap_or(g.facts));
+        last_layout = Some((width, tools.row_width(ui)));
         let mut extras_width = g.facts;
         if let Some(subtitle) = &subtitle {
             let title_width = (text_width(ui, &name, g.title_size()) * 1.07).ceil();
@@ -723,7 +735,7 @@ mod tests {
         assert!(desktop.side_by_side && desktop.inset > 0.0);
         assert!(desktop.cover_top() + desktop.heading_offset() < desktop.banner);
         assert!(desktop.tools.is_none());
-        assert!(Geometry::new(1180.0, true, 476.0).tools.is_none());
+        assert_eq!(Geometry::new(1144.0, true, 536.0).tools, Some(TOOLS_COLUMN));
         let wide = Geometry::new(1400.0, true, 476.0);
         assert!(wide.tools.is_some());
         assert!(wide.facts >= 400.0);

@@ -169,13 +169,10 @@ fn save(
 ) -> Result<Shortcuts, String> {
     // Merge with disk, not the preference form's baseline: other panels and both
     // frontends use this same store. Leave the active bindings alone on failure.
-    let mut disk = store.load()?;
-    let before = disk.shortcuts.clone();
-    edit(&mut disk.shortcuts)?;
-    if disk.shortcuts != before {
-        store.save(&disk)?;
-    }
-    Ok(disk.shortcuts)
+    store.update(|disk| {
+        edit(&mut disk.shortcuts)?;
+        Ok(disk.shortcuts.clone())
+    })
 }
 
 fn action_label(action: Action) -> &'static str {

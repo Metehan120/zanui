@@ -26,11 +26,11 @@ use super::{
 };
 use crate::yoru_frontend::{
     Context, Route, action,
-    catalog::styled_text_block,
+    catalog::{self, styled_text_block},
     controls::Button,
     drag_scroll,
     i18n::tr,
-    jumps::Jump,
+    jumps::{self, Jump},
     label, modal, motion, page, row, theme,
     workspace::{LIBRARY_IO, input, storage_task},
 };
@@ -49,6 +49,8 @@ pub(super) struct Filters {
     favorites: bool,
     view: View,
     page: usize,
+    /// The Up Next tab is open, which none of the others apply to but `kind`.
+    up_next: bool,
 }
 
 impl Filters {
@@ -58,6 +60,7 @@ impl Filters {
         self.status = None;
         self.favorites = false;
         self.page = 0;
+        self.up_next = false;
     }
 }
 
@@ -227,7 +230,12 @@ impl Screen {
                     let mut filters = screen.filters.borrow_mut();
                     filters.query = text.to_owned();
                     filters.page = 0;
+                    let left_up_next = std::mem::take(&mut filters.up_next);
                     drop(filters);
+                    if left_up_next {
+                        screen.tabs(ui, &list, page_width(ui));
+                        screen.tools(ui, &list, page_width(ui));
+                    }
                     screen.results(ui, &list);
                 }
             });
@@ -235,6 +243,9 @@ impl Screen {
             self.tabs(ui, &results, width);
             self.tools(ui, &results, width);
             self.results(ui, &results);
+            if self.shelf == Shelf::Catalog {
+                self.register_up_next(ui, &results);
+            }
             let screen = self.clone();
             let mut last_width = width;
             ui.on_update(results.root, move |ui: &mut _, _| {
@@ -253,7 +264,10 @@ impl Screen {
                     results.query.set_width(ui, search);
                     screen.tabs(ui, &results, width);
                     screen.tools(ui, &results, width);
-                    screen.results(ui, &results);
+                    // Up Next fits itself, and drawing it again would lose its Undo.
+                    if !screen.filters.borrow().up_next {
+                        screen.results(ui, &results);
+                    }
                 }
             });
         });
@@ -262,7 +276,12 @@ impl Screen {
     fn tabs(&self, ui: &mut Ui, results: &Rc<Results>, width: f32) {
         let (kind, selected) = {
             let filters = self.filters.borrow();
-            (filters.kind, filters.status)
+            let tab = if filters.up_next {
+                Tab::UpNext
+            } else {
+                Tab::Status(filters.status)
+            };
+            (filters.kind, tab)
         };
         ui.clear_children(results.tabs);
         ui.child_of(results.tabs, |ui| {
@@ -271,18 +290,22 @@ impl Screen {
                 self.shelf,
                 status_counts(&results.entries.borrow(), kind),
                 kind,
-                Tab::Status(selected),
+                selected,
                 width,
                 |tab| {
                     let screen = self.clone();
                     let results = results.clone();
                     move |ui: &mut Ui| match tab {
                         Tab::Status(status) => {
-                            screen.filters.borrow_mut().status = status;
+                            let mut filters = screen.filters.borrow_mut();
+                            filters.status = status;
+                            filters.up_next = false;
+                            drop(filters);
+                            screen.tools(ui, &results, page_width(ui));
                             screen.filter_changed(ui, &results);
                         }
                         Tab::MyLists => screen.open_my_lists(ui),
-                        Tab::UpNext => Jump::UpNext.activate(ui, &screen.cx),
+                        Tab::UpNext => screen.open_up_next(ui, &results),
                     }
                 },
             );
@@ -313,12 +336,19 @@ impl Screen {
                             Tab::Status(status) => {
                                 let mut filters = screen.filters.borrow_mut();
                                 filters.status = status;
+                                filters.up_next = false;
                                 filters.page = 0;
                                 drop(filters);
                                 screen.load(ui);
                             }
                             Tab::MyLists => {}
-                            Tab::UpNext => Jump::UpNext.activate(ui, &screen.cx),
+                            Tab::UpNext => {
+                                let mut filters = screen.filters.borrow_mut();
+                                filters.query.clear();
+                                filters.up_next = true;
+                                drop(filters);
+                                screen.load(ui);
+                            }
                         }
                     }
                 });
@@ -331,6 +361,46 @@ impl Screen {
             if next != width {
                 width = next;
                 draw(ui, width);
+            }
+        });
+    }
+
+    fn open_up_next(&self, ui: &mut Ui, results: &Rc<Results>) {
+        self.filters.borrow_mut().query.clear();
+        results.query.set_text(ui, "");
+        self.filters.borrow_mut().up_next = true;
+        self.area.scroll_to(ui, yoru::utils::Vec2::ZERO);
+        self.tools(ui, results, page_width(ui));
+        self.filter_changed(ui, results);
+    }
+
+    /// Lets Quick Switcher open the tab.
+    fn register_up_next(&self, ui: &mut Ui, results: &Rc<Results>) {
+        let (head, area, shelf) = (self.head, self.area, self.shelf);
+        let (filters, results) = (Rc::downgrade(&self.filters), Rc::downgrade(results));
+        let loading = self.loading.clone();
+        jumps::register(ui, &self.cx, Jump::UpNext, area.root, move |ui, cx| {
+            let Some(filters) = filters.upgrade() else {
+                return;
+            };
+            let screen = Screen {
+                cx: cx.clipped_to(area.root),
+                head,
+                area,
+                shelf,
+                filters,
+                loading: loading.clone(),
+            };
+            match results.upgrade() {
+                Some(results) => screen.open_up_next(ui, &results),
+                // The custom lists are open instead.
+                None => {
+                    let mut filters = screen.filters.borrow_mut();
+                    filters.query.clear();
+                    filters.up_next = true;
+                    drop(filters);
+                    screen.load(ui);
+                }
             }
         });
     }
@@ -410,6 +480,9 @@ impl Screen {
             }
         };
         ui.clear_children(results.tools);
+        if self.filters.borrow().up_next {
+            return;
+        }
         ui.child_of(results.tools, |ui| {
             sorting(ui);
             layout(ui);
@@ -495,6 +568,23 @@ impl Screen {
 
     pub(super) fn results(&self, ui: &mut Ui, results: &Rc<Results>) {
         let entries = results.entries.borrow();
+        let (kind, up_next) = {
+            let filters = self.filters.borrow();
+            (filters.kind, filters.up_next)
+        };
+        if up_next && !entries.is_empty() {
+            drop(entries);
+            page::set_about(ui, results.count, tr("up_next_about"));
+            ui.clear_children(results.root);
+            let list = Rc::downgrade(results);
+            return ui.child_of(results.root, |ui| {
+                catalog::up_next::mount(ui, &self.cx, kind, move |library| {
+                    if let Some(list) = list.upgrade() {
+                        list.replace_entries(library.entries.clone());
+                    }
+                });
+            });
+        }
         let (matching, page, view) = {
             let mut filters = self.filters.borrow_mut();
             let matching = matching_entries(&entries, &filters);

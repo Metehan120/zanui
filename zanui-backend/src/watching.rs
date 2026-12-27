@@ -70,7 +70,7 @@ fn anime_ids(entries: &[Entry]) -> Vec<u32> {
 pub async fn watching_metadata_for_entries(
     entries: &[Entry],
 ) -> Result<Vec<WatchingMetadata>, String> {
-    watching_metadata(&anime_ids(entries)).await
+    watching_metadata(&anime_ids(entries), |_| ()).await
 }
 
 /// Offline entry-aware preview, excluding manga just like the network variant.
@@ -89,7 +89,11 @@ pub async fn cached_watching_metadata_for_entries(
 /// when that chunk's query/response validation fails, never renewed or rewritten.
 /// If a failed chunk has no valid stale entry, returns Err rather than partial data.
 /// The caller owns the overall request deadline (frontend `request_timeout::run`).
-pub async fn watching_metadata(ids: &[u32]) -> Result<Vec<WatchingMetadata>, String> {
+/// `on_part` gets the metadata so far after each chunk but the last.
+pub async fn watching_metadata(
+    ids: &[u32],
+    on_part: impl Fn(&[WatchingMetadata]) + Send + Sync,
+) -> Result<Vec<WatchingMetadata>, String> {
     let _activity = crate::backend::timing::span(crate::backend::timing::Category::Api);
     let ids = normalize(ids)?;
     if ids.is_empty() {
@@ -100,16 +104,21 @@ pub async fn watching_metadata(ids: &[u32]) -> Result<Vec<WatchingMetadata>, Str
         .ok()
         .map(|service| Arc::clone(service.storage()));
     let client = rate_limit::client();
-    load_batches(ids.len(), |start| {
-        let end = (start + BATCH_SIZE).min(ids.len());
-        load_batch(&client, storage.clone(), &ids[start..end])
-    })
+    load_batches(
+        ids.len(),
+        |start| {
+            let end = (start + BATCH_SIZE).min(ids.len());
+            load_batch(&client, storage.clone(), &ids[start..end])
+        },
+        on_part,
+    )
     .await
 }
 
 async fn load_batches<F>(
     id_count: usize,
     load: impl FnMut(usize) -> F,
+    on_part: impl Fn(&[WatchingMetadata]) + Send + Sync,
 ) -> Result<Vec<WatchingMetadata>, String>
 where
     F: Future<Output = Result<Vec<WatchingMetadata>, String>>,
@@ -118,8 +127,13 @@ where
     let completed = batches.buffered(CONCURRENT_BATCHES);
     futures_util::pin_mut!(completed);
     let mut items = Vec::new();
+    let mut loaded = 0;
     while let Some(batch) = completed.next().await {
         items.extend(batch?);
+        loaded += BATCH_SIZE;
+        if loaded < id_count {
+            on_part(&items);
+        }
     }
     Ok(items)
 }
@@ -279,19 +293,24 @@ mod tests {
             .unzip();
         let receivers = RefCell::new(receivers.into_iter().map(Some).collect::<Vec<_>>());
         let started = Cell::new(0);
-        let task = load_batches(ids.len(), |start| {
-            let media_id = ids[start];
-            let index = started.get();
-            started.set(index + 1);
-            let ready = receivers.borrow_mut()[index].take().unwrap();
-            async move {
-                ready.await.unwrap();
-                Ok(vec![WatchingMetadata {
-                    media_id,
-                    ..Default::default()
-                }])
-            }
-        });
+        let parts = std::sync::Mutex::new(Vec::new());
+        let task = load_batches(
+            ids.len(),
+            |start| {
+                let media_id = ids[start];
+                let index = started.get();
+                started.set(index + 1);
+                let ready = receivers.borrow_mut()[index].take().unwrap();
+                async move {
+                    ready.await.unwrap();
+                    Ok(vec![WatchingMetadata {
+                        media_id,
+                        ..Default::default()
+                    }])
+                }
+            },
+            |items| parts.lock().unwrap().push(items.len()),
+        );
         futures_util::pin_mut!(task);
         assert!(futures_util::poll!(&mut task).is_pending());
         assert_eq!(started.get(), CONCURRENT_BATCHES);
@@ -307,6 +326,15 @@ mod tests {
 
         let items = task.await.unwrap();
         assert_eq!(started.get(), CONCURRENT_BATCHES + 1);
+        // Every batch but the last is reported, with those before it.
+        assert!(
+            parts
+                .lock()
+                .unwrap()
+                .iter()
+                .copied()
+                .eq(1..=CONCURRENT_BATCHES)
+        );
         assert!(
             items
                 .iter()
@@ -318,16 +346,20 @@ mod tests {
     #[tokio::test]
     async fn a_failed_batch_does_not_return_partial_results() {
         let ids: Vec<_> = (1..=BATCH_SIZE as u32 + 1).collect();
-        let result = load_batches(ids.len(), |start| async move {
-            if start == 0 {
-                Ok(vec![WatchingMetadata {
-                    media_id: 1,
-                    ..Default::default()
-                }])
-            } else {
-                Err("batch failed".to_owned())
-            }
-        })
+        let result = load_batches(
+            ids.len(),
+            |start| async move {
+                if start == 0 {
+                    Ok(vec![WatchingMetadata {
+                        media_id: 1,
+                        ..Default::default()
+                    }])
+                } else {
+                    Err("batch failed".to_owned())
+                }
+            },
+            |_| (),
+        )
         .await;
         assert_eq!(result.unwrap_err(), "batch failed");
     }

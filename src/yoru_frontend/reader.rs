@@ -1239,13 +1239,22 @@ impl Reader {
                 s.jump = None;
             }
             let page = s.page;
-            activity = match (s.active.as_ref(), view.activity(ui)) {
-                (Some(Active::Local { chapter, .. }), Some(finished))
-                    if s.id <= i32::MAX as u32 =>
+            let reading = match &s.active {
+                Some(Active::Local { chapter, .. }) => Some((*chapter, false)),
+                Some(Active::Online(release))
+                    if !s.cx.settings.borrow().look.online_progress_off =>
                 {
+                    // Without a number, it only counts as having started.
+                    Some((release.number.unwrap_or(0), true))
+                }
+                _ => None,
+            };
+            activity = match (reading, view.activity(ui)) {
+                (Some((chapter, online)), Some(finished)) if s.id <= i32::MAX as u32 => {
                     let next = progress::Activity {
-                        chapter: *chapter,
+                        chapter,
                         finished,
+                        online,
                     };
                     if s.activity.is_some_and(|old| {
                         old.chapter == next.chapter && (old.finished || !finished)

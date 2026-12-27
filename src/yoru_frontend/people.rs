@@ -17,7 +17,7 @@ use yoru::{
     widgets::{ButtonStyle, ScrollArea, ScrollAreaHandle, Text, TextInputHandle},
 };
 use zanui::backend::{
-    cache::{AnimePage, ImageType, MediaKind},
+    cache::{AnimePage, MediaKind},
     community::{self, Character, CharacterMedia, CharacterPage},
     settings::{Settings, SettingsStore},
     studios::{self, StudioAnimeSort, StudioCatalog, StudioPage},
@@ -28,7 +28,9 @@ use crate::yoru_frontend::controls::{Button, ButtonHandle};
 use super::{
     CLEAR, Context, Route, action, action_button, heading,
     i18n::{fill, tr},
-    label, markdown, motion, page, row,
+    label, markdown, motion, page,
+    parts::{self, Update},
+    row,
     skeleton::Skeleton,
 };
 
@@ -116,6 +118,8 @@ impl Request {
         kind: Kind,
         favorites: Vec<u32>,
         include_adult: bool,
+        force: bool,
+        on_part: impl Fn(Data) + Send + Sync,
     ) -> Result<Data, String> {
         match self {
             Self::List(
@@ -124,42 +128,59 @@ impl Request {
                     page,
                 },
             ) => {
-                let credits = community::media_characters(id, page).await?;
+                let credits = if force {
+                    community::refresh_media_characters(id, page).await?
+                } else {
+                    community::media_characters(id, page).await?
+                };
                 Ok(Data::Characters(list, credits))
             }
             Self::List(list) => match kind {
                 Kind::Characters => {
                     let page = match &list.source {
+                        Source::Search(query) if force => {
+                            community::refresh_characters(query, list.page).await?
+                        }
                         Source::Search(query) => community::characters(query, list.page).await?,
                         Source::Cast(_) => unreachable!(),
                         Source::Favorites if favorites.is_empty() => CharacterPage::default(),
                         Source::Favorites => {
-                            community::favorite_characters(&favorites, list.page, false).await?
+                            community::favorite_characters(&favorites, list.page, force).await?
                         }
                     };
                     Ok(Data::Characters(list, page))
                 }
                 Kind::Studios => {
                     let page = match &list.source {
+                        Source::Search(query) if force => {
+                            studios::refresh_studios(query, list.page).await?
+                        }
                         Source::Search(query) => studios::search_studios(query, list.page).await?,
                         Source::Cast(_) => unreachable!(),
                         Source::Favorites if favorites.is_empty() => StudioPage::default(),
                         Source::Favorites => {
-                            studios::favorite_studios(&favorites, list.page, false).await?
+                            studios::favorite_studios(&favorites, list.page, force).await?
                         }
                     };
                     Ok(Data::Studios(list, page))
                 }
             },
-            Self::Character(id) => community::character(id).await.map(Data::Character),
-            Self::Studio(listing) => studios::studio_catalog(
-                listing.id,
-                listing.page as i32,
-                include_adult,
-                listing.sort,
-            )
-            .await
-            .map(|catalog| Data::Studio(catalog, listing)),
+            Self::Character(id) if force => {
+                community::refresh_character(id).await.map(Data::Character)
+            }
+            Self::Character(id) => {
+                let part = |character: &Character| on_part(Data::Character(character.clone()));
+                community::character(id, part).await.map(Data::Character)
+            }
+            Self::Studio(listing) => {
+                let StudioListing { id, page, sort } = listing;
+                let catalog = if force {
+                    studios::refresh_studio_catalog(id, page as i32, include_adult, sort).await?
+                } else {
+                    studios::studio_catalog(id, page as i32, include_adult, sort).await?
+                };
+                Ok(Data::Studio(catalog, listing))
+            }
         }
     }
 }
@@ -198,6 +219,56 @@ struct Feed {
     status: Option<NodeId>,
     next: Option<Request>,
     loading: bool,
+    /// The first page is loading, or being refreshed.
+    busy: bool,
+    /// It was refreshed, so the pages after it are too.
+    fresh: bool,
+}
+
+/// The titles a character is in, which may still be loading.
+#[derive(Clone, Default)]
+struct Appearances {
+    media: Rc<RefCell<Vec<CharacterMedia>>>,
+    title: Rc<Cell<Option<NodeId>>>,
+    status: Rc<Cell<Option<NodeId>>>,
+}
+
+impl Appearances {
+    fn set(&self, ui: &mut Ui, media: Vec<CharacterMedia>, more: bool) {
+        let total = media.len();
+        *self.media.borrow_mut() = media;
+        let title = match total {
+            0 => tr("related_titles").to_owned(),
+            _ => format!(
+                "{}  ·  {total}{}",
+                tr("related_titles"),
+                if more { "+" } else { "" }
+            ),
+        };
+        refill(ui, &self.title, |ui| page::section(ui, &title, Size::Fill));
+        refill(ui, &self.status, |ui| {
+            if more {
+                label(ui, tr("loading_more"));
+            } else if total == 0 {
+                label(ui, tr("no_related_titles_yet"));
+            }
+        });
+    }
+
+    fn fail(&self, ui: &mut Ui, error: &str, retry: impl Fn(&mut Ui) + 'static) {
+        refill(ui, &self.status, |ui| {
+            label(ui, error);
+            action(ui, tr("retry"), 82.0, retry);
+        });
+    }
+}
+
+fn refill(ui: &mut Ui, slot: &Cell<Option<NodeId>>, content: impl FnOnce(&mut Ui)) {
+    if let Some(slot) = slot.get()
+        && ui.clear_children(slot)
+    {
+        ui.child_of(slot, content);
+    }
 }
 
 /// Start fetching before the reader reaches the last card.
@@ -308,16 +379,22 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
                 .or_else(|| studio.map(|id| Request::Studio(StudioListing::new(id))))
                 .unwrap_or(Request::List(listing));
             browser.load(ui, request);
+            let feed = browser.feed.clone();
+            cx.refresh_action(
+                ui,
+                move || feed.borrow().busy,
+                move |ui| browser.refresh(ui),
+            );
         });
     });
 }
 
-/// The search field takes the toolbar's width minus the Search, Refresh and Clear buttons.
+/// The search field takes the toolbar's width minus the Search and Clear buttons.
 fn input_width(ui: &Ui, tab: bool) -> f32 {
     let window = ui.window_size().x();
     let page = window - super::rail_width(window) - 2.0 * super::chrome::page_inset(window);
-    // Three buttons, the favorites tab and the gaps around them.
-    (page - (78.0 + 90.0 + 72.0) - 3.0 * 8.0 - if tab { 218.0 } else { 0.0 }).max(120.0)
+    // Two buttons, the favorites tab and the gaps around them.
+    (page - (78.0 + 72.0) - 2.0 * 8.0 - if tab { 218.0 } else { 0.0 }).max(120.0)
 }
 
 impl Browser {
@@ -433,12 +510,6 @@ impl Browser {
                 let (page, input) = (self.clone(), field.clone());
                 action(ui, tr("search"), 78.0, move |ui| {
                     page.search(ui, &input.text())
-                });
-                let (page, input) = (self.clone(), field.clone());
-                action(ui, tr("refresh"), 90.0, move |ui| {
-                    let list = page.listing.borrow().clone();
-                    input.set_text(ui, "");
-                    page.load(ui, Request::List(Listing { page: 1, ..list }));
                 });
                 let (page, input) = (self.clone(), field.clone());
                 action(ui, tr("clear"), 72.0, move |ui| {
@@ -562,32 +633,49 @@ impl Browser {
         });
         *self.feed.borrow_mut() = Feed {
             scope: Some(scope),
+            busy: true,
             ..Feed::default()
         };
         let kind = self.kind;
         let pending = request.clone();
         let browser = self.clone();
-        self.cx.task(
+        // A character that is on screen while the rest of its titles load.
+        let mut open: Option<Appearances> = None;
+        parts::load(
             ui,
+            &self.cx,
             scope,
-            async move {
-                tokio::time::timeout(
-                    REQUEST_TIMEOUT,
-                    pending.fetch(kind, favorites, include_adult),
-                )
-                .await
-                .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+            move |parts| async move {
+                let on_part = |data| parts.show(data);
+                let fetch = pending.fetch(kind, favorites, include_adult, false, on_part);
+                tokio::time::timeout(REQUEST_TIMEOUT, fetch)
+                    .await
+                    .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
             },
-            move |ui, result| {
+            move |ui, update| {
+                let (result, more) = match update {
+                    Update::Preview(data) => (Ok(data), true),
+                    Update::Finished(result) => (result, false),
+                };
+                browser.feed.borrow_mut().busy = more;
+                if let Some(open) = &open {
+                    match result {
+                        Ok(Data::Character(character)) => open.set(ui, character.media, more),
+                        Ok(_) => (),
+                        Err(error) => {
+                            let retry = browser.clone();
+                            let failed = request.clone();
+                            open.fail(ui, &error, move |ui| retry.load(ui, failed.clone()));
+                        }
+                    }
+                    return;
+                }
                 // A new search, page, or detail replaces this request's node.
                 if !ui.clear_children(scope) {
                     return;
                 }
                 ui.child_of(scope, |ui| match result {
-                    Ok(Data::Characters(list, page)) => browser.characters(ui, list, page),
-                    Ok(Data::Studios(list, page)) => browser.studios(ui, list, page),
-                    Ok(Data::Character(character)) => browser.character(ui, Rc::new(character)),
-                    Ok(Data::Studio(catalog, page)) => browser.studio(ui, catalog, page),
+                    Ok(data) => open = browser.draw(ui, data, more),
                     Err(error) => {
                         heading(ui, tr("anilist_load_failed"));
                         browser.paragraph(ui, &error);
@@ -603,6 +691,67 @@ impl Browser {
                         });
                     }
                 });
+            },
+        );
+    }
+
+    fn draw(&self, ui: &mut Ui, data: Data, more: bool) -> Option<Appearances> {
+        match data {
+            Data::Characters(list, page) => self.characters(ui, list, page),
+            Data::Studios(list, page) => self.studios(ui, list, page),
+            Data::Studio(catalog, page) => self.studio(ui, catalog, page),
+            Data::Character(character) => return Some(self.character(ui, character, more)),
+        }
+        None
+    }
+
+    /// Asks AniList again. What is on screen stays until the answer is there.
+    fn refresh(&self, ui: &mut Ui) {
+        let Some(scope) = self.feed.borrow().scope else {
+            return;
+        };
+        let detail = self.visit.detail.borrow().clone();
+        let is_list = detail.is_none();
+        let request = detail.unwrap_or_else(|| Request::List(self.listing.borrow().clone()));
+        self.feed.borrow_mut().busy = true;
+        let (favorites, include_adult) = self.fetch_args(&request);
+        let kind = self.kind;
+        let browser = self.clone();
+        self.cx.task(
+            ui,
+            scope,
+            async move {
+                let fetch = request.fetch(kind, favorites, include_adult, true, |_| ());
+                tokio::time::timeout(REQUEST_TIMEOUT, fetch)
+                    .await
+                    .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+            },
+            move |ui, result| {
+                let data = match result {
+                    Ok(data) => data,
+                    Err(error) => {
+                        browser.feed.borrow_mut().busy = false;
+                        let title = tr("detail_refresh_failed");
+                        browser.cx.notifications.push(ui, title, error);
+                        return;
+                    }
+                };
+                let root = browser.scroll.root;
+                let scroll = super::page_scroll::position(ui, root);
+                // A new screen also drops a next page that is still loading for the old one.
+                let scope = browser.screen(ui, |_| {});
+                *browser.feed.borrow_mut() = Feed {
+                    scope: Some(scope),
+                    fresh: true,
+                    ..Feed::default()
+                };
+                ui.child_of(scope, |ui| {
+                    browser.draw(ui, data, false);
+                });
+                // A list starts over with its first page.
+                if !is_list {
+                    super::page_scroll::restore(ui, root, scroll);
+                }
             },
         );
     }
@@ -659,10 +808,10 @@ impl Browser {
     }
 
     fn load_more(&self, ui: &mut Ui, request: Request) {
-        let (scope, status) = {
+        let (scope, status, fresh) = {
             let mut feed = self.feed.borrow_mut();
             feed.loading = true;
-            (feed.scope, feed.status)
+            (feed.scope, feed.status, feed.fresh)
         };
         let (Some(scope), Some(status)) = (scope, status) else {
             return;
@@ -679,7 +828,7 @@ impl Browser {
             async move {
                 tokio::time::timeout(
                     REQUEST_TIMEOUT,
-                    pending.fetch(kind, favorites, include_adult),
+                    pending.fetch(kind, favorites, include_adult, fresh, |_| ()),
                 )
                 .await
                 .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
@@ -845,10 +994,7 @@ impl Browser {
                 entry.title_romaji.as_deref(),
                 entry.title_native.as_deref(),
             );
-            let image = match &entry.image {
-                ImageType::ImageUrl(url) | ImageType::CachedImage(url) => url,
-                _ => "",
-            };
+            let image = entry.image.as_deref().unwrap_or_default();
             if let Ok(id) = u32::try_from(entry.id) {
                 self.title_item(ui, id, title, tr("anime"), image);
             }
@@ -896,16 +1042,20 @@ impl Browser {
         self.begin_feed(ui, grid, next_list(list, page.has_next_page));
     }
 
-    fn character(&self, ui: &mut Ui, character: Rc<Character>) {
+    fn character(&self, ui: &mut Ui, mut character: Character, more: bool) -> Appearances {
         self.show_head(ui, false);
         self.back(ui);
+        let media = std::mem::take(&mut character.media);
+        let appearances = Appearances::default();
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto).gap(page::SECTION - 8.0),
             |ui| {
                 self.character_hero(ui, &character);
-                self.related(ui, character);
+                self.related(ui, &appearances);
             },
         );
+        appearances.set(ui, media, more);
+        appearances
     }
 
     /// The portrait, with the name, what is known and what can be done beside it.
@@ -933,14 +1083,14 @@ impl Browser {
                         |ui| {
                             super::catalog::styled_text_block(
                                 ui,
-                                &markdown::hide_spoilers(&character.name),
+                                &markdown::short(&character.name),
                                 28.0,
                                 Text::bold,
                             );
                             if character.native_name != character.name
                                 && !character.native_name.is_empty()
                             {
-                                theme::text(&markdown::hide_spoilers(&character.native_name))
+                                theme::text(&markdown::short(&character.native_name))
                                     .font_size(15.0)
                                     .color(theme::muted())
                                     .build(ui);
@@ -991,43 +1141,36 @@ impl Browser {
             StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
             |ui| {
                 page::section(ui, tr("about"), Size::Fill);
-                markdown::with_spoilers(ui, description, biography);
+                markdown::with_spoilers(ui, description, None, biography);
             },
         );
     }
 
-    fn related(&self, ui: &mut Ui, character: Rc<Character>) {
+    fn related(&self, ui: &mut Ui, appearances: &Appearances) {
+        let slot = |ui: &mut Ui| {
+            Some(ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto).gap(6.0),
+                |_| {},
+            ))
+        };
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto).gap(page::GAP),
             |ui| {
-                let total = character.media.len();
-                let title = if total == 0 {
-                    tr("related_titles").to_owned()
-                } else {
-                    format!("{}  ·  {total}", tr("related_titles"))
-                };
-                page::section(ui, &title, Size::Fill);
-                if total == 0 {
-                    label(ui, tr("no_related_titles_yet"));
-                    return;
-                }
+                appearances.title.set(slot(ui));
                 let grid = grid(ui, 186.0);
-                let shown = Rc::new(Cell::new(APPEARANCES_PER_PAGE.min(total)));
-                ui.child_of(grid, |ui| {
-                    self.media_cards(ui, &character.media[..shown.get()])
-                });
                 let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
+                appearances.status.set(slot(ui));
                 let browser = self.clone();
+                let media = appearances.media.clone();
+                let mut shown = 0;
                 ui.on_update(watcher, move |ui, _| {
-                    let start = shown.get();
-                    if start >= total || !browser.near_end(ui) {
+                    let media = media.borrow();
+                    if shown >= media.len() || (shown > 0 && !browser.near_end(ui)) {
                         return;
                     }
-                    let end = (start + APPEARANCES_PER_PAGE).min(total);
-                    shown.set(end);
-                    ui.child_of(grid, |ui| {
-                        browser.media_cards(ui, &character.media[start..end])
-                    });
+                    let end = (shown + APPEARANCES_PER_PAGE).min(media.len());
+                    ui.child_of(grid, |ui| browser.media_cards(ui, &media[shown..end]));
+                    shown = end;
                 });
             },
         );
@@ -1271,11 +1414,11 @@ impl Browser {
     fn toggle_favorite(&self, id: u32) -> Result<bool, String> {
         let kind = self.kind;
         let saved = !kind.favorites(&self.cx.settings.borrow()).contains(&id);
-        let store = SettingsStore::open().map_err(|error| error.to_string())?;
         // Update only this ID, keeping settings written by other screens.
-        let mut disk = store.load().map_err(|error| error.to_string())?;
-        set_favorite(kind.favorites_mut(&mut disk), id, saved);
-        store.save(&disk).map_err(|error| error.to_string())?;
+        SettingsStore::open()?.update(|disk| {
+            set_favorite(kind.favorites_mut(disk), id, saved);
+            Ok(())
+        })?;
         set_favorite(
             kind.favorites_mut(&mut self.cx.settings.borrow_mut()),
             id,
@@ -1500,7 +1643,7 @@ fn facts(ui: &mut Ui, character: &Character) {
                             .color(theme::muted())
                             .selectable(false)
                             .build(ui);
-                        theme::text(&markdown::hide_spoilers(value.trim()))
+                        theme::text(&markdown::short(value.trim()))
                             .bold()
                             .width(Size::Auto)
                             .build(ui);

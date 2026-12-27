@@ -10,7 +10,7 @@ use super::{
 pub type CacheResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 // AnimePage's archived layout changed. Never interpret older payloads as this schema.
-pub(super) const METADATA_HEADER: &[u8] = b"ZANUI-METADATA-5";
+pub(super) const METADATA_HEADER: &[u8] = b"ZANUI-METADATA-6";
 
 pub(super) fn versioned_payload(bytes: &[u8]) -> Vec<u8> {
     let mut payload = Vec::with_capacity(METADATA_HEADER.len() + bytes.len());
@@ -39,7 +39,7 @@ impl Value for DBOperation {
     }
 
     fn type_name() -> TypeName {
-        TypeName::new("DBAnimePageV5")
+        TypeName::new("DBAnimePageV6")
     }
 }
 

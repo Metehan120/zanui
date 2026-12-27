@@ -15,7 +15,7 @@ use zanui::backend::{
 };
 
 use super::super::{
-    Context, Route, Update, action, cache_first,
+    Context, Route, Update, action, cache_then_parts,
     detail::{description, links},
     detail_hero::{metadata, status_name},
     media_id, replace, slot, styled_text_block, title, wrapped,
@@ -211,14 +211,14 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
 
     let view = context.clone();
     let mut cached_at = None;
-    cache_first(
+    cache_then_parts(
         ui,
         &context,
         body,
         async move { ANILIST_CLIENT.cached_media_by_id(id).await },
-        async move {
+        move |parts| async move {
             ANILIST_CLIENT
-                .get_media_by_id(id)
+                .load_media_by_id(id, false, |page| parts.show(page.clone()))
                 .await
                 .map_err(|error| error.to_string())
         },
@@ -252,7 +252,7 @@ fn overview(ui: &mut Ui, cx: &Context, page: &AnimePage, width: f32) {
     ui.stack(
         StackLayout::new(axis, Size::Fill, Size::Auto).gap(16.0),
         |ui| {
-            let art = super::cover(ui, cx, &page.image, name, cover_width, 10);
+            let art = super::cover(ui, cx, page.image.as_deref(), name, cover_width, 10);
             super::adult_badge(ui, art, page);
             // Side by side, the text column is capped at the cover's height; the synopsis scrolls.
             let column = if axis == Axis::Horizontal {
@@ -322,7 +322,7 @@ fn synopsis(ui: &mut Ui, page: &AnimePage) {
         .color(theme::muted())
         .selectable(false)
         .build(ui);
-    markdown::with_spoilers(ui, &page.description, |ui, raw| {
+    markdown::with_spoilers(ui, &page.description, media_id(page.id), |ui, raw| {
         let synopsis = description(raw);
         wrapped(
             ui,

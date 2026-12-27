@@ -20,9 +20,10 @@ use zanui::backend::{
     anilist::ANILIST_CLIENT,
     cache::{AnimePage, MediaKind, recommendation_candidates, storage::now},
     library::{Library, ListStatus},
+    settings::Settings,
 };
 
-use super::{Context, Update, cache_first, cards, label, media_id, replace, slot};
+use super::{Context, Update, cache_first, cards, hidden_genres, label, media_id, replace, slot};
 use crate::yoru_frontend::{
     controls::{Button, ButtonHandle},
     page, theme,
@@ -40,7 +41,8 @@ const DISCOVERY_PAGES: i32 = 5;
 type Taste = BTreeMap<String, u64>;
 
 pub(super) fn mount(ui: &mut Ui, cx: &Context, root: NodeId, library: &Library) {
-    let profile = taste(library);
+    let hidden = hidden_genres::of(&cx.settings.borrow());
+    let profile = wanted_taste(library, &hidden);
     let Some((key, _)) = profile.iter().max_by_key(|(_, weight)| *weight) else {
         return;
     };
@@ -82,6 +84,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, root: NodeId, library: &Library) 
         let view = Picks {
             cx: cx.clone(),
             profile: Rc::new(profile),
+            hidden,
             genre,
             saved: Rc::new(library.entries.iter().map(|entry| entry.media_id).collect()),
             header,
@@ -100,6 +103,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, root: NodeId, library: &Library) 
 struct Picks {
     cx: Context,
     profile: Rc<Taste>,
+    hidden: Vec<&'static str>,
     genre: String,
     saved: Rc<BTreeSet<u32>>,
     header: NodeId,
@@ -151,6 +155,7 @@ impl Picks {
         }
 
         let genre = self.genre.clone();
+        let hidden = self.hidden.clone();
         let view = self.clone();
         let mut cached = Vec::new();
         cache_first(
@@ -164,6 +169,7 @@ impl Picks {
                     is_adult: Some(false),
                     sort: Some(vec![MediaSort::TrendingDesc].into()),
                     genre: Some(genre.into()),
+                    genre_not_in: (!hidden.is_empty()).then(|| hidden.into()),
                     page: Some(page),
                     per_page: Some(24),
                     ..Default::default()
@@ -178,7 +184,8 @@ impl Picks {
                     .map_err(|error| error.to_string())
             },
             move |ui, update| match update {
-                Update::Preview(pages) => {
+                Update::Preview(mut pages) => {
+                    pages.retain(|page| !hidden_genres::hides(&view.hidden, page));
                     cached = pages;
                     if view.state.borrow().ids.is_empty() {
                         let picks =
@@ -293,8 +300,18 @@ fn genres(values: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-pub(in crate::yoru_frontend) fn has_home_picks(library: &Library) -> bool {
-    !taste(library).is_empty()
+pub(in crate::yoru_frontend) fn has_home_picks(library: &Library, settings: &Settings) -> bool {
+    !wanted_taste(library, &hidden_genres::of(settings)).is_empty()
+}
+
+fn wanted_taste(library: &Library, hidden: &[&str]) -> Taste {
+    let mut taste = taste(library);
+    taste.retain(|genre, _| {
+        !hidden
+            .iter()
+            .any(|hidden| hidden.eq_ignore_ascii_case(genre))
+    });
+    taste
 }
 
 fn taste(library: &Library) -> Taste {

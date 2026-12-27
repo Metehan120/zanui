@@ -14,7 +14,7 @@ ZanUI is a desktop app for discovering anime and manga, tracking your library, a
 
 ## Download
 
-Get ZanUI 2.1 from the [release page](https://github.com/Metehan120/zanui/releases/latest):
+Get ZanUI 2.2 from the [release page](https://github.com/Metehan120/zanui/releases/latest):
 
 - **Windows:** open `zanui-windows-x86-64.exe`. It isn’t signed, so Windows may ask you to confirm.
 - **Linux:** extract `zanui-linux-x86-64.tar.gz` and run `./zanui`, or run `./install.sh` to add it to your app menu. `./uninstall.sh` removes it again and keeps your library.
@@ -64,7 +64,7 @@ Browse trending, popular, and upcoming anime or manga, explore casts and studios
 
 | Title Details · Light theme | Title Details · Dark theme |
 | :---: | :---: |
-| ![Wide Koori no Jouheki 2nd Season title details in the light theme](docs/screenshots/title-details.webp) | ![The same wide Koori no Jouheki 2nd Season title details in the dark theme](docs/screenshots/title-details-dark.webp) |
+| ![Wide Black Clover 2nd Season title details in the light theme](docs/screenshots/title-details.webp) | ![The same wide Black Clover 2nd Season title details in the dark theme](docs/screenshots/title-details-dark.webp) |
 
 ### Keep a library that works without an account
 

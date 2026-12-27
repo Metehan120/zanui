@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::backend::cache::{
-    ANIME_PAGE_CACHE, AnimePage, Cache, ID, ImageType, MediaKind, SearchPage,
+    ANIME_PAGE_CACHE, AnimePage, Cache, ID, MediaKind, SearchPage,
     image::{IMAGE_CACHE, ImageCache},
     service::CacheService,
     storage::{CACHE_TTL, CacheEpoch, SEARCH_CACHE_TTL},
@@ -92,7 +92,7 @@ query MediaRecommendations($id: Int!, $page: Int!) {
             nodes {
                 mediaRecommendation {
                     id type title { userPreferred romaji english native }
-                    coverImage { large } format seasonYear averageScore isAdult chapters volumes
+                    coverImage { large } format seasonYear averageScore isAdult chapters volumes genres
                 }
             }
         }
@@ -254,7 +254,7 @@ impl Client {
                 return None;
             }
             self.cached_search(
-                format!("recommendations:v2:{id}:{page}:{include_adult}"),
+                format!("recommendations:v3:{id}:{page}:{include_adult}"),
                 CACHE_TTL,
             )
             .await
@@ -373,7 +373,7 @@ impl Client {
                     message: "Recommendations require id > 0 and page > 0".into(),
                 });
             }
-            let key = format!("recommendations:v2:{id}:{page}:{include_adult}");
+            let key = format!("recommendations:v3:{id}:{page}:{include_adult}");
             let cache = self.cache();
             let service = CacheService::new(cache.storage());
             let reader = Arc::clone(&cache);
@@ -528,15 +528,21 @@ impl Client {
 
     /// Fetches full anime or manga detail.
     pub async fn get_media_by_id(&self, id: u32) -> Result<AnimePage, AniListError> {
-        self.load_media_by_id(id, false).await
+        self.load_media_by_id(id, false, |_| ()).await
     }
 
     /// Forces detail and artwork revalidation without evicting data on failure.
     pub async fn refresh_media_by_id(&self, id: u32) -> Result<AnimePage, AniListError> {
-        self.load_media_by_id(id, true).await
+        self.load_media_by_id(id, true, |_| ()).await
     }
 
-    async fn load_media_by_id(&self, id: u32, force: bool) -> Result<AnimePage, AniListError> {
+    /// `on_part` gets the details before their artwork is downloaded.
+    pub async fn load_media_by_id(
+        &self,
+        id: u32,
+        force: bool,
+        on_part: impl Fn(&AnimePage) + Send + Sync,
+    ) -> Result<AnimePage, AniListError> {
         super::timing::measure(async {
             if id == 0 || id > i32::MAX as u32 {
                 return Err(AniListError::BadRequest {
@@ -572,8 +578,9 @@ impl Client {
                                 message: "AniList returned a mismatched media ID".into(),
                             });
                         }
-                        let mut page = AnimePage::from(media);
-                        cache_page_images(&mut page, self.images.as_deref(), force, artwork_epoch)
+                        let page = AnimePage::from(media);
+                        on_part(&page);
+                        cache_page_images(&page, self.images.as_deref(), force, artwork_epoch)
                             .await;
                         Ok(page)
                     },
@@ -586,29 +593,14 @@ impl Client {
 }
 
 async fn cache_page_images(
-    page: &mut AnimePage,
+    page: &AnimePage,
     images: Option<&ImageCache>,
     force: bool,
     epoch: CacheEpoch,
 ) {
     let images = images.unwrap_or_else(|| &IMAGE_CACHE);
-    for image in std::iter::once(&mut page.image).chain(page.banner.iter_mut()) {
-        if !matches!(image, ImageType::ImageUrl(_)) {
-            continue;
-        }
-        let ImageType::ImageUrl(url) = image else {
-            unreachable!();
-        };
-        let url = url.clone();
-        let result = images
-            .load_for_parent(&url, force, epoch)
-            .await
-            .map(|(_, _, admitted)| {
-                if admitted {
-                    *image = ImageType::CachedImage(url);
-                }
-            });
-        if let Err(error) = result {
+    for url in page.image.iter().chain(&page.banner) {
+        if let Err(error) = images.load_for_parent(url, force, epoch).await {
             eprintln!("Could not cache image for media {}: {error}", page.id);
         }
     }

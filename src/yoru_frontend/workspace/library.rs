@@ -487,8 +487,8 @@ fn edit_button(
     });
 }
 
-/// The buttons for the cast and the staff of a title. The controls of a title in the library need
-/// their room, so one button with a menu takes their place.
+/// The buttons for the cast and the staff of a title, and one with a menu that can take their
+/// place: on every page, or only for anime in the library, whose controls need the room.
 #[derive(Clone, Copy)]
 pub(in crate::yoru_frontend) struct Credits {
     pub(in crate::yoru_frontend) separate: [NodeId; 2],
@@ -904,8 +904,14 @@ fn check_detail(ui: &mut Ui, cx: &Context, controls: DetailControls, page: Rc<An
         move |ui, result| {
             ui.clear_children(controls.actions);
             ui.clear_children(controls.quick);
-            let separate = callback_cx.settings.borrow().look.separate_credits;
-            let merge = !separate && matches!(result, Ok(Some(_)));
+            let (always, separate) = {
+                let look = &callback_cx.settings.borrow().look;
+                (look.merge_all_credits, look.separate_credits)
+            };
+            // Manga has no "Where to watch", so there is room for both.
+            let manga = page.media_type == Some(MediaKind::Manga);
+            let in_library = matches!(result, Ok(Some(_)));
+            let merge = always || (!separate && !manga && in_library);
             controls.credits.merge(ui, merge);
             ui.child_of(controls.actions, |ui| match result {
                 Ok(Some(entry)) => detail_edit(ui, &callback_cx, controls, &page, &entry),

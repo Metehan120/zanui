@@ -884,6 +884,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-queue"
+version = "0.3.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "crossbeam-skiplist"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1271,6 +1280,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast_image_resize"
+version = "5.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fbc7fe45cf92b43817ff62a3723e862b85bd1d06288f63007f7645d1d2f7a060"
+dependencies = [
+ "bytemuck",
+ "cfg-if",
+ "document-features",
+ "image",
+ "num-traits",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1632,8 +1655,6 @@ version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
 dependencies = [
- "allocator-api2",
- "equivalent",
  "foldhash 0.1.5",
 ]
 
@@ -5460,16 +5481,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "whirlwind"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19bdd6495360c0280cb4910c4dc98472cf2a8e3a9fe0f1b55290956fa312dc07"
-dependencies = [
- "crossbeam-utils",
- "hashbrown 0.15.5",
-]
-
-[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6217,14 +6228,16 @@ dependencies = [
 
 [[package]]
 name = "zanui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anilist_moe",
  "ashpd",
  "chrono",
+ "crossbeam-queue",
  "crossbeam-skiplist",
  "directories",
  "env_logger",
+ "fast_image_resize",
  "fontdb",
  "futures-util",
  "getrandom 0.4.4",
@@ -6276,7 +6289,6 @@ dependencies = [
  "wasmi",
  "wasmparser 0.263.0",
  "wat",
- "whirlwind",
  "xxhash-rust",
  "zeroize",
  "zip",

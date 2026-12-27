@@ -1,11 +1,6 @@
-//! Bounded metadata memory storage. Reads use the concurrent map directly;
-//! only admissions and clears share a short, synchronous gate.
+//! Bounded metadata memory storage. Nothing here takes a lock.
 
-use std::{
-    borrow::Borrow,
-    sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
-};
+use std::{borrow::Borrow, time::Duration};
 
 use crossbeam_skiplist::SkipMap;
 
@@ -41,7 +36,6 @@ impl<V> MemoryRecord<V> {
 pub struct MemoryCache<K, V> {
     entries: SkipMap<K, MemoryRecord<V>>,
     capacity: usize,
-    revision: AtomicU64,
 }
 
 impl<K, V> MemoryCache<K, V>
@@ -53,7 +47,6 @@ where
         Self {
             entries: SkipMap::new(),
             capacity,
-            revision: AtomicU64::new(0),
         }
     }
 
@@ -77,49 +70,28 @@ where
         .then(|| record.clone())
     }
 
+    /// Keeps what is there if it is newer, such as a refresh that finished while an
+    /// older copy was being read from disk.
     pub fn insert(&self, key: K, record: MemoryRecord<V>) {
-        self.admit(key, record, None);
-    }
-
-    /// Capture before lookup/I/O; any intervening admission or clear invalidates it.
-    pub(super) fn revision(&self) -> u64 {
-        self.revision.load(Ordering::Acquire)
-    }
-
-    pub(super) fn insert_if_revision(
-        &self,
-        key: K,
-        record: MemoryRecord<V>,
-        revision: u64,
-    ) -> bool {
-        self.admit(key, record, Some(revision))
-    }
-
-    fn admit(&self, key: K, record: MemoryRecord<V>, revision: Option<u64>) -> bool {
         if self.capacity == 0 {
-            return false;
+            return;
         }
-        if revision.is_some_and(|revision| revision != self.revision.load(Ordering::Relaxed)) {
-            return false;
+        // Simultaneous inserts can exceed the capacity by one entry each, until the next one.
+        if !self.entries.contains_key(&key) {
+            while self.entries.len() >= self.capacity {
+                // Preserve the existing ordered-key eviction policy, not an LRU.
+                self.entries.pop_front();
+            }
         }
-
-        // Remove an overwrite before insertion so even concurrent readers never
-        // observe a temporary extra entry, and no unrelated key is evicted.
-        self.entries.remove(&key);
-        if self.entries.len() >= self.capacity {
-            // Preserve the existing ordered-key eviction policy, not an LRU.
-            self.entries.pop_front();
-        }
-        self.entries.insert(key, record);
-        // Publish after the mutation, so a revision captured mid-admission is
-        // invalidated before a waiting promotion can enter the gate.
-        self.revision.fetch_add(1, Ordering::Release);
-        true
+        let (fetched_at, generation) = (record.fetched_at, record.metadata_generation);
+        self.entries.compare_insert(key, record, |old| {
+            // Generations only grow, and one from before a clear is never read again.
+            (old.metadata_generation, old.fetched_at) <= (generation, fetched_at)
+        });
     }
 
     pub fn clear(&self) {
         self.entries.clear();
-        self.revision.fetch_add(1, Ordering::Release);
     }
 
     pub fn len(&self) -> usize {
@@ -128,5 +100,33 @@ where
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_newest_record_wins_in_any_order() {
+        let cache = MemoryCache::new(2);
+        let insert = |metadata_generation, fetched_at| {
+            cache.insert(
+                1,
+                MemoryRecord {
+                    value: (),
+                    fetched_at,
+                    metadata_generation,
+                },
+            );
+            cache.entries.get(&1).unwrap().value().fetched_at
+        };
+        assert_eq!(insert(0, 20), 20);
+        assert_eq!(insert(0, 10), 20);
+        assert_eq!(insert(0, 30), 30);
+        // After a clear, even an older copy replaces one that can no longer be read.
+        assert_eq!(insert(2, 5), 5);
+        assert_eq!(insert(0, 40), 5);
+        assert_eq!(cache.len(), 1);
     }
 }

@@ -166,6 +166,26 @@ impl Criteria {
     }
 }
 
+impl Criteria {
+    /// `options` without the hidden genres, unless a title is searched for or that genre asked for.
+    pub(super) fn options_without(
+        &self,
+        page: i32,
+        hidden: &[&'static str],
+    ) -> FetchMediaOptions<'static> {
+        let mut options = self.options(page);
+        if options.search.is_none() {
+            let hidden: Vec<_> = hidden
+                .iter()
+                .copied()
+                .filter(|genre| self.genre != Some(*genre))
+                .collect();
+            options.genre_not_in = (!hidden.is_empty()).then(|| hidden.into());
+        }
+        options
+    }
+}
+
 struct BrowserState {
     draft: Criteria,
     year_input: String,
@@ -957,7 +977,7 @@ const SEASONS: &[(&str, Option<MediaSeason>)] = &[
     ("summer", Some(MediaSeason::Summer)),
     ("fall", Some(MediaSeason::Fall)),
 ];
-const GENRES: &[&str] = &[
+pub(super) const GENRES: &[&str] = &[
     "Action",
     "Adventure",
     "Comedy",
@@ -1023,6 +1043,22 @@ mod tests {
         assert_eq!(options.search.as_deref(), Some("Frieren"));
         assert_eq!(options.sort.as_deref(), Some(&[MediaSort::SearchMatch][..]));
         assert_eq!(options.page, Some(2));
+    }
+
+    #[test]
+    fn hidden_genres_leave_searches_by_title_and_their_own_filter_alone() {
+        let mut criteria = Criteria::for_mode(Mode::Search);
+        let hidden = |criteria: &Criteria| {
+            let options = criteria.options_without(1, &["Horror", "Ecchi"]);
+            options.genre_not_in.map(|genres| genres.into_owned())
+        };
+        assert_eq!(hidden(&criteria), Some(vec!["Horror", "Ecchi"]));
+        criteria.genre = Some("Horror");
+        assert_eq!(hidden(&criteria), Some(vec!["Ecchi"]));
+        criteria.query = "Another".into();
+        assert_eq!(hidden(&criteria), None);
+        criteria.query.clear();
+        assert_eq!(criteria.options_without(1, &[]).genre_not_in, None);
     }
 
     #[test]

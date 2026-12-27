@@ -7,7 +7,9 @@ use crate::yoru_frontend::{
     Context, action, action_button,
     catalog::{detail::links, replace, slot, styled_text_block, wrapped},
     i18n::tr,
-    label, markdown, people,
+    label, markdown,
+    parts::{self, Update},
+    people,
     skeleton::Skeleton,
     theme,
 };
@@ -28,34 +30,55 @@ pub(super) fn open(ui: &mut Ui, cx: &Context, id: u32) {
 fn load(ui: &mut Ui, cx: &Context, results: NodeId, id: u32) {
     replace(ui, results, |ui| placeholders(ui, cx));
     let context = cx.clone();
-    cx.task(
+    // The credits so far, with a line below them for what is still to come.
+    let mut list: Option<(NodeId, NodeId)> = None;
+    let mut shown = 0;
+    parts::load(
         ui,
+        cx,
         results,
-        async move {
-            tokio::time::timeout(Duration::from_secs(70), community::media_staff(id))
+        move |parts| async move {
+            let staff = community::media_staff(id, |staff| parts.show(staff.to_vec()));
+            tokio::time::timeout(Duration::from_secs(70), staff)
                 .await
                 .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
         },
-        move |ui, result| {
-            replace(ui, results, |ui| match result {
-                Ok(entries) if entries.is_empty() => {
-                    label(ui, tr("no_staff_information_available_yet"));
-                }
-                Ok(entries) => {
-                    ui.stack(
-                        StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
-                        |ui| {
-                            for staff in entries {
-                                credit(ui, &context, staff);
-                            }
-                        },
-                    );
-                }
-                Err(error) => {
-                    wrapped(ui, &error);
-                    action(ui, tr("retry"), 84.0, move |ui| {
-                        load(ui, &context, results, id)
+        move |ui, update| {
+            let (entries, message) = match update {
+                Update::Preview(entries) => (entries, Some(tr("loading_more").to_owned())),
+                Update::Finished(Ok(entries)) if entries.is_empty() => {
+                    replace(ui, results, |ui| {
+                        label(ui, tr("no_staff_information_available_yet"))
                     });
+                    return;
+                }
+                Update::Finished(Ok(entries)) => (entries, None),
+                Update::Finished(Err(error)) => {
+                    let target = list.map_or(results, |(_, more)| more);
+                    let context = context.clone();
+                    replace(ui, target, |ui| {
+                        wrapped(ui, &error);
+                        action(ui, tr("retry"), 84.0, move |ui| {
+                            load(ui, &context, results, id)
+                        });
+                    });
+                    return;
+                }
+            };
+            let (credits, more) = *list.get_or_insert_with(|| {
+                let mut slots = None;
+                replace(ui, results, |ui| slots = Some((slot(ui), slot(ui))));
+                slots.unwrap_or((results, results))
+            });
+            ui.child_of(credits, |ui| {
+                for staff in entries.into_iter().skip(shown) {
+                    credit(ui, &context, staff);
+                    shown += 1;
+                }
+            });
+            replace(ui, more, |ui| {
+                if let Some(message) = &message {
+                    label(ui, message);
                 }
             });
         },
@@ -152,7 +175,7 @@ fn credit(ui: &mut Ui, cx: &Context, staff: Staff) {
                         );
                         replace(ui, body, |ui| {
                             if expanded {
-                                markdown::with_spoilers(ui, &bio, |ui, raw| {
+                                markdown::with_spoilers(ui, &bio, None, |ui, raw| {
                                     wrapped(ui, &people::description(raw));
                                 });
                             }

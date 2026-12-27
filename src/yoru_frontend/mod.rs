@@ -18,6 +18,7 @@ mod motion;
 mod notifications;
 mod page;
 mod page_scroll;
+mod parts;
 mod people;
 mod policies;
 mod reader;
@@ -57,6 +58,7 @@ use yoru::{
 };
 use zanui::backend::{
     cache::storage::APP_STORAGE,
+    library::LibraryStore,
     rate_limit::set_request_interval,
     settings::{Look, Settings, SettingsStore, cache_size_bytes},
 };
@@ -434,7 +436,10 @@ impl Context {
 
     fn clipped_to(&self, clip: NodeId) -> Self {
         let mut cx = self.clone();
-        cx.clips.push(clip);
+        // Twice would count its scrolling twice.
+        if !cx.clips.contains(&clip) {
+            cx.clips.push(clip);
+        }
         cx
     }
 
@@ -516,7 +521,7 @@ pub(super) fn run(
     let mut app = app
         .set_app_title("ZanUI — Yoru")
         .set_app_id("zanui")
-        .set_window_size(1280.0, 900.0)
+        .set_window_size(1280.0, 700.0)
         .set_min_window_size(960.0, 700.0);
 
     let waker = app.waker();
@@ -531,7 +536,11 @@ pub(super) fn run(
         setup(ui, runtime, settings, notice, waker, system_light);
         log_startup(&log_runtime, started, setup_started);
     });
-    app.run()
+    let result = app.run();
+    if let Err(error) = APP_STORAGE.close() {
+        log::warn!("Could not close the cache: {error}");
+    }
+    result
 }
 
 // Appends one line per launch to <local data>/profiling/startup_time.log.
@@ -588,6 +597,7 @@ fn setup(
     apply_interface_scale(ui, settings.interface_scale);
     ui.load_font(include_bytes!("../../font/ZanUIFallback-Regular.otf").to_vec());
     apply_look(ui, &settings.look);
+    markdown::set_spoilers(settings.look.spoilers);
     i18n::apply(settings.ui_language);
     controls::set_motion(settings.motion);
     theme::set_glass_controls(settings.onboarding_complete && settings.glass_home_page);
@@ -609,10 +619,18 @@ fn setup(
             apply(ui, output);
         }
     });
+    // Pages only load the library themselves if they show it.
+    let library_waker = waker.clone();
+    let library = workspace::submit_library(runtime.handle(), || LibraryStore::open()?.load());
+    runtime.spawn(async move {
+        let _ = library.await;
+        library_waker.request_redraw();
+    });
     let laid_out = artwork.clone();
     ui.add_on_layout(move |ui| laid_out.borrow_mut().update_visibility(ui));
 
     let root = ui.frame(Frame::new(Size::Fill, Size::Fill, background()));
+    ui.on_update(root, |ui, _| catalog::refresh_library_marks(ui));
     let width = rail_width(ui.window_size().x());
     ui.child_of(root, |ui| {
         ui.stack(StackLayout::horizontal(Size::Fill, Size::Fill), |ui| {

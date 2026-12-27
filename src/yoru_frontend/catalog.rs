@@ -8,24 +8,31 @@ use yoru::{
 use zanui::backend::{
     anilist::{ANILIST_CLIENT, RelationKind},
     cache::{
-        AnimePage, Format, ImageType, MediaKind, SearchPage,
+        AnimePage, Format, MediaKind, SearchPage,
         storage::{CACHE_TTL, SEARCH_CACHE_TTL, now},
     },
     settings::TitleLanguage,
 };
 
-use super::{Context, Route, action, label, row};
+use super::{
+    Context, Route, action, label,
+    parts::{self, Parts, Update},
+    row,
+};
 
 pub(super) mod browser;
 mod cards;
-pub(super) use cards::set_poster_size;
+pub(super) use cards::{refresh_library_marks, set_poster_size};
 mod detail;
 mod detail_hero;
 mod feed;
+mod hidden_genres;
+pub(super) use hidden_genres::choose as choose_hidden_genres;
 mod home;
 pub(super) mod home_layout;
 mod home_library;
 mod home_picks;
+pub(super) mod up_next;
 
 pub(super) use detail::links::{open as open_link, open_reporting as open_link_reporting};
 pub(super) use detail_hero::portrait;
@@ -123,21 +130,14 @@ fn title(page: &AnimePage, language: TitleLanguage) -> &str {
     )
 }
 
-fn image_url(image: &ImageType) -> Option<&str> {
-    match image {
-        ImageType::ImageUrl(url) | ImageType::CachedImage(url) if !url.is_empty() => Some(url),
-        _ => None,
-    }
-}
-
 fn media_id(raw: usize) -> Option<u32> {
     u32::try_from(raw)
         .ok()
         .filter(|id| (1..=i32::MAX as u32).contains(id))
 }
 
-fn poster(ui: &mut Ui, cx: &Context, image: &ImageType, width: f32, height: f32) -> NodeId {
-    if let Some(url) = image_url(image) {
+fn poster(ui: &mut Ui, cx: &Context, url: Option<&str>, width: f32, height: f32) -> NodeId {
+    if let Some(url) = url {
         cx.artwork(ui, url, width, height)
     } else {
         let frame = ui.frame(
@@ -178,11 +178,6 @@ fn kind_name(page: &AnimePage) -> &'static str {
     }
 }
 
-enum Update<T> {
-    Preview(T),
-    Finished(Result<T, String>),
-}
-
 fn cache_first<T: Send + 'static>(
     ui: &mut Ui,
     cx: &Context,
@@ -192,6 +187,35 @@ fn cache_first<T: Send + 'static>(
     apply: impl FnMut(&mut Ui, Update<T>) + 'static,
 ) {
     load_with_preview(ui, cx, scope, cached, fetch, |_| false, apply);
+}
+
+/// `cache_first` for a fetch that shows what it has before it is done.
+fn cache_then_parts<T, F>(
+    ui: &mut Ui,
+    cx: &Context,
+    scope: NodeId,
+    cached: impl Future<Output = Option<T>> + Send + 'static,
+    fetch: impl FnOnce(Parts<T>) -> F + 'static,
+    mut apply: impl FnMut(&mut Ui, Update<T>) + 'static,
+) where
+    T: Send + 'static,
+    F: Future<Output = Result<T, String>> + Send + 'static,
+{
+    let context = cx.clone();
+    cx.task(ui, scope, cached, move |ui, preview| {
+        if let Some(preview) = preview {
+            apply(ui, Update::Preview(preview));
+        }
+        let fetch = move |parts| {
+            let fetch = fetch(parts);
+            async move {
+                tokio::time::timeout(Duration::from_secs(40), fetch)
+                    .await
+                    .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+            }
+        };
+        parts::load(ui, &context, scope, fetch, apply);
+    });
 }
 
 fn load_with_preview<T: Send + 'static>(
@@ -259,20 +283,25 @@ impl PageTarget {
             Self::Media(criteria) if criteria.options(page).search.is_some() => SEARCH_CACHE_TTL,
             _ => CACHE_TTL,
         };
+        let hidden = hidden_genres::of(&cx.settings.borrow());
         load_with_preview(
             ui,
             cx,
             scope,
-            self.clone().cached(page),
-            self.clone().fetch(page, force),
+            self.clone().cached(page, hidden.clone()),
+            self.clone().fetch(page, force, hidden),
             move |data| !force && metadata_is_fresh(data.fetched_at, now(), ttl),
             apply,
         );
     }
 
-    async fn cached(self, page: i32) -> Option<SearchPage> {
+    async fn cached(self, page: i32, hidden: Vec<&'static str>) -> Option<SearchPage> {
         match self {
-            Self::Media(criteria) => ANILIST_CLIENT.cached_media(&criteria.options(page)).await,
+            Self::Media(criteria) => {
+                ANILIST_CLIENT
+                    .cached_media(&criteria.options_without(page, &hidden))
+                    .await
+            }
             Self::Related {
                 id,
                 kind,
@@ -290,12 +319,23 @@ impl PageTarget {
         }
     }
 
-    async fn fetch(self, page: i32, force: bool) -> Result<SearchPage, String> {
+    async fn fetch(
+        self,
+        page: i32,
+        force: bool,
+        hidden: Vec<&'static str>,
+    ) -> Result<SearchPage, String> {
         match self {
             Self::Media(criteria) if force => {
-                ANILIST_CLIENT.refresh_media(&criteria.options(page)).await
+                ANILIST_CLIENT
+                    .refresh_media(&criteria.options_without(page, &hidden))
+                    .await
             }
-            Self::Media(criteria) => ANILIST_CLIENT.fetch_media(&criteria.options(page)).await,
+            Self::Media(criteria) => {
+                ANILIST_CLIENT
+                    .fetch_media(&criteria.options_without(page, &hidden))
+                    .await
+            }
             Self::Related {
                 id,
                 kind,
@@ -331,7 +371,7 @@ pub(super) fn remember(page: &AnimePage) {
 
 /// The poster of a title seen this session.
 pub(super) fn seen_poster(id: u32) -> Option<String> {
-    SEEN.with_borrow(|seen| image_url(&seen.get(&id)?.image).map(str::to_owned))
+    SEEN.with_borrow(|seen| seen.get(&id)?.image.clone())
 }
 
 pub(super) fn recall(id: u32) -> Option<AnimePage> {

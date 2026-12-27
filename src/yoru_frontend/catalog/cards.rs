@@ -7,21 +7,23 @@ use yoru::{
     utils::{Color, Size, Vec2},
 };
 use zanui::backend::{
-    cache::{AnimePage, ImageType, MediaKind},
+    cache::{AnimePage, MediaKind},
     settings::PosterSize,
 };
 
 mod hover;
+mod library_mark;
 mod placeholder;
 mod preview;
 
+pub(in crate::yoru_frontend) use library_mark::refresh as refresh_library_marks;
 pub(super) use placeholder::mount as placeholders;
 pub(super) use preview::install as install_context_menu;
 
 use super::{
     Context, format_name,
     home::{open_on_click, panel, space},
-    image_url, kind_name, media_id, title,
+    kind_name, media_id, title,
 };
 use crate::yoru_frontend::{CLEAR, chrome::page_inset, rail_width, theme};
 
@@ -99,7 +101,7 @@ pub(super) fn mount(
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Fill).padding(INSET),
             |ui| {
-                let art = cover(ui, cx, &page.image, name, cover_width, 7);
+                let art = cover(ui, cx, page.image.as_deref(), name, cover_width, 7);
                 if let Some(mut art) = ui.frame_mut(art) {
                     art.geometry.width = Size::Fill;
                 }
@@ -127,8 +129,9 @@ pub(super) fn mount(
     let Some((art, score)) = layout else {
         return card;
     };
+    library_mark::install(ui, cx, card, page);
     if media_id(page.id).is_some() {
-        hover::install(ui, cx, card, art, image_url(&page.image).is_some());
+        hover::install(ui, cx, card, art, page.image.is_some());
     }
     if width == Size::Fill {
         let mut last = pixels;
@@ -174,14 +177,13 @@ fn shell(ui: &mut Ui, cx: &Context, width: Size, pixels: f32) -> NodeId {
 fn cover(
     ui: &mut Ui,
     cx: &Context,
-    image: &ImageType,
+    url: Option<&str>,
     title: &str,
     width: f32,
     radius: u32,
 ) -> NodeId {
     let radius = theme::radius(radius);
     let height = width * COVER_RATIO;
-    let url = image_url(image);
     let art = cx.artwork(ui, url.unwrap_or_default(), width, height);
     if let Some(mut frame) = ui.frame_mut(art) {
         frame.borrow_mut_style().radius = radius.into();

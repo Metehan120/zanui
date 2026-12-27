@@ -110,6 +110,8 @@ pub(super) enum Browse {
 pub(super) struct Release {
     pub(super) target: OnlineResume,
     pub(super) label: String,
+    /// The chapter it counts as, if the label has a number.
+    pub(super) number: Option<u32>,
     pub(super) key: String,
     pub(super) pages: Arc<RemoteChapter>,
     pub(super) browse_back: Option<Box<Browse>>,
@@ -325,6 +327,7 @@ async fn resolve_with(
     Ok(Browse::Approve(Release {
         key: target.key(),
         target,
+        number: super::progress::chapter_number(&chapter.label),
         label: chapter.label,
         pages,
         browse_back: Some(Box::new(Browse::Chapters {
