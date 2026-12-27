@@ -64,7 +64,7 @@ Browse trending, popular, and upcoming anime or manga, explore casts and studios
 
 | Title Details · Light theme | Title Details · Dark theme |
 | :---: | :---: |
-| ![Wide Koori no Jouheki 2nd Season title details in the light theme](docs/screenshots/title-details.webp) | ![The same wide Koori no Jouheki 2nd Season title details in the dark theme](docs/screenshots/title-details-dark.webp) |
+| ![Wide Black Clover 2nd Season title details in the light theme](docs/screenshots/title-details.webp) | ![The same wide Black Clover 2nd Season title details in the dark theme](docs/screenshots/title-details-dark.webp) |
 
 ### Keep a library that works without an account
 
