@@ -117,6 +117,8 @@ main > .yours { max-width: none; margin-top: clamp(3.5rem, 8vw, 6.5rem); padding
 .files strong { font-size: 1.15rem; }
 .files span { font-weight: 400; font-size: .9rem; }
 
+main > .news { padding: 1.2rem var(--gutter) 0; max-width: 88rem; margin-inline: auto; }
+.news p { max-width: none; margin: 0; padding: .7rem 1.1rem; font-size: .95rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--raised); }
 main > .notice { padding-top: clamp(2rem, 4vw, 3rem); }
 .notice > div { display: grid; grid-template-columns: 1fr 1.9fr; gap: .8rem clamp(1.5rem, 4vw, 4rem); border: 1px solid #d99a2b; border-radius: .75rem; padding: 1.2rem 1.4rem; background: color-mix(in oklab, #d99a2b 10%, var(--bg)); }
 .notice h2 { font-size: 1.25rem; letter-spacing: 0; line-height: 1.3; }
