@@ -1,4 +1,4 @@
-//! Native workspace screens using the same stores as the egui frontend.
+//! Native workspace screens using the backend stores.
 
 use super::{Context, Route, action, column, heading, label, row};
 use crate::yoru_frontend::i18n::tr;
@@ -30,6 +30,13 @@ const PAGE_GAP: f32 = page::GAP;
 
 /// Saves the settings that differ and applies them. False if none do.
 pub(super) use settings::backdrop_label;
+
+/// A button as wide as its title.
+pub(super) use library::Credits;
+
+pub(super) fn fitted_button(ui: &mut Ui, title: &str, click: impl FnMut(&mut Ui) + 'static) {
+    settings::button(ui, title, click);
+}
 
 pub(super) fn save_settings(
     cx: &Context,
@@ -107,9 +114,10 @@ pub(super) fn mount_detail_add(
     cx: &Context,
     parent: NodeId,
     quick: NodeId,
+    credits: Credits,
     page: &AnimePage,
 ) {
-    library::mount_detail_add(ui, cx, parent, quick, page);
+    library::mount_detail_add(ui, cx, parent, quick, credits, page);
 }
 
 fn screen(ui: &mut Ui, area: ScrollAreaHandle, title: &str, content: impl FnOnce(&mut Ui)) {

@@ -176,7 +176,7 @@ pub(super) fn pick_color(
                 })
                 .build(ui);
             let host = cx.modals.clone();
-            button(ui, tr("cancel"), move |ui| host.cancel(ui));
+            modal::cancel(ui, move |ui| host.cancel(ui));
         });
     });
 }

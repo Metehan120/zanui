@@ -11,11 +11,13 @@ pub mod manga_pages;
 pub mod manga_plugins;
 
 pub mod persistence;
+pub mod policies;
 pub mod rate_limit;
 pub mod settings;
 pub mod shortcuts;
 pub mod studios;
 pub mod timing;
+pub mod updates;
 pub mod watching;
 pub mod week;
 

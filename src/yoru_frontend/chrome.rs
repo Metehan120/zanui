@@ -16,7 +16,8 @@ use yoru::{
 use zanui::backend::settings::{MotionPreference, Settings};
 
 use super::{
-    CLEAR, Context, Route, i18n::tr, modal, motion, notifications::Notifications, sidebar, theme,
+    CLEAR, Context, Route, i18n::tr, mascot, modal, motion, notifications::Notifications, sidebar,
+    theme,
 };
 
 thread_local! {
@@ -62,23 +63,13 @@ pub(super) fn logo(ui: &mut Ui) -> NodeId {
             .gap(8.0)
             .align(Align::Center),
         |ui| {
-            let fill = theme::logo();
-            let badge =
-                ui.frame(Frame::new(Size::Px(32.0), Size::Px(32.0), fill).radius(theme::radius(9)));
-            ui.child_of(badge, |ui| {
-                theme::text("Z")
-                    .font_size(22.0)
-                    .height(Size::Fill)
-                    .centered(true)
-                    .color(theme::on_color(fill))
-                    .selectable(false)
-                    .build(ui);
-            });
-            words = Some(ui.stack(
-                StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
-                |ui| {
+            mascot::badge(ui, 36.0, Vec2::ZERO);
+            words = Some(
+                ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |ui| {
                     theme::text("ZANUI")
                         .font_size(20.0)
+                        // One line without the usual room below, which put the slogan too low.
+                        .height(Size::Px(25.0))
                         .bold()
                         .selectable(false)
                         .build(ui);
@@ -90,8 +81,8 @@ pub(super) fn logo(ui: &mut Ui) -> NodeId {
                         .ellipsis()
                         .selectable(false)
                         .build(ui);
-                },
-            ));
+                }),
+            );
         },
     );
     words.expect("logo mounted")

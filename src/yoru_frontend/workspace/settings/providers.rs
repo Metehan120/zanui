@@ -1,6 +1,11 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
-use yoru::{NodeId, Ui, layout::StackLayout, utils::Size, widgets::Text};
+use yoru::{
+    NodeId, Ui,
+    layout::StackLayout,
+    utils::Size,
+    widgets::{Text, ToggleHandle},
+};
 use zanui::backend::{
     account::Token,
     manga_plugins::{InstalledPlugin, MAX_API_KEY_BYTES, PluginStore},
@@ -28,6 +33,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
             provider_preferences::all_ages_only(),
         )
         .set_on_change(|_, enabled| provider_preferences::set_all_ages_only(enabled));
+        divider(ui);
+        adult_titles(ui, cx);
         divider(ui);
         switch_row(
             ui,
@@ -69,6 +76,45 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
         });
         panel.run(ui, Operation::Refresh);
     });
+}
+
+fn adult_titles(ui: &mut Ui, cx: &Context) {
+    let shown = cx.settings.borrow().look.provider_adult_titles;
+    let toggle = switch_row(
+        ui,
+        tr("manga_plugins_adult"),
+        tr("manga_plugins_adult_hint"),
+        shown,
+    );
+    let (handle, cx) = (toggle.clone(), cx.clone());
+    toggle.set_on_change(move |ui, on| {
+        let over_18 = cx.settings.borrow().over_18;
+        if !on || over_18 {
+            return save_adult_titles(ui, &cx, &handle, on);
+        }
+        // It stays off until that is confirmed.
+        handle.set_on(ui, false);
+        let (context, handle) = (cx.clone(), handle.clone());
+        super::confirm_adult(ui, &cx, move |ui| {
+            save_adult_titles(ui, &context, &handle, true)
+        });
+    });
+}
+
+fn save_adult_titles(ui: &mut Ui, cx: &Context, toggle: &ToggleHandle, on: bool) {
+    let before = cx.settings.borrow().clone();
+    let mut after = before.clone();
+    after.look.provider_adult_titles = on;
+    let result = super::commit(cx, &before, &after);
+    toggle.set_on(ui, on == result.is_ok());
+    if let Err(error) = result {
+        cx.notifications.push_as(
+            ui,
+            crate::yoru_frontend::notifications::Kind::Problem,
+            tr("settings"),
+            error,
+        );
+    }
 }
 
 #[derive(Clone)]

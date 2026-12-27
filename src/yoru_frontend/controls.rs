@@ -15,7 +15,7 @@ use yoru::{
 };
 use zanui::backend::settings::MotionPreference;
 
-use super::theme;
+use super::{modal, theme};
 
 thread_local! {
     static REDUCED: Cell<bool> = const { Cell::new(false) };
@@ -99,22 +99,55 @@ impl Button {
     }
 }
 
+/// A low button as wide as its label.
+pub(super) fn compact_button(
+    ui: &mut Ui,
+    label: &str,
+    style: ButtonStyle,
+    click: impl FnMut(&mut Ui) + 'static,
+) {
+    let width = ui
+        .text_width(label, style.font_size, Font::Default)
+        .unwrap_or(80.0)
+        .ceil()
+        + 24.0;
+    Button::new(label, width, 28.0)
+        .style(style)
+        .on_click(click)
+        .build(ui);
+}
+
 /// An on/off switch.
 pub(super) fn switch(ui: &mut Ui, on: bool) -> ToggleHandle {
-    let toggle = Toggle::new().on(on).style(ToggleStyle {
-        off: theme::border().lerp(theme::muted(), 0.4),
-        on: theme::accent(),
-        width: 40.0,
-        height: 22.0,
-        knob_size: 16.0,
-        ..ToggleStyle::default()
-    });
+    let toggle = Toggle::new().on(on).style(switch_style());
     if REDUCED.get() {
         toggle
     } else {
         toggle.animated(Duration::from_millis(130))
     }
     .build(ui)
+}
+
+fn switch_style() -> ToggleStyle {
+    ToggleStyle {
+        off: theme::border().lerp(theme::muted(), 0.4),
+        on: theme::accent(),
+        width: 40.0,
+        height: 22.0,
+        knob_size: 16.0,
+        ..ToggleStyle::default()
+    }
+}
+
+/// Makes a switch red while it is off, for one that should stay on.
+pub(super) fn warn_when_off(ui: &mut Ui, switch: &ToggleHandle) {
+    switch.set_style(
+        ui,
+        ToggleStyle {
+            off: modal::DANGER,
+            ..switch_style()
+        },
+    );
 }
 
 /// A 38 px action with an icon before its label, as wide as the label needs.

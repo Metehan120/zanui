@@ -54,8 +54,8 @@ destinations! {
     MangaProviders => (Some(Route::Settings), "manga_providers", "manga providers"),
     Shortcuts => (Some(Route::Settings), "shortcuts", "keyboard shortcuts hotkeys keybindings"),
     Notifications => (Some(Route::Settings), "notifications", "notification preferences"),
-    StorageNetwork => (Some(Route::Settings), "storage_network", "cache storage network"),
-    Advanced => (Some(Route::Settings), "advanced", "backups diagnostics"),
+    StorageNetwork => (Some(Route::Settings), "storage_network", "cache storage network updates version"),
+    Advanced => (Some(Route::Settings), "advanced", "backups diagnostics legal terms privacy policy"),
 }
 
 impl Jump {
@@ -270,6 +270,7 @@ impl Anchor {
 
     pub(super) fn reveal(&self, ui: &mut Ui) {
         let anchor = self.clone();
+        super::page_scroll::stop(ui);
         // A jump can mount a new page. Measure width-dependent content after layout,
         // and request a pass explicitly in case the page was already mounted.
         super::motion::after_layout(ui, self.scroll, move |ui, scroll| {

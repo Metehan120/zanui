@@ -18,6 +18,8 @@ Approval applies to the exact installed bytes. To test a changed build with the 
 
 ## 2. Turn the demo into your own provider
 
+The demo is under the [MIT License](docs/licenses/provider-demo-MIT.txt), not the GPL like ZanUI itself, so you can choose the license of a provider based on it.
+
 1. Copy `zanui-backend/tests/demo-manga-provider.wat` to a new `.wat` file. Change the manifest `id` and `name`. Keep `api_version` at `1` while working on the bundled catalog. For a first edit, `demo` → `mymg` and `Demo` → `MyMG` preserve the manifest’s byte length.
 2. Replace the three response arrays in the WAT data segments: the results for `search`, the chapters for a title, and the ordered image URLs for a chapter. Use pages you have permission to serve. Keep title and chapter IDs stable across releases so existing bookmarks still identify the same chapter.
 3. If you change a JSON string’s length, update the corresponding return value’s **low 32 bits** to its new UTF-8 byte count. Count the decoded JSON bytes, not the WAT escape sequences: `\22` is one byte. The **high 32 bits** hold the data segment’s offset. For example, the demo’s search result at offset `128` is `53` bytes, so it returns `(128 << 32) | 53`. If a response grows, move segments as needed so they do not overlap each other or the input buffer at offset `1024`.
@@ -48,9 +50,18 @@ Existing JSON catalogs omit `format` (or set it to `"json"`) and receive the ori
 
 ### Optional title ratings
 
-Providers using either API version can declare `"title_ratings": true` in the manifest and add `"rating": "all_ages"` or `"rating": "teen"` to each eligible search result. Use a reliable age classification; do not label unknown results as all-ages. Every other rating value is treated as restricted. Missing and restricted ratings stay hidden regardless of the setting. Providers that omit the capability can still be installed and return `all_ages` titles, but need to declare the capability to include `teen` titles.
+Providers using either API version can declare `"title_ratings": true` in the manifest and add `"rating": "all_ages"`, `"rating": "teen"`, or `"rating": "adult"` to each eligible search result. ZanUI can’t know or check a title’s age rating itself; it goes by what the provider says. Use a reliable age classification; do not label unknown results as all-ages or teen. If the age rating is unknown, use `adult`, so only people who turned on adult titles see it. Every other rating value is treated as restricted. Missing and restricted ratings stay hidden regardless of the setting. Providers that omit the capability can still be installed and return `all_ages` and `teen` titles, but need to declare it to include `adult` titles. ZanUI 2.0 and earlier also need it for `teen`, and always hide `adult` titles.
 
-**Settings → Providers → All-ages results only** defaults to off. The setting applies to new reader sessions and resets on app restart. While it is off, teen-rated results from providers that declare the capability are included. Resuming a saved chapter rechecks its title against the current filter before opening the chapter. Search requests are unchanged; the host filters the returned results.
+**Settings → Providers → All-ages results only** is **off by default**, so titles the provider rates `all_ages` or `teen` show unless people change it:
+
+| Rating | By default | What changes it |
+| --- | --- | --- |
+| `all_ages` | Shown | Nothing, it always shows |
+| `teen` | Shown | Turning on **All-ages results only** hides it |
+| `adult` | Hidden | Turning on both **Settings → Content → Adult content** and **Settings → Providers → Adult titles (18+)** shows it, unless **All-ages results only** is on |
+| Other or none | Hidden | Nothing, it never shows |
+
+`adult` also needs `"title_ratings": true` in the manifest. **All-ages results only** applies to new searches and is off again after a restart; the two adult settings are saved. Resuming a saved chapter rechecks its title against the current filter before opening the chapter. Search requests are unchanged; the host filters the returned results.
 
 ## ABI reference
 

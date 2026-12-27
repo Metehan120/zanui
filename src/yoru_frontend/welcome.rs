@@ -16,9 +16,9 @@ use zanui::backend::settings::{
 use super::{
     CLEAR, Context, Route,
     catalog::styled_text_block,
-    controls::Button,
+    controls::{Button, compact_button},
     i18n::{self, tr},
-    modal, theme,
+    mascot, modal, policies, theme,
 };
 
 /// The choices setup asks for. The rest keeps its default until it is changed in Settings.
@@ -60,6 +60,7 @@ impl Preferences {
         if self.accent != initial.accent {
             settings.look.accent = self.accent;
         }
+        settings.update_over_18();
     }
 }
 
@@ -67,6 +68,7 @@ fn save(store: &SettingsStore, initial: Preferences, draft: Preferences) -> Resu
     let mut settings = store.load()?;
     draft.write_changes(initial, &mut settings);
     settings.onboarding_complete = true;
+    settings.seen_policies = policies::built_in();
     store.save(&settings)
 }
 
@@ -223,6 +225,9 @@ impl Wizard {
                             .selectable(false)
                             .build(ui);
                     });
+                    if step == Step::Welcome {
+                        self.policy_links(ui, dialog.body.root);
+                    }
                     let wizard = self.clone();
                     if step == Step::Account {
                         let saving = saving.clone();
@@ -280,6 +285,24 @@ impl Wizard {
         });
     }
 
+    fn policy_links(&self, ui: &mut Ui, scope: NodeId) {
+        let style = ButtonStyle {
+            font_size: 12.0,
+            ..modal::close_style()
+        };
+        ui.stack(StackLayout::horizontal(Size::Auto, Size::Auto), |ui| {
+            for (name, url) in [
+                ("terms", policies::TERMS),
+                ("privacy_policy", policies::PRIVACY),
+            ] {
+                let cx = self.cx.clone();
+                compact_button(ui, tr(name), style, move |ui| {
+                    policies::open(ui, &cx, scope, name, url)
+                });
+            }
+        });
+    }
+
     /// The name on the left, and the steps, which can be gone back to, on the right.
     fn header(&self, ui: &mut Ui, step: Step) {
         ui.stack(
@@ -287,7 +310,7 @@ impl Wizard {
                 .gap(10.0)
                 .align(Align::Center),
             |ui| {
-                badge(ui, 30.0, Vec2::ZERO);
+                mascot::badge(ui, 30.0, Vec2::ZERO);
                 theme::text("ZanUI")
                     .font_size(18.0)
                     .bold()
@@ -421,10 +444,30 @@ impl Wizard {
         });
         choice(ui, tr("adult_content"), |ui| {
             let wizard = self.clone();
-            theme::checkbox(tr("show_hentai_category_and_adult_content_filters"), COLUMN)
-                .checked(draft.enable_hentai)
-                .on_change(move |_, checked| wizard.edit(|draft| draft.enable_hentai = checked))
-                .build(ui);
+            let checkbox =
+                theme::checkbox(tr("show_hentai_category_and_adult_content_filters"), COLUMN)
+                    .checked(draft.enable_hentai)
+                    .build(ui);
+            let handle = checkbox.clone();
+            checkbox.set_on_change(move |ui, checked| {
+                let over_18 = wizard.cx.settings.borrow().over_18;
+                if !checked || over_18 {
+                    return wizard.edit(|draft| draft.enable_hentai = checked);
+                }
+                // It stays off until that is confirmed.
+                handle.set_checked(ui, false);
+                let wizard = wizard.clone();
+                modal::ask_over(
+                    ui,
+                    tr("adult_confirm_title"),
+                    tr("adult_confirm_body"),
+                    tr("adult_confirm_yes"),
+                    move |ui| {
+                        wizard.edit(|draft| draft.enable_hentai = true);
+                        wizard.present(ui, Step::Preferences, None);
+                    },
+                );
+            });
         });
     }
 
@@ -555,6 +598,7 @@ impl Wizard {
                         let mut settings = cx.settings.borrow_mut();
                         draft.write_changes(initial, &mut settings);
                         settings.onboarding_complete = true;
+                        settings.seen_policies = policies::built_in();
                     }
                     cx.modals.close(ui);
                     cx.mount(ui);
@@ -587,7 +631,7 @@ fn preview(ui: &mut Ui, titles: TitleLanguage) -> NodeId {
             rail,
             0,
         );
-        badge(ui, 26.0, Vec2::new(15.0, 14.0));
+        mascot::badge(ui, 26.0, Vec2::new(15.0, 14.0));
         let pages = [
             Route::Home,
             Route::Discover,
@@ -701,43 +745,32 @@ fn cover(ui: &mut Ui, at: Vec2, size: Vec2, strength: f32) {
     );
 }
 
-fn badge(ui: &mut Ui, size: f32, at: Vec2) {
-    let fill = theme::logo();
-    let badge = ui.frame(
-        Frame::new(Size::Px(size), Size::Px(size), fill)
-            .at(at)
-            .radius(theme::radius(8)),
+/// An icon on a square in a light shade of its color.
+pub(super) fn tile(ui: &mut Ui, icon: Icon, size: f32, color: Color) {
+    let glyph = (size * 0.48).round();
+    let tile = ui.frame(
+        Frame::new(
+            Size::Px(size),
+            Size::Px(size),
+            theme::surface().lerp(color, 0.12),
+        )
+        .radius(theme::radius(10)),
     );
-    ui.child_of(badge, |ui| {
-        theme::text("Z")
-            .font_size(size * 0.68)
-            .height(Size::Fill)
-            .centered(true)
-            .color(theme::on_color(fill))
-            .selectable(false)
+    ui.child_of(tile, |ui| {
+        theme::icon(icon, glyph, color)
+            .at(Vec2::splat((size - glyph) / 2.0))
             .build(ui);
     });
 }
 
-fn feature(ui: &mut Ui, icon: Icon, name: &str, detail: &str) {
+/// An icon tile with a name and one line about it.
+pub(super) fn feature(ui: &mut Ui, icon: Icon, name: &str, detail: &str) {
     ui.stack(
         StackLayout::horizontal(Size::Fill, Size::Auto)
             .gap(14.0)
             .align(Align::Center),
         |ui| {
-            let tile = ui.frame(
-                Frame::new(
-                    Size::Px(38.0),
-                    Size::Px(38.0),
-                    theme::surface().lerp(theme::accent(), 0.12),
-                )
-                .radius(theme::radius(10)),
-            );
-            ui.child_of(tile, |ui| {
-                theme::icon(icon, 18.0, theme::accent())
-                    .at(Vec2::splat(10.0))
-                    .build(ui);
-            });
+            tile(ui, icon, 38.0, theme::accent());
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto).gap(2.0),
                 |ui| {
@@ -839,9 +872,11 @@ mod tests {
             saved,
             Settings {
                 onboarding_complete: true,
+                seen_policies: policies::built_in(),
                 ui_language: UiLanguage::Turkish,
                 title_language: TitleLanguage::English,
                 enable_hentai: true,
+                over_18: true,
                 look: zanui::backend::settings::Look {
                     accent: Accent::Purple,
                     ..disk.look.clone()

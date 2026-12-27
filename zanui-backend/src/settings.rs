@@ -542,6 +542,50 @@ fn normalize_filter_presets<T>(
     });
 }
 
+/// The versions of the ToS and Privacy Policy that were last shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SeenPolicies {
+    pub terms: u32,
+    pub privacy: u32,
+}
+
+impl Default for SeenPolicies {
+    /// ZanUI did not record these before their second versions.
+    fn default() -> Self {
+        Self {
+            terms: 1,
+            privacy: 1,
+        }
+    }
+}
+
+/// The daily checks for a newer ZanUI and for newer policies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Updates {
+    pub check: bool,
+    /// When GitHub last answered, in Unix seconds.
+    pub checked_at: i64,
+    /// The latest version it answered with, which was then mentioned.
+    pub announced: super::updates::Version,
+    pub check_policies: bool,
+    /// When the website last answered with the policies.
+    pub policies_checked_at: i64,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self {
+            check: true,
+            checked_at: 0,
+            announced: [0; 3],
+            check_policies: true,
+            policies_checked_at: 0,
+        }
+    }
+}
+
 // The rkyv layout is retained only to read legacy settings.rkyv files.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Deserialize)]
 #[cfg_attr(test, derive(rkyv::Serialize))]
@@ -550,6 +594,10 @@ pub struct Settings {
     #[serde(with = "store::shortcut_table")]
     pub shortcuts: super::shortcuts::Shortcuts,
     pub onboarding_complete: bool,
+    #[rkyv(with = Skip)]
+    pub seen_policies: SeenPolicies,
+    #[rkyv(with = Skip)]
+    pub updates: Updates,
     pub interface_scale: f32,
     pub ui_language: UiLanguage,
     pub motion: MotionPreference,
@@ -582,6 +630,9 @@ pub struct Settings {
     pub request_interval_ms: u64,
     pub cache_size_gib: f64,
     pub enable_hentai: bool,
+    /// The user said they are an adult. Forgotten once every adult setting is off.
+    #[rkyv(with = Skip)]
+    pub over_18: bool,
     pub sync_after_edits: bool,
     pub periodic_action: PeriodicAction,
     pub notify_sync_started: bool,
@@ -600,6 +651,8 @@ impl Default for Settings {
         Self {
             shortcuts: Default::default(),
             onboarding_complete: false,
+            seen_policies: SeenPolicies::default(),
+            updates: Updates::default(),
             interface_scale: 1.0,
             ui_language: UiLanguage::default(),
             motion: MotionPreference::default(),
@@ -624,6 +677,7 @@ impl Default for Settings {
             request_interval_ms: super::rate_limit::DEFAULT_REQUEST_INTERVAL.as_millis() as u64,
             cache_size_gib: DEFAULT_CACHE_SIZE_GIB as f64,
             enable_hentai: false,
+            over_18: false,
             sync_after_edits: true,
             periodic_action: PeriodicAction::default(),
             notify_sync_started: true,
@@ -640,7 +694,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Call after changing an adult setting. They can only be turned on by saying so, so one that
+    /// is on also counts for settings from before this was asked.
+    pub fn update_over_18(&mut self) {
+        self.over_18 = self.enable_hentai || self.look.provider_adult_titles;
+    }
+
     pub fn normalized(mut self) -> Self {
+        self.update_over_18();
         self.shortcuts.normalize();
         self.look.normalize();
         self.notification_popup_seconds = self.notification_popup_seconds.clamp(

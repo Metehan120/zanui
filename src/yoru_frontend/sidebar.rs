@@ -181,7 +181,7 @@ fn build_narrow(ui: &mut Ui, cx: &Context, full: f32, groups: &Groups, mode: Sid
                         top: 0.0,
                         bottom: 0.0,
                         // Centers the badge over the icons.
-                        left: 7.0,
+                        left: 5.0,
                         right: 0.0,
                     }),
                     |ui| logo = Some(chrome::logo(ui)),

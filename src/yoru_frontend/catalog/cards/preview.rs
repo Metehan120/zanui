@@ -153,7 +153,12 @@ fn open_menu(
                 let notifications = context.notifications.clone();
                 links::open_reporting(ui, &context, node, url.clone(), move |ui, message| {
                     if let Some(message) = message {
-                        notifications.push(ui, "AniList", message);
+                        notifications.push_as(
+                            ui,
+                            crate::yoru_frontend::notifications::Kind::Problem,
+                            "AniList",
+                            message,
+                        );
                     }
                 });
             }

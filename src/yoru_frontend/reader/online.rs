@@ -7,7 +7,7 @@ use std::{
 
 use zanui::backend::{
     manga_pages::RemoteChapter,
-    manga_plugins::{MangaPlugin, PluginStore},
+    manga_plugins::{MangaPlugin, PluginStore, TitleFilter},
 };
 
 use super::store::{OnlineResume, blocking};
@@ -17,6 +17,8 @@ pub(super) use buffer::Buffer;
 
 pub(in crate::yoru_frontend) mod provider_preferences {
     use std::cell::Cell;
+
+    use zanui::backend::{manga_plugins::TitleFilter, settings::Settings};
 
     // The single Yoru UI thread owns these session-only preferences.
     thread_local! {
@@ -32,12 +34,41 @@ pub(in crate::yoru_frontend) mod provider_preferences {
         ALL_AGES_ONLY.set(enabled);
     }
 
+    pub(in crate::yoru_frontend) fn title_filter(settings: &Settings) -> TitleFilter {
+        if all_ages_only() {
+            TitleFilter::AllAges
+        } else if settings.enable_hentai && settings.look.provider_adult_titles {
+            TitleFilter::Adult
+        } else {
+            TitleFilter::Teen
+        }
+    }
+
     pub(in crate::yoru_frontend) fn download_ahead() -> bool {
         DOWNLOAD_AHEAD.get()
     }
 
     pub(in crate::yoru_frontend) fn set_download_ahead(enabled: bool) {
         DOWNLOAD_AHEAD.set(enabled);
+    }
+
+    #[test]
+    fn adult_titles_need_both_settings_and_no_all_ages_filter() {
+        let filter = |enable_hentai, provider_adult_titles| {
+            let mut settings = Settings {
+                enable_hentai,
+                ..Settings::default()
+            };
+            settings.look.provider_adult_titles = provider_adult_titles;
+            title_filter(&settings)
+        };
+        assert_eq!(title_filter(&Settings::default()), TitleFilter::Teen);
+        assert_eq!(filter(true, false), TitleFilter::Teen);
+        assert_eq!(filter(false, true), TitleFilter::Teen);
+        assert_eq!(filter(true, true), TitleFilter::Adult);
+        set_all_ages_only(true);
+        assert_eq!(filter(true, true), TitleFilter::AllAges);
+        set_all_ages_only(false);
     }
 
     #[test]
@@ -87,10 +118,10 @@ pub(super) struct Release {
 #[derive(Clone)]
 pub(super) enum Request {
     Providers,
-    Search(Choice, String, bool),
+    Search(Choice, String, TitleFilter),
     Releases(Choice, Choice),
     Resolve(Choice, Choice, Arc<[Choice]>, Choice),
-    Resume(OnlineResume, bool),
+    Resume(OnlineResume, TitleFilter),
 }
 
 impl Request {
@@ -179,10 +210,10 @@ async fn verified(id: &str) -> Result<MangaPlugin, String> {
 pub(super) async fn search(
     provider: Choice,
     query: String,
-    all_ages_only: bool,
+    filter: TitleFilter,
 ) -> Result<Browse, String> {
     let plugin = verified(&provider.id).await?;
-    let titles = titles(&plugin, &query, all_ages_only).await?;
+    let titles = titles(&plugin, &query, filter).await?;
     Ok(Browse::Titles { provider, titles })
 }
 
@@ -206,10 +237,10 @@ pub(super) async fn resolve(
     resolve_with(&plugin, provider, title, chapters, chapter).await
 }
 
-pub(super) async fn resume(saved: OnlineResume, all_ages_only: bool) -> Result<Browse, String> {
+pub(super) async fn resume(saved: OnlineResume, filter: TitleFilter) -> Result<Browse, String> {
     let plugin = verified(&saved.provider_id).await?;
     // A bookmark never bypasses current verification or the catalog filter.
-    let titles = titles(&plugin, &saved.title, all_ages_only).await?;
+    let titles = titles(&plugin, &saved.title, filter).await?;
     let title = saved_choice(
         &titles,
         &saved.title_id,
@@ -238,14 +269,10 @@ fn saved_choice(rows: &[Choice], id: &str, missing: &'static str) -> Result<Choi
 async fn titles(
     plugin: &MangaPlugin,
     query: &str,
-    all_ages_only: bool,
+    filter: TitleFilter,
 ) -> Result<Arc<[Choice]>, String> {
     let titles = plugin
-        .search_online_filtered(
-            query,
-            plugin.manifest().catalog_host.as_deref(),
-            all_ages_only,
-        )
+        .search_online_rated(query, plugin.manifest().catalog_host.as_deref(), filter)
         .await?;
     choices(
         titles.into_iter().map(|row| Choice {

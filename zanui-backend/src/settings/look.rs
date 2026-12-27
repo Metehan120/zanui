@@ -129,10 +129,14 @@ pub struct Look {
     pub poster_size: PosterSize,
     /// Cards fade out at the edges of a Home shelf. Only without glass pages.
     pub shelf_fades: bool,
+    /// A title in the library keeps two buttons for its cast and staff instead of one.
+    pub separate_credits: bool,
     pub sidebar: SidebarMode,
     #[serde(deserialize_with = "known_pages")]
     pub hidden_pages: BTreeSet<Page>,
     pub start_page: Page,
+    /// Going back shows the top of a page instead of where it was left.
+    pub back_to_top: bool,
     /// The reader's controls are a narrow rail of icons.
     pub reader_compact: bool,
     pub reader_backdrop: Backdrop,
@@ -142,6 +146,8 @@ pub struct Look {
     pub reader_page_number: bool,
     /// The fullscreen controls were explained once.
     pub reader_tips_seen: bool,
+    /// Whether providers may list adult titles. Needs `Settings::enable_hentai` too.
+    pub provider_adult_titles: bool,
 }
 
 impl Look {
@@ -162,6 +168,26 @@ mod tests {
     use crate::settings::Settings;
 
     #[test]
+    fn over_18_lasts_until_every_adult_setting_is_off() {
+        let over_18 = |adult_content, provider_titles| {
+            let mut settings = Settings {
+                enable_hentai: adult_content,
+                over_18: true,
+                ..Settings::default()
+            };
+            settings.look.provider_adult_titles = provider_titles;
+            settings.normalized().over_18
+        };
+        assert!(over_18(true, true));
+        assert!(over_18(true, false));
+        assert!(over_18(false, true));
+        assert!(!over_18(false, false));
+        // Turned on before ZanUI asked.
+        let older: Settings = toml::from_str("enable_hentai = true").unwrap();
+        assert!(older.normalized().over_18);
+    }
+
+    #[test]
     fn look_survives_saving_and_ignores_names_it_does_not_know() {
         let look = Look {
             accent: Accent::Custom,
@@ -171,6 +197,8 @@ mod tests {
             font: "DejaVu Serif".into(),
             poster_size: PosterSize::Large,
             shelf_fades: true,
+            separate_credits: true,
+            back_to_top: true,
             sidebar: SidebarMode::Hover,
             hidden_pages: [Page::Studios, Page::Statistics].into(),
             start_page: Page::Library,
@@ -179,6 +207,7 @@ mod tests {
             reader_click_off: true,
             reader_page_number: true,
             reader_tips_seen: true,
+            provider_adult_titles: true,
         };
         let settings = Settings {
             look: look.clone(),

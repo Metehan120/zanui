@@ -11,7 +11,7 @@ use crate::yoru_frontend::{
     fonts,
     i18n::{language_name, tr},
     jumps::{self, Jump},
-    motion, sidebar, theme,
+    modal, motion, policies, sidebar, theme, updates,
 };
 use std::{
     cell::Cell,
@@ -91,6 +91,12 @@ const CATEGORIES: [(Jump, &'static str, &'static str, Icon); 7] = [
         "manage_library_backups_and_diagnostic_controls",
         Icon::Wrench,
     ),
+];
+
+/// Pages on the website, below the categories.
+const LINKS: [(&str, &str, Icon); 2] = [
+    ("terms", policies::TERMS, Icon::FileText),
+    ("privacy_policy", policies::PRIVACY, Icon::Shield),
 ];
 
 thread_local! {
@@ -200,7 +206,8 @@ impl Dependent {
 
 #[derive(Clone)]
 struct NavItem {
-    category: Jump,
+    /// None for a link, which is never the selected one.
+    category: Option<Jump>,
     root: NodeId,
     label: NodeId,
     icon: NodeId,
@@ -208,7 +215,7 @@ struct NavItem {
 }
 
 impl NavItem {
-    fn build(ui: &mut Ui, category: Jump, label: &'static str, icon: Icon) -> Self {
+    fn build(ui: &mut Ui, category: Option<Jump>, label: &'static str, icon: Icon) -> Self {
         let root = ui.frame(chrome::rail_row(NAV_WIDTH));
         let mut parts = None;
         ui.child_of(root, |ui| {
@@ -241,7 +248,7 @@ impl NavItem {
     }
 
     fn select(&self, ui: &mut Ui, category: Jump) {
-        self.active.set(self.category == category);
+        self.active.set(self.category == Some(category));
         let color = self.paint(ui, false);
         if let Some(mut frame) = ui.frame_mut(self.root) {
             frame.style.color = color;
@@ -267,16 +274,29 @@ fn category_navigation(
     dropdowns: Vec<DropdownHandle>,
 ) {
     let mut items = Vec::with_capacity(CATEGORIES.len());
+    let mut links = Vec::with_capacity(LINKS.len());
     let mut watcher = nav;
     ui.child_of(nav, |ui| {
         for (category, label, _, icon) in CATEGORIES {
-            let item = NavItem::build(ui, category, label, icon);
+            let item = NavItem::build(ui, Some(category), label, icon);
             theme::tooltip(tr(label)).attach(ui, item.root);
             items.push(item);
         }
+        divider(ui);
+        for (label, url, icon) in LINKS {
+            let item = NavItem::build(ui, None, label, icon);
+            theme::tooltip(tr(label)).attach(ui, item.root);
+            let cx = cx.clone();
+            if let Some(mut frame) = ui.frame_mut(item.root) {
+                frame.set_on_click(move |ui, _| {
+                    policies::open(ui, &cx, nav, label, url);
+                });
+            }
+            links.push(item);
+        }
         watcher = empty_frame(ui);
     });
-    let rows = items.clone();
+    let rows: Vec<_> = items.iter().chain(&links).cloned().collect();
     follow(ui, watcher, nav_width, move |ui, &width| {
         if let Some(mut nav) = ui.stack_mut(nav) {
             nav.geometry.width = Size::Px(width);
@@ -306,7 +326,9 @@ fn category_navigation(
     });
     // Install every target on the page, not on its (possibly hidden) pane.
     for item in items {
-        let category = item.category;
+        let Some(category) = item.category else {
+            continue;
+        };
         let select_jump = select.clone();
         jumps::register(ui, cx, category, nav, move |ui, _| {
             select_jump(ui, category)
@@ -515,7 +537,14 @@ fn mount_panes(
                             |page| chrome::route_label(sidebar::route(page)),
                         )
                     });
-                    (mode, start)
+                    divider(ui);
+                    let left_off = switch_row(
+                        ui,
+                        tr("scroll_left_off"),
+                        tr("scroll_left_off_hint"),
+                        !initial.look.back_to_top,
+                    );
+                    (mode, start, left_off)
                 });
                 let page = preference_panel(ui, "", tr("page_appearance"), |ui| {
                     let corners = setting_row(ui, tr("corners"), tr("corners_hint"), |ui| {
@@ -550,6 +579,13 @@ fn mount_panes(
                         tr("artwork_accent"),
                         tr("artwork_accent_hint"),
                         initial.look.artwork_accent,
+                    );
+                    divider(ui);
+                    let credits = switch_row(
+                        ui,
+                        tr("merge_credits"),
+                        tr("merge_credits_hint"),
+                        !initial.look.separate_credits,
                     );
                     divider(ui);
                     let glass = switch_row(
@@ -596,7 +632,9 @@ fn mount_panes(
                             crate::yoru_frontend::catalog::home_layout::open(ui, &cx)
                         })
                     });
-                    (glass, spotlight, tint, fades, corners, posters, artwork)
+                    (
+                        glass, spotlight, tint, fades, corners, posters, artwork, credits,
+                    )
                 });
                 let reader = preference_panel(ui, "", tr("reader_full_title"), |ui| {
                     let backdrop = setting_row(
@@ -662,9 +700,10 @@ fn mount_panes(
                     corners,
                     posters,
                     artwork_accent,
+                    merge_credits,
                 ),
                 (custom, palette),
-                (sidebar_mode, start_page),
+                (sidebar_mode, start_page, left_off),
                 (backdrop, click_pages, page_number),
             ) = appearance;
             let (title, sort, add_mode, adult) =
@@ -713,6 +752,15 @@ fn mount_panes(
                             tr("show_the_hentai_category_and_adult_18"),
                             initial.enable_hentai,
                         );
+                        let (handle, context) = (adult.clone(), cx.clone());
+                        adult.set_on_change(move |ui, on| {
+                            if on && !context.settings.borrow().over_18 {
+                                // It stays off until that is confirmed.
+                                handle.set_on(ui, false);
+                                let handle = handle.clone();
+                                confirm_adult(ui, &context, move |ui| handle.set_on(ui, true));
+                            }
+                        });
                         (title, sort, add_mode, adult)
                     })
                 });
@@ -723,6 +771,19 @@ fn mount_panes(
                     });
                     let request = preference_panel(ui, "", tr("network_pacing"), |ui| {
                         request_spacing(ui, initial.request_interval_ms)
+                    });
+                    preference_panel(ui, "", tr("updates"), |ui| {
+                        let on = cx.settings.borrow().updates.check;
+                        let toggle =
+                            switch_row(ui, tr("updates_check"), tr("updates_check_hint"), on);
+                        let (handle, context) = (toggle.clone(), cx.clone());
+                        toggle.set_on_change(move |ui, on| {
+                            if !updates::change(&context, |updates| updates.check = on) {
+                                handle.set_on(ui, !on);
+                            }
+                        });
+                        divider(ui);
+                        updates::version_row(ui, cx);
                     });
                     let automatic = preference_panel(ui, "", tr("automatic_sync"), |ui| {
                         let edits = switch_row(
@@ -807,6 +868,25 @@ fn mount_panes(
                     (popups, seconds, events.0, events.1, events.2, events.3)
                 });
             pane(ui, &mut nodes, active, Jump::Advanced, |ui| {
+                preference_panel(ui, "", tr("updates_legal_title"), |ui| {
+                    let on = cx.settings.borrow().updates.check_policies;
+                    let toggle = switch_row(ui, tr("updates_legal"), tr("updates_legal_hint"), on);
+                    controls::warn_when_off(ui, &toggle);
+                    let (handle, context) = (toggle.clone(), cx.clone());
+                    toggle.set_on_change(move |ui, on| {
+                        if !on {
+                            // It stays on until that is confirmed.
+                            handle.set_on(ui, true);
+                            updates::confirm_policies_off(ui, &context, &handle);
+                        } else if !updates::change(&context, |updates| {
+                            updates.check_policies = true
+                        }) {
+                            handle.set_on(ui, false);
+                        }
+                    });
+                    divider(ui);
+                    updates::policies_row(ui, cx);
+                });
                 preference_panel(ui, "", tr("library_backups"), |ui| {
                     super::backups::mount(ui, cx, area.root)
                 });
@@ -898,6 +978,8 @@ fn mount_panes(
                         custom_accent,
                         artwork_accent: artwork_accent.is_on(),
                         shelf_fades: shelf_fades.is_on(),
+                        separate_credits: !merge_credits.is_on(),
+                        back_to_top: !left_off.is_on(),
                         corners: selected(
                             &corners,
                             CornerStyle::ALL.iter().copied(),
@@ -1291,6 +1373,33 @@ fn setting_row<T>(
     result.expect("settings control mounted")
 }
 
+/// Asks whether the user is an adult, and calls `confirmed` if they say so.
+fn confirm_adult(ui: &mut Ui, cx: &Context, mut confirmed: impl FnMut(&mut Ui) + 'static) {
+    let dialog = cx
+        .modals
+        .show_wide(ui, tr("adult_confirm_title"), 440.0, 300.0);
+    dialog.body.add(ui, |ui| {
+        styled_text_block(ui, tr("adult_confirm_body"), 14.0, |text| text);
+    });
+    let host = cx.modals.clone();
+    ui.child_of(dialog.footer, |ui| {
+        ui.stack(
+            StackLayout::horizontal(Size::Fill, Size::Auto).gap(8.0),
+            |ui| {
+                let cancelled = host.clone();
+                modal::cancel(ui, move |ui| cancelled.close(ui));
+                let width = title_width(ui, tr("adult_confirm_yes"));
+                modal::primary(tr("adult_confirm_yes"), width)
+                    .on_click(move |ui| {
+                        host.close(ui);
+                        confirmed(ui);
+                    })
+                    .build(ui);
+            },
+        );
+    });
+}
+
 /// A setting that is on or off.
 fn switch_row(ui: &mut Ui, title: &str, description: &str, on: bool) -> ToggleHandle {
     let mut handle = None;
@@ -1423,6 +1532,8 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         )+ };
     }
     update!(
+        seen_policies,
+        updates,
         ui_language,
         title_language,
         continue_watching_sort,
@@ -1462,15 +1573,19 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         font,
         poster_size,
         shelf_fades,
+        separate_credits,
         sidebar,
         hidden_pages,
         start_page,
+        back_to_top,
         reader_compact,
         reader_backdrop,
         reader_click_off,
         reader_page_number,
         reader_tips_seen,
+        provider_adult_titles,
     );
+    target.update_over_18();
 }
 
 #[cfg(test)]

@@ -7,7 +7,6 @@ on:
       - 'website/**'
       - 'docs/icons/**'
       - 'docs/screenshots/**'
-      - 'docs/theme-comparison.html'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -30,7 +29,6 @@ jobs:
           mkdir -p _site/docs
           cp -R website/. _site/
           cp -R docs/icons docs/screenshots _site/docs/
-          cp docs/theme-comparison.html _site/docs/
           sed -i 's|="../docs/|="docs/|g' _site/*.html
       - uses: actions/upload-pages-artifact@v3
         with:

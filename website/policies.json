@@ -1,0 +1,22 @@
+{
+  "terms": {
+    "version": 2,
+    "changes": {
+      "2": {
+        "en": "ZanUI 2.1 and later use the GNU GPL license instead of MIT.",
+        "tr": "ZanUI 2.1 ve sonrası, MIT yerine GNU GPL lisansını kullanıyor.",
+        "ja": "ZanUI 2.1 以降のライセンスが、MIT から GNU GPL に変わりました。"
+      }
+    }
+  },
+  "privacy": {
+    "version": 2,
+    "changes": {
+      "2": {
+        "en": "Added update checks, which contact GitHub and zanuiapp.moe.",
+        "tr": "GitHub’a ve zanuiapp.moe’ye bağlanan güncelleme denetimi eklendi.",
+        "ja": "GitHub と zanuiapp.moe に接続するアップデート確認を追加しました。"
+      }
+    }
+  }
+}

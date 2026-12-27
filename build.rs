@@ -1,7 +1,21 @@
-use std::fmt::Write as _;
-use std::{collections::BTreeMap, env, fs, path::PathBuf};
+//! Checks that every language pack has the same, valid keys, and gives the Windows build its icon.
+use std::{collections::BTreeMap, fs};
 
 fn main() {
+    check_languages();
+    // The target, as Windows builds can also be made on Linux.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=docs/icons/zanui.ico");
+        winresource::WindowsResource::new()
+            .set_icon("docs/icons/zanui.ico")
+            .set("ProductName", "ZanUI")
+            .set("FileDescription", "ZanUI")
+            .compile()
+            .expect("could not add the icon; is a Windows resource compiler installed?");
+    }
+}
+
+fn check_languages() {
     let packs = ["en", "tr", "ja"].map(|tag| {
         let path = format!("languages/{tag}.language");
         println!("cargo:rerun-if-changed={path}");
@@ -26,8 +40,6 @@ fn main() {
         }
     }
 
-    // Expand to literals so Rust can validate format arguments in every locale.
-    let mut source = String::new();
     for key in english.keys() {
         let mut bytes = key.bytes();
         assert!(
@@ -35,17 +47,5 @@ fn main() {
                 && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
             "invalid language key {key:?}"
         );
-        // Keys used only by the yoru frontend are unused in the egui build.
-        writeln!(source, "#[allow(unused_macros)]\nmacro_rules! {key} {{").unwrap();
-        for (tag, messages) in &packs {
-            writeln!(source, "    ({tag}) => {{ {:?} }};", messages[key]).unwrap();
-        }
-        writeln!(
-            source,
-            "}}\n#[allow(unused_imports)]\npub(in crate::frontend) use {key};"
-        )
-        .unwrap();
     }
-    let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
-    fs::write(output.join("language_packs.rs"), source).expect("write compiled language packs");
 }

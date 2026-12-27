@@ -183,8 +183,9 @@ pub(in crate::yoru_frontend) fn start(ui: &mut Ui, cx: &Context) {
             return;
         }
         match event {
-            Event::Started { push } => context.notifications.push(
+            Event::Started { push } => context.notifications.push_as(
                 ui,
+                crate::yoru_frontend::notifications::Kind::Sync,
                 tr("sync_started"),
                 if push {
                     tr("uploading_local_edits_then_pulling_your_anilist")
@@ -192,9 +193,18 @@ pub(in crate::yoru_frontend) fn start(ui: &mut Ui, cx: &Context) {
                     tr("pulling_anilist_anime_and_manga_pending_local")
                 },
             ),
-            Event::Finished { success, detail } => context.notifications.push(
+            Event::Finished { success, detail } => context.notifications.push_as(
                 ui,
-                tr(if success { "sync_complete" } else { "sync_failed" }),
+                if success {
+                    crate::yoru_frontend::notifications::Kind::Done
+                } else {
+                    crate::yoru_frontend::notifications::Kind::Problem
+                },
+                tr(if success {
+                    "sync_complete"
+                } else {
+                    "sync_failed"
+                }),
                 detail,
             ),
             Event::ProfileChanged { signed_out } => {

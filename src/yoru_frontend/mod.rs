@@ -1,5 +1,6 @@
 //! ZanUI's native retained frontend. Page subtrees own their event handlers;
 //! the shell, shared backend settings, and async dispatcher live for the window.
+mod app_icon;
 mod artwork;
 mod artwork_accent;
 mod calendar;
@@ -11,11 +12,14 @@ mod fonts;
 mod i18n;
 mod jumps;
 mod markdown;
+mod mascot;
 mod modal;
 mod motion;
 mod notifications;
 mod page;
+mod page_scroll;
 mod people;
+mod policies;
 mod reader;
 mod shortcuts;
 mod sidebar;
@@ -23,6 +27,7 @@ mod skeleton;
 mod switcher;
 mod theme;
 mod topbar;
+mod updates;
 mod welcome;
 mod workspace;
 
@@ -144,8 +149,18 @@ struct Navigation {
     topbar: Option<topbar::TopBar>,
     refresh: Option<Weak<Refresh>>,
     history: Vec<Route>,
+    /// What to show again on each page of `history`.
+    places: Vec<Place>,
     cursor: usize,
     reader_state: Option<StateId>,
+}
+
+/// How a page was left.
+#[derive(Default)]
+struct Place {
+    scroll: f32,
+    /// What only that page knows, such as its filters. See `Context::kept`.
+    kept: Option<Rc<dyn Any>>,
 }
 
 impl Navigation {
@@ -158,10 +173,13 @@ impl Navigation {
             return false;
         }
         self.history.truncate(self.cursor + 1);
+        self.places.truncate(self.cursor + 1);
         if self.history.len() == 100 {
             self.history.remove(0);
+            self.places.remove(0);
         }
         self.history.push(route);
+        self.places.push(Place::default());
         self.cursor = self.history.len() - 1;
         true
     }
@@ -203,24 +221,28 @@ impl Drop for ReportTask {
 
 impl Context {
     fn navigate(&self, ui: &mut Ui, route: Route) {
+        self.leave(ui);
         if self.navigation.borrow_mut().push(route) {
             self.mount(ui);
         }
     }
 
     fn back(&self, ui: &mut Ui) {
+        self.leave(ui);
         if self.navigation.borrow_mut().step(-1) {
-            self.mount(ui);
+            self.return_to(ui);
         }
     }
 
     fn forward(&self, ui: &mut Ui) {
+        self.leave(ui);
         if self.navigation.borrow_mut().step(1) {
-            self.mount(ui);
+            self.return_to(ui);
         }
     }
 
     fn jump(&self, ui: &mut Ui, index: usize) {
+        self.leave(ui);
         {
             let mut nav = self.navigation.borrow_mut();
             if index >= nav.cursor {
@@ -228,7 +250,52 @@ impl Context {
             }
             nav.cursor = index;
         }
+        self.return_to(ui);
+    }
+
+    /// Notes where the current page is scrolled to.
+    fn leave(&self, ui: &mut Ui) {
+        if let Some(viewport) = drag_scroll::page(ui) {
+            let mut nav = self.navigation.borrow_mut();
+            let cursor = nav.cursor;
+            nav.places[cursor].scroll = page_scroll::position(ui, viewport);
+        }
+    }
+
+    /// Mounts a page of the history, where it was left unless Settings say otherwise.
+    fn return_to(&self, ui: &mut Ui) {
+        if self.settings.borrow().look.back_to_top {
+            self.mount(ui);
+        } else {
+            self.mount_again(ui);
+        }
+    }
+
+    /// Mounts the current page where it was left.
+    fn mount_again(&self, ui: &mut Ui) {
         self.mount(ui);
+        let (route, scroll) = {
+            let nav = self.navigation.borrow();
+            (nav.current(), nav.places[nav.cursor].scroll)
+        };
+        if !route.is_reader()
+            && let Some(viewport) = drag_scroll::page(ui)
+        {
+            page_scroll::restore(ui, viewport, scroll);
+        }
+    }
+
+    /// State of the current page that is still there when the reader comes back to it.
+    fn kept<T: Default + 'static>(&self) -> Rc<T> {
+        let mut nav = self.navigation.borrow_mut();
+        let cursor = nav.cursor;
+        let kept = &mut nav.places[cursor].kept;
+        if let Some(state) = kept.clone().and_then(|kept| kept.downcast::<T>().ok()) {
+            return state;
+        }
+        let state = Rc::<T>::default();
+        *kept = Some(state.clone());
+        state
     }
 
     fn refresh_action(
@@ -265,6 +332,7 @@ impl Context {
             .as_ref()
             .and_then(Weak::upgrade);
         if let Some(callback) = callback {
+            page_scroll::stop(ui);
             callback.invoke(ui);
         }
     }
@@ -272,6 +340,7 @@ impl Context {
     fn mount(&self, ui: &mut Ui) {
         // A fling from the previous page must not carry over into this one.
         drag_scroll::stop_coasting(ui);
+        page_scroll::stop(ui);
         shortcuts::capture_slot(ui, self.shortcut_capture).take();
         self.navigation.borrow_mut().refresh = None;
         {
@@ -457,6 +526,7 @@ pub(super) fn run(
         theme::portal::Monitor::start(&runtime, system_light.clone(), waker.clone());
     app.setup(move |ui| {
         let setup_started = std::time::Instant::now();
+        app_icon::install(ui);
         let log_runtime = runtime.clone();
         setup(ui, runtime, settings, notice, waker, system_light);
         log_startup(&log_runtime, started, setup_started);
@@ -585,15 +655,22 @@ fn setup(
                     topbar: None,
                     refresh: None,
                     history: vec![start],
+                    places: vec![Place::default()],
                     cursor: 0,
                     reader_state: None,
                 }),
             };
             let modals = cx.modals.clone();
             drag_scroll::install(ui, move || modals.is_open());
+            page_scroll::install(ui);
             workspace::sync::start(ui, &cx);
             if let Some(notice) = &notice {
-                cx.notifications.push(ui, tr("settings"), notice.as_str());
+                cx.notifications.push_as(
+                    ui,
+                    notifications::Kind::Problem,
+                    tr("settings"),
+                    notice.as_str(),
+                );
             }
             let bar = topbar::TopBar::build(ui, &cx, bar_root);
             cx.navigation.borrow_mut().topbar = Some(bar);
@@ -662,7 +739,8 @@ fn setup(
                 {
                     // The poster was only now loaded, or the setting changed.
                     if page_changed {
-                        theme_context.mount(ui);
+                        theme_context.leave(ui);
+                        theme_context.mount_again(ui);
                     }
                     return;
                 }
@@ -683,11 +761,16 @@ fn setup(
                 sidebar::build(ui, &theme_context, rail_root);
                 let bar = topbar::TopBar::build(ui, &theme_context, bar_root);
                 theme_context.navigation.borrow_mut().topbar = Some(bar);
-                theme_context.mount(ui);
+                theme_context.leave(ui);
+                theme_context.mount_again(ui);
             });
             shortcuts::install(ui, &cx);
             if !welcome::show(ui, &cx) {
                 cx.mount(ui);
+                // The first check waits for the next start if the Privacy Policy just changed.
+                if !policies::notify(ui, &cx, zanui::policies::BUILT_IN.clone()) {
+                    updates::start(ui, &cx);
+                }
             }
         });
     });
@@ -768,6 +851,7 @@ fn column(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
 }
 
 pub(super) fn instance_warning(ui: &mut Ui) {
+    app_icon::install(ui);
     ui.stack(
         StackLayout::vertical(Size::Fill, Size::Fill)
             .padding(14.0)

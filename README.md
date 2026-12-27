@@ -2,7 +2,11 @@
 
 **Find your next anime or manga. Keep your place. Read without leaving the app.**
 
-[Website](https://zanuiapp.moe/) · [Download](https://github.com/Metehan120/zanui/releases/tag/0.2.0) · [All features](FEATURES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
+[Website](https://zanuiapp.moe/) · [Download](https://github.com/Metehan120/zanui/releases/latest) · [All features](FEATURES.md) · [What’s new](UPDATES.md) · [Build it](#build-and-run) · [Write a provider](PROVIDERS.md)
+
+**ZanUI is free and open source under the [GNU GPL](LICENSE), version 3 or later.** Versions 2.0 and earlier are [MIT](#license).
+
+The current versions of the [terms of service](https://zanuiapp.moe/terms.html) and [privacy policy](https://zanuiapp.moe/privacy.html) apply to everyone who uses ZanUI.
 
 > [!IMPORTANT]
 > **ZanUI 2.1 and later will use the [GNU GPL](https://www.gnu.org/licenses/gpl-3.0.html), version 3 or later (GPL-3.0-or-later).** ZanUI 2.0 and earlier stay under the [MIT License](LICENSE).
@@ -15,10 +19,10 @@ ZanUI is a desktop app for discovering anime and manga, tracking your library, a
 
 ## Download
 
-Get ZanUI 2.0 from the [release page](https://github.com/Metehan120/zanui/releases/tag/0.2.0):
+Get ZanUI 2.1 from the [release page](https://github.com/Metehan120/zanui/releases/latest):
 
 - **Windows:** open `zanui-windows-x86-64.exe`. It isn’t signed, so Windows may ask you to confirm.
-- **Linux:** extract `zanui-linux-x86-64.tar.gz` and run the file inside.
+- **Linux:** extract `zanui-linux-x86-64.tar.gz` and run `./zanui`, or run `./install.sh` to add it to your app menu. `./uninstall.sh` removes it again and keeps your library.
 
 Both need a CPU with AVX2 and a graphics driver compatible with `wgpu`.
 
@@ -33,7 +37,7 @@ Both need a CPU with AVX2 and a graphics driver compatible with `wgpu`.
 
 **ZanUI and Yoru don’t collect any information about you.** There’s no telemetry, analytics or crash reporting, and nothing is sent to me.
 
-Your library, notes and settings stay on your computer, unless you choose to sync your lists with AniList. ZanUI connects to AniList for catalog data and artwork, and to the sites used by any provider plugins you install.
+Your library, notes and settings stay on your computer, unless you choose to sync your lists with AniList. ZanUI connects to AniList for catalog data and artwork, to GitHub and zanuiapp.moe once a day to check for updates and policy changes (you can turn both off), and to the sites used by any provider plugins you install.
 
 [Read the full privacy policy](https://zanuiapp.moe/privacy.html)
 
@@ -45,7 +49,7 @@ Your library, notes and settings stay on your computer, unless you choose to syn
 
 *ZanUI running on COSMIC. Catalog data and artwork are provided by AniList.*
 
-[Drag between the light and dark themes on the website](https://zanuiapp.moe/docs/theme-comparison.html)
+[Drag between the light and dark themes on the website](https://zanuiapp.moe/themes.html)
 
 ### Jump there with the Quick Switcher
 
@@ -106,7 +110,7 @@ cargo run --release --locked
 
 ZanUI runs on [Yoru](https://github.com/metehan120/yoru), a retained-mode GUI framework in Rust that started as part of this app. It draws through `wgpu`, without a WebView or bundled browser engine.
 
-Linux and Windows are supported. macOS is a target, but is less tested; see the [platform build notes](BUILDING.md). The old egui interface is deprecated, but still available as an [opt-in build](BUILDING.md#legacy-egui-frontend).
+Linux and Windows are supported. macOS is a target, but is less tested; see the [platform build notes](BUILDING.md).
 
 ## Philosophy
 
@@ -119,8 +123,20 @@ Linux and Windows are supported. macOS is a target, but is less tested; see the 
 
 I directed the frontend’s look, feel, and features, and used AI to assist with implementation. I wrote the original backend core myself and later audited the backend.
 
-I also develop [Yoru](https://github.com/metehan120/yoru). ZanUI gives the framework a real workload: scrolling poster grids, wide title details, and large manga pages. In a matched Vulkan Home-scroll test, the Yoru frontend used **0.324–0.354 ms of whole-process CPU time per present**, versus **0.868–0.875 ms** for the legacy egui frontend. [Why Yoru fits, how I measured it, and what the result doesn’t prove](docs/yoru-performance.md).
+I also develop [Yoru](https://github.com/metehan120/yoru). ZanUI gives the framework a real workload: scrolling poster grids, wide title details, and large manga pages. In a matched Vulkan Home-scroll test, the Yoru frontend used **0.324–0.354 ms of whole-process CPU time per present**, versus **0.868–0.875 ms** for the old egui frontend, which has since been removed. [Why Yoru fits, how I measured it, and what the result doesn’t prove](docs/yoru-performance.md).
+
+## Take part
+
+See [how to contribute](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). To report a security problem, follow the [security policy](SECURITY.md) instead of opening an issue.
 
 ## License
 
-ZanUI is [MIT-licensed](LICENSE). The [terms of service](https://zanuiapp.moe/terms.html) cover the app and the website. See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled fonts and dependency licenses.
+Copyright © 2026 Metehan
+
+From version 2.1, ZanUI is free software under the [GNU General Public License](LICENSE), version 3 or, at your option, any later version ([read it on the website](https://zanuiapp.moe/license.html)). It comes with no warranty. You can use, change and share it, but if you share a changed version, you have to share its source code under the same license. ZanUI 2.0 and earlier stay under the [MIT License](https://github.com/Metehan120/zanui/blob/0.2.0/LICENSE), and so does the [demo provider](zanui-backend/tests/demo-manga-provider.wat), so you can license a provider based on it as you like.
+
+The [terms of service](https://zanuiapp.moe/terms.html) cover the app and the website.
+
+### Third-party notices
+
+ZanUI uses fonts and libraries by other people, such as the Lucide icons, Adobe’s fallback font and jemalloc. They keep their own licenses. See the [third-party notices](THIRD_PARTY_NOTICES.md), also [on the website](https://zanuiapp.moe/notices.html).

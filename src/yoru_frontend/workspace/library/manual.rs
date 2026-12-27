@@ -1,4 +1,4 @@
-//! The page of a manual title. Its artwork and description are files that the egui frontend shares.
+//! The page of a manual title. Its artwork and description are files.
 
 use std::{
     cell::{Cell, RefCell},

@@ -15,7 +15,7 @@ pub use catalog::{
         character, characters, favorite_characters, media_characters, refresh_character,
         refresh_characters, refresh_media_characters,
     },
-    media_staff,
+    media_staff, media_streaming,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -60,6 +60,18 @@ pub struct Staff {
     pub role: String,
     pub description: String,
     pub site_url: String,
+}
+
+/// An official service that has an anime.
+#[derive(Clone, Debug, PartialEq, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
+pub struct StreamingService {
+    pub name: String,
+    /// Always `http` or `https`.
+    pub url: String,
+    /// Such as `#F88B24`, or empty.
+    pub color: String,
+    /// What sets it apart from another link to the same service, such as a language.
+    pub note: String,
 }
 
 #[derive(Clone, Debug, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]

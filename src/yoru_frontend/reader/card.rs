@@ -327,7 +327,10 @@ impl Reader {
                 .get(&s.media.key)
                 .cloned()
                 .map_or(Request::Providers, |saved| {
-                    Request::Resume(saved, provider_preferences::all_ages_only())
+                    Request::Resume(
+                        saved,
+                        provider_preferences::title_filter(&s.cx.settings.borrow()),
+                    )
                 })
         };
         self.show_sources(ui);

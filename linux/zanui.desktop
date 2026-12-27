@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ZanUI
+GenericName=Anime and manga library
+Comment=Track anime and read manga
+Exec=zanui
+Icon=zanui
+Terminal=false
+Categories=AudioVideo;
+Keywords=anime;manga;anilist;
+StartupWMClass=zanui
