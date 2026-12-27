@@ -24,7 +24,7 @@ Cargo builds for `x86_64` use the `x86-64-v3` baseline by default. The resulting
 linux/bundle.sh
 ```
 
-This makes a release build and packs it as `target/bundle/zanui-linux-x86-64.tar.gz`, with `install.sh`, `uninstall.sh`, the icons, the app menu entry and the licenses. Options are passed on to `cargo build`. At the end it shows the oldest glibc the build runs on. That depends on the system you build on, so use an older distribution to support more of them.
+This makes a release build and packs it as `target/bundle/zanui-linux-x86-64.tar.gz`, with `install.sh`, `uninstall.sh`, the icons, the app menu entry and the licenses. Options are passed on to `cargo build`. At the end it shows the oldest glibc the build runs on. That's the glibc of the system it was built on, so the script builds on Ubuntu 22.04, in a container, to support more distributions. This needs [Podman](https://podman.io/). To build on your own system instead, use `linux/bundle.sh --local`.
 
 ## Allocator selection
 
