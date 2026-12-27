@@ -1,17 +1,21 @@
 use yoru::{
     NodeId, Ui,
     layout::StackLayout,
+    mutable::TextMut,
     raw_elements::frame::Frame,
     utils::{Icon, Size, Vec2},
 };
 use zanui::backend::cache::{AnimePage, MediaKind};
 
-use super::super::{Context, Route, slot, title};
+use super::{
+    super::{Context, Route, slot, title},
+    TOOLS_COLUMN,
+};
 use crate::yoru_frontend::{
     CLEAR,
     controls::detail_action,
     i18n::tr,
-    people,
+    people, theme,
     workspace::{self, Credits},
 };
 
@@ -19,6 +23,9 @@ mod staff;
 mod streaming;
 
 const GAP: f32 = 8.0;
+/// The width buttons share when they go in pairs, unless a label needs more.
+const PAIRED: f32 = 172.0;
+const ARROW: f32 = 28.0;
 
 pub(super) struct Tools {
     root: NodeId,
@@ -28,20 +35,55 @@ pub(super) struct Tools {
 }
 
 impl Tools {
-    pub(super) fn preferred_width(&self, ui: &mut Ui) -> f32 {
+    /// The width the actions take as they are now.
+    pub(super) fn row_width(&self, ui: &mut Ui) -> f32 {
         self.actions
             .iter()
             .filter_map(|&node| action_size(ui, node))
             .map(|size| size.x() + GAP)
-            .sum::<f32>()
-            - GAP
-            + 2.0
+            .sum()
+    }
+
+    /// The width of one line, with each button as wide as its label needs.
+    pub(super) fn line_width(&self, ui: &mut Ui) -> f32 {
+        let buttons = self.buttons(ui);
+        let widths = buttons
+            .iter()
+            .map(|&button| natural_width(ui, button) + GAP);
+        widths.sum::<f32>() - GAP + 2.0
+    }
+
+    fn buttons(&self, ui: &mut Ui) -> Vec<NodeId> {
+        let mut buttons = Vec::new();
+        for &action in &self.actions {
+            if action_size(ui, action).is_some() {
+                find_buttons(ui, action, &mut buttons);
+            }
+        }
+        buttons
     }
 
     pub(super) fn layout(&self, ui: &mut Ui, column_width: Option<f32>, width: f32) {
         if let Some(mut root) = ui.stack_mut(self.root) {
             root.geometry.width = column_width.map_or(Size::Fill, Size::Px);
             root.padding.top = if column_width.is_some() { 10.0 } else { 0.0 };
+        }
+        // Without room for one line, the buttons share a width and go in pairs.
+        let pairs = self.line_width(ui) > width + 2.0;
+        let width = if pairs {
+            width.min(TOOLS_COLUMN)
+        } else {
+            width
+        };
+        for button in self.buttons(ui) {
+            let natural = natural_width(ui, button);
+            // The arrow beside "Add" keeps its size.
+            let shared = if pairs && natural > ARROW {
+                PAIRED
+            } else {
+                0.0
+            };
+            set_width(ui, button, natural.max(shared));
         }
         let mut row = ActionRow::default();
         for &node in &self.actions {
@@ -56,9 +98,9 @@ impl Tools {
         if let Some(mut frame) = ui.frame_mut(self.row) {
             frame.geometry.height = Size::Px(row.height());
         }
-        // The quick rating row only fits when every action stays on one line.
+        // Below the title, the quick rating row only fits when every action stays on one line.
         if let Some(mut quick) = ui.stack_mut(self.quick) {
-            quick.visible = row.y == 0.0;
+            quick.visible = column_width.is_some() || row.y == 0.0;
         }
     }
 }
@@ -163,6 +205,44 @@ fn credits_menu(ui: &mut Ui, cx: &Context, id: u32) -> NodeId {
         );
     });
     button.root
+}
+
+/// The library action holds its buttons in rows; the others are buttons themselves.
+fn find_buttons(ui: &mut Ui, node: NodeId, buttons: &mut Vec<NodeId>) {
+    let children = ui.children(node).to_vec();
+    if children.iter().any(|&child| ui.text_mut(child).is_some()) {
+        buttons.push(node);
+        return;
+    }
+    for child in children {
+        find_buttons(ui, child, buttons);
+    }
+}
+
+/// How wide a button was made. Its label keeps that width when the button is widened.
+fn natural_width(ui: &mut Ui, button: NodeId) -> f32 {
+    match label(ui, button).map(|label| label.geometry.width) {
+        Some(Size::Px(width)) => width + 2.0 * theme::glass_button().padding,
+        _ => 0.0,
+    }
+}
+
+fn set_width(ui: &mut Ui, button: NodeId, width: f32) {
+    let spare = width - natural_width(ui, button);
+    if let Some(mut label) = label(ui, button) {
+        label.geometry.offset = Vec2::new(
+            theme::glass_button().padding + spare / 2.0,
+            label.geometry.offset.y(),
+        );
+    }
+    if let Some(mut frame) = ui.frame_mut(button) {
+        frame.geometry.width = Size::Px(width);
+    }
+}
+
+fn label<'a>(ui: &'a mut Ui<'_>, button: NodeId) -> Option<TextMut<'a>> {
+    let label = *ui.children(button).first()?;
+    ui.text_mut(label)
 }
 
 /// The size of an action, or `None` while it is hidden.
