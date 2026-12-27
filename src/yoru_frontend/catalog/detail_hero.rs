@@ -244,7 +244,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
             StackLayout::vertical(Size::Fill, Size::Auto).gap(5.0),
             |ui| {
                 section_heading(ui, tr("the_story"));
-                super::detail::story::mount(ui, cx, &page.description);
+                super::detail::story::mount(ui, cx, id, &page.description);
             },
         ));
     });

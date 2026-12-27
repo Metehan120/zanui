@@ -12,9 +12,11 @@ use zanui::backend::{
 };
 
 mod hover;
+mod library_mark;
 mod placeholder;
 mod preview;
 
+pub(in crate::yoru_frontend) use library_mark::refresh as refresh_library_marks;
 pub(super) use placeholder::mount as placeholders;
 pub(super) use preview::install as install_context_menu;
 
@@ -127,6 +129,7 @@ pub(super) fn mount(
     let Some((art, score)) = layout else {
         return card;
     };
+    library_mark::install(ui, cx, card, page);
     if media_id(page.id).is_some() {
         hover::install(ui, cx, card, art, image_url(&page.image).is_some());
     }

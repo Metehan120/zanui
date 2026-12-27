@@ -3,9 +3,9 @@ use yoru::{Ui, layout::StackLayout, utils::Size};
 use super::{Context, links, slot};
 use crate::yoru_frontend::{drag_scroll, i18n::tr, markdown, theme};
 
-pub(in crate::yoru_frontend::catalog) fn mount(ui: &mut Ui, cx: &Context, raw: &str) {
+pub(in crate::yoru_frontend::catalog) fn mount(ui: &mut Ui, cx: &Context, id: u32, raw: &str) {
     let cx = cx.clone();
-    markdown::with_spoilers(ui, raw, move |ui, raw| draw(ui, &cx, raw));
+    markdown::with_spoilers(ui, raw, Some(id), move |ui, raw| draw(ui, &cx, raw));
 }
 
 fn draw(ui: &mut Ui, cx: &Context, raw: &str) {

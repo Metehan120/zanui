@@ -1225,5 +1225,19 @@
   "updates_available": "ZanUI {version} が利用できます",
   "updates_download": "ダウンロード",
   "updates_installed": "お使いのバージョンは {version} です。",
-  "updates_failed": "アップデートを確認できませんでした。後でもう一度お試しください。"
+  "updates_failed": "アップデートを確認できませんでした。後でもう一度お試しください。",
+  "content_titles": "作品",
+  "content_hidden": "非表示にする内容",
+  "library_marks": "ライブラリにある作品を目立たせる",
+  "library_marks_hint": "ライブラリ以外の画面で、カードの色が変わります。",
+  "spoilers": "ネタバレ",
+  "spoilers_hint": "あらすじと人物紹介が対象です。各ページで表示を切り替えることもできます。",
+  "spoilers_hidden": "隠す",
+  "spoilers_completed": "完了した作品では表示",
+  "spoilers_shown": "常に表示",
+  "hidden_genres": "非表示のジャンル",
+  "hidden_genres_about": "ホーム、探索、おすすめに表示しません。",
+  "hidden_genres_hint": "ここで選んだジャンルの作品は、ホーム、探索、おすすめに表示されません。作品名で検索するか、フィルターでそのジャンルを選べば見つけられます。",
+  "hidden_genres_none": "なし",
+  "hidden_genres_count": "{count} 件を非表示"
 }

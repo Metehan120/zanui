@@ -322,7 +322,7 @@ fn synopsis(ui: &mut Ui, page: &AnimePage) {
         .color(theme::muted())
         .selectable(false)
         .build(ui);
-    markdown::with_spoilers(ui, &page.description, |ui, raw| {
+    markdown::with_spoilers(ui, &page.description, media_id(page.id), |ui, raw| {
         let synopsis = description(raw);
         wrapped(
             ui,

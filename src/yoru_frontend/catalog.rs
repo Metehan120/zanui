@@ -22,10 +22,12 @@ use super::{
 
 pub(super) mod browser;
 mod cards;
-pub(super) use cards::set_poster_size;
+pub(super) use cards::{refresh_library_marks, set_poster_size};
 mod detail;
 mod detail_hero;
 mod feed;
+mod hidden_genres;
+pub(super) use hidden_genres::choose as choose_hidden_genres;
 mod home;
 pub(super) mod home_layout;
 mod home_library;
@@ -287,20 +289,25 @@ impl PageTarget {
             Self::Media(criteria) if criteria.options(page).search.is_some() => SEARCH_CACHE_TTL,
             _ => CACHE_TTL,
         };
+        let hidden = hidden_genres::of(&cx.settings.borrow());
         load_with_preview(
             ui,
             cx,
             scope,
-            self.clone().cached(page),
-            self.clone().fetch(page, force),
+            self.clone().cached(page, hidden.clone()),
+            self.clone().fetch(page, force, hidden),
             move |data| !force && metadata_is_fresh(data.fetched_at, now(), ttl),
             apply,
         );
     }
 
-    async fn cached(self, page: i32) -> Option<SearchPage> {
+    async fn cached(self, page: i32, hidden: Vec<&'static str>) -> Option<SearchPage> {
         match self {
-            Self::Media(criteria) => ANILIST_CLIENT.cached_media(&criteria.options(page)).await,
+            Self::Media(criteria) => {
+                ANILIST_CLIENT
+                    .cached_media(&criteria.options_without(page, &hidden))
+                    .await
+            }
             Self::Related {
                 id,
                 kind,
@@ -318,12 +325,23 @@ impl PageTarget {
         }
     }
 
-    async fn fetch(self, page: i32, force: bool) -> Result<SearchPage, String> {
+    async fn fetch(
+        self,
+        page: i32,
+        force: bool,
+        hidden: Vec<&'static str>,
+    ) -> Result<SearchPage, String> {
         match self {
             Self::Media(criteria) if force => {
-                ANILIST_CLIENT.refresh_media(&criteria.options(page)).await
+                ANILIST_CLIENT
+                    .refresh_media(&criteria.options_without(page, &hidden))
+                    .await
             }
-            Self::Media(criteria) => ANILIST_CLIENT.fetch_media(&criteria.options(page)).await,
+            Self::Media(criteria) => {
+                ANILIST_CLIENT
+                    .fetch_media(&criteria.options_without(page, &hidden))
+                    .await
+            }
             Self::Related {
                 id,
                 kind,

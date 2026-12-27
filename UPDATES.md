@@ -6,9 +6,9 @@ What changed in each version of ZanUI, newest first. Your library and settings c
 
 ## ZanUI 2.2 (`0.2.2`)
 
-A backend and performance update. Most of it is under the hood: ZanUI looks the same, but loads sooner and waits less.
+A backend and performance update. Most of it is under the hood: ZanUI loads sooner and waits less. There are also a few new options, mostly in **Settings → Content**.
 
-**This update was directed and audited by [Metehan120](https://github.com/Metehan120), the developer of ZanUI.**
+**The backend changes in this update were directed and audited by [Metehan120](https://github.com/Metehan120), the developer of ZanUI.**
 
 ### Performance
 
@@ -27,6 +27,9 @@ A backend and performance update. Most of it is under the hood: ZanUI looks the 
 
 ### New
 
+- **Mark titles in my library:** cards of titles you've added have another color. It's off by default.
+- **Hidden genres:** pick genres to leave out of Home, Discover and recommendations. Searching by name, or choosing the genre in the filters, still finds them.
+- **Spoilers:** keep them hidden, show them only for titles you've completed, or always show them.
 - **Count online chapters as progress**, in **Settings → Providers**: finishing an online chapter now counts in your library, as a local one does. AniList follows your sync settings. It's on by default.
 - **Compact**, in **Settings → Storage & network**, shrinks the cache file without deleting anything.
 

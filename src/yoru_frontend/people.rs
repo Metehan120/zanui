@@ -1008,14 +1008,14 @@ impl Browser {
                         |ui| {
                             super::catalog::styled_text_block(
                                 ui,
-                                &markdown::hide_spoilers(&character.name),
+                                &markdown::short(&character.name),
                                 28.0,
                                 Text::bold,
                             );
                             if character.native_name != character.name
                                 && !character.native_name.is_empty()
                             {
-                                theme::text(&markdown::hide_spoilers(&character.native_name))
+                                theme::text(&markdown::short(&character.native_name))
                                     .font_size(15.0)
                                     .color(theme::muted())
                                     .build(ui);
@@ -1066,7 +1066,7 @@ impl Browser {
             StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
             |ui| {
                 page::section(ui, tr("about"), Size::Fill);
-                markdown::with_spoilers(ui, description, biography);
+                markdown::with_spoilers(ui, description, None, biography);
             },
         );
     }
@@ -1568,7 +1568,7 @@ fn facts(ui: &mut Ui, character: &Character) {
                             .color(theme::muted())
                             .selectable(false)
                             .build(ui);
-                        theme::text(&markdown::hide_spoilers(value.trim()))
+                        theme::text(&markdown::short(value.trim()))
                             .bold()
                             .width(Size::Auto)
                             .build(ui);

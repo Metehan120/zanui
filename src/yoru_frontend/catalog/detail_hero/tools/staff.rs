@@ -175,7 +175,7 @@ fn credit(ui: &mut Ui, cx: &Context, staff: Staff) {
                         );
                         replace(ui, body, |ui| {
                             if expanded {
-                                markdown::with_spoilers(ui, &bio, |ui, raw| {
+                                markdown::with_spoilers(ui, &bio, None, |ui, raw| {
                                     wrapped(ui, &people::description(raw));
                                 });
                             }

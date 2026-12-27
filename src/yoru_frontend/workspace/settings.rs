@@ -5,13 +5,13 @@ use super::{
 };
 use crate::yoru_frontend::{
     CLEAR,
-    catalog::styled_text_block,
+    catalog::{self, styled_text_block},
     chrome,
     controls::{self, Button},
     fonts,
     i18n::{language_name, tr},
     jumps::{self, Jump},
-    modal, motion, policies, sidebar, theme, updates,
+    markdown, modal, motion, policies, sidebar, theme, updates,
 };
 use std::{
     cell::Cell,
@@ -34,7 +34,7 @@ use zanui::backend::{
     settings::{
         Accent, Backdrop, ContinueWatchingSort, CornerStyle, DefaultAddMode, Look,
         MotionPreference, NOTIFICATION_POPUP_SECONDS, Page, PeriodicAction, PosterSize, Settings,
-        SettingsStore, SidebarMode, ThemeMode, TitleLanguage, UiLanguage,
+        SettingsStore, SidebarMode, Spoilers, ThemeMode, TitleLanguage, UiLanguage,
     },
 };
 
@@ -706,9 +706,9 @@ fn mount_panes(
                 (sidebar_mode, start_page, left_off),
                 (backdrop, click_pages, page_number),
             ) = appearance;
-            let (title, sort, add_mode, adult) =
+            let (title, sort, add_mode, adult, marks, spoilers) =
                 pane(ui, &mut nodes, active, Jump::Content, |ui| {
-                    preference_panel(ui, "", "", |ui| {
+                    let (title, marks) = preference_panel(ui, "", tr("content_titles"), |ui| {
                         let title = setting_row(
                             ui,
                             tr("anime_title_language"),
@@ -723,6 +723,15 @@ fn mount_panes(
                             },
                         );
                         divider(ui);
+                        let marks = switch_row(
+                            ui,
+                            tr("library_marks"),
+                            tr("library_marks_hint"),
+                            initial.look.library_marks,
+                        );
+                        (title, marks)
+                    });
+                    let (sort, add_mode) = preference_panel(ui, "", tr("library"), |ui| {
                         let sort = setting_row(ui, tr("set_continue_order"), "", |ui| {
                             dropdown(
                                 ui,
@@ -745,6 +754,19 @@ fn mount_panes(
                                 )
                             },
                         );
+                        (sort, add_mode)
+                    });
+                    let (adult, spoilers) = preference_panel(ui, "", tr("content_hidden"), |ui| {
+                        hidden_genres_row(ui, cx);
+                        divider(ui);
+                        let spoilers = setting_row(ui, tr("spoilers"), tr("spoilers_hint"), |ui| {
+                            dropdown(
+                                ui,
+                                Spoilers::ALL.iter().copied(),
+                                initial.look.spoilers,
+                                spoilers_label,
+                            )
+                        });
                         divider(ui);
                         let adult = switch_row(
                             ui,
@@ -761,8 +783,9 @@ fn mount_panes(
                                 confirm_adult(ui, &context, move |ui| handle.set_on(ui, true));
                             }
                         });
-                        (title, sort, add_mode, adult)
-                    })
+                        (adult, spoilers)
+                    });
+                    (title, sort, add_mode, adult, marks, spoilers)
                 });
             let (request, (sync, periodic)) =
                 pane(ui, &mut nodes, active, Jump::StorageNetwork, |ui| {
@@ -905,6 +928,7 @@ fn mount_panes(
                     &title,
                     &sort,
                     &add_mode,
+                    &spoilers,
                     &periodic,
                     &popup_seconds,
                 ]
@@ -1007,6 +1031,12 @@ fn mount_panes(
                         ),
                         reader_click_off: !click_pages.is_on(),
                         reader_page_number: page_number.is_on(),
+                        library_marks: marks.is_on(),
+                        spoilers: selected(
+                            &spoilers,
+                            Spoilers::ALL.iter().copied(),
+                            baseline.look.spoilers,
+                        ),
                         ..baseline.look.clone()
                     },
                     ..baseline.clone()
@@ -1155,6 +1185,7 @@ pub(super) fn commit(cx: &Context, before: &Settings, after: &Settings) -> Resul
             set_request_interval(Duration::from_millis(after.request_interval_ms));
         }
         super::sync::configure(&cx.settings.borrow());
+        markdown::set_spoilers(cx.settings.borrow().look.spoilers);
         if before.ui_language != after.ui_language {
             cx.waker.request_redraw();
         }
@@ -1373,6 +1404,39 @@ fn setting_row<T>(
     result.expect("settings control mounted")
 }
 
+fn spoilers_label(spoilers: Spoilers) -> &'static str {
+    tr(match spoilers {
+        Spoilers::Hidden => "spoilers_hidden",
+        Spoilers::Completed => "spoilers_completed",
+        Spoilers::Shown => "spoilers_shown",
+    })
+}
+
+/// Says how many genres are hidden, on the button that opens their dialog.
+fn hidden_genres_row(ui: &mut Ui, cx: &Context) {
+    let place = setting_row(ui, tr("hidden_genres"), tr("hidden_genres_about"), |ui| {
+        ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {})
+    });
+    draw_hidden_genres(ui, cx, place);
+}
+
+fn draw_hidden_genres(ui: &mut Ui, cx: &Context, place: NodeId) {
+    let title = match cx.settings.borrow().look.hidden_genres.len() {
+        0 => tr("hidden_genres_none").to_owned(),
+        count => tr("hidden_genres_count").replace("{count}", &count.to_string()),
+    };
+    ui.clear_children(place);
+    let cx = cx.clone();
+    ui.child_of(place, |ui| {
+        action(ui, &title, FIELD_WIDTH, move |ui| {
+            let again = cx.clone();
+            catalog::choose_hidden_genres(ui, &cx, move |ui| {
+                draw_hidden_genres(ui, &again, place);
+            });
+        });
+    });
+}
+
 /// Asks whether the user is an adult, and calls `confirmed` if they say so.
 fn confirm_adult(ui: &mut Ui, cx: &Context, mut confirmed: impl FnMut(&mut Ui) + 'static) {
     let dialog = cx
@@ -1584,6 +1648,9 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         reader_tips_seen,
         provider_adult_titles,
         online_progress_off,
+        library_marks,
+        spoilers,
+        hidden_genres,
     );
     target.update_over_18();
 }

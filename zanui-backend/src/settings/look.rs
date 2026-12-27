@@ -111,6 +111,19 @@ choice! {
     }
 }
 
+choice! {
+    /// When the spoilers in a text are readable from the start.
+    Spoilers {
+        #[default]
+        Hidden => "hidden",
+        /// In what is about a title the user completed.
+        Completed => "completed",
+        Shown => "shown",
+    }
+}
+
+/// More than AniList has.
+const MAX_HIDDEN_GENRES: usize = 64;
 const MAX_FONT_NAME: usize = 128;
 
 /// How the app looks beyond the colors of its theme.
@@ -150,12 +163,20 @@ pub struct Look {
     pub provider_adult_titles: bool,
     /// Reading an online chapter leaves the library alone.
     pub online_progress_off: bool,
+    /// Cards of titles in the library look different.
+    pub library_marks: bool,
+    pub spoilers: Spoilers,
+    /// AniList's names of genres that only show up in a search by title.
+    pub hidden_genres: BTreeSet<String>,
 }
 
 impl Look {
     pub(super) fn normalize(&mut self) {
         self.font = self.font.trim().chars().take(MAX_FONT_NAME).collect();
         self.hidden_pages.remove(&Page::Home);
+        while self.hidden_genres.len() > MAX_HIDDEN_GENRES {
+            self.hidden_genres.pop_last();
+        }
     }
 }
 
@@ -211,6 +232,9 @@ mod tests {
             reader_tips_seen: true,
             provider_adult_titles: true,
             online_progress_off: true,
+            library_marks: true,
+            spoilers: Spoilers::Completed,
+            hidden_genres: ["Horror".into()].into(),
         };
         let settings = Settings {
             look: look.clone(),

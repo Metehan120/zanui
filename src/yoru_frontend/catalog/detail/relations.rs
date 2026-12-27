@@ -94,8 +94,8 @@ impl Relations {
             ui,
             &self.cx,
             self.requests[index],
-            request.clone().cached(1),
-            request.fetch(1, false),
+            request.clone().cached(1, Vec::new()),
+            request.fetch(1, false, Vec::new()),
             move |ui, update| {
                 {
                     let mut rows = view.rows.borrow_mut();

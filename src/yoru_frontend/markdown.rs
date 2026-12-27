@@ -11,7 +11,45 @@ use yoru::{
     widgets::{Markdown, MarkdownStyle},
 };
 
+use zanui::backend::{
+    library::{self, ListStatus},
+    settings::Spoilers,
+};
+
 use crate::yoru_frontend::{i18n::tr, theme};
+
+thread_local! {
+    static SPOILERS: Cell<Spoilers> = const { Cell::new(Spoilers::Hidden) };
+}
+
+pub(in crate::yoru_frontend) fn set_spoilers(spoilers: Spoilers) {
+    SPOILERS.set(spoilers);
+}
+
+/// Whether spoilers about this title are readable from the start.
+fn spoilers_shown(title: Option<u32>) -> bool {
+    match SPOILERS.get() {
+        Spoilers::Hidden => false,
+        Spoilers::Shown => true,
+        Spoilers::Completed => title.is_some_and(|id| {
+            library::statuses().is_some_and(|statuses| {
+                matches!(
+                    statuses.get(&id),
+                    Some(ListStatus::Completed | ListStatus::Repeating)
+                )
+            })
+        }),
+    }
+}
+
+/// A short text without room for a checkbox, such as a name.
+pub(in crate::yoru_frontend) fn short(raw: &str) -> Cow<'_, str> {
+    if has_spoilers(raw) && spoilers_shown(None) {
+        Cow::Owned(reveal_spoilers(raw))
+    } else {
+        hide_spoilers(raw)
+    }
+}
 
 pub(in crate::yoru_frontend) fn hide_spoilers(mut rest: &str) -> Cow<'_, str> {
     let Some(start) = rest.find("~!") else {
@@ -52,15 +90,17 @@ fn reveal_spoilers(raw: &str) -> String {
     raw.replace("~!", "").replace("!~", "")
 }
 
-/// Draws a text that hides its own spoilers, under a "Show spoilers" checkbox if it has any.
+/// Draws a text under a "Show spoilers" checkbox if it has any. `title` is what it is about.
 pub(in crate::yoru_frontend) fn with_spoilers(
     ui: &mut Ui,
     raw: &str,
+    title: Option<u32>,
     draw: impl Fn(&mut Ui, &str) + 'static,
 ) {
     if !has_spoilers(raw) {
         return draw(ui, raw);
     }
+    let shown = spoilers_shown(title);
     let raw = raw.to_owned();
     let draw = Rc::new(draw);
     let column = |gap| StackLayout::vertical(Size::Fill, Size::Auto).gap(gap);
@@ -68,6 +108,7 @@ pub(in crate::yoru_frontend) fn with_spoilers(
         let body = Rc::new(Cell::new(None));
         let (target, redraw, text) = (body.clone(), draw.clone(), raw.clone());
         theme::checkbox(tr("show_spoilers"), 260.0)
+            .checked(shown)
             .on_change(move |ui, shown| {
                 let Some(body) = target.get() else {
                     return;
@@ -82,7 +123,13 @@ pub(in crate::yoru_frontend) fn with_spoilers(
                 });
             })
             .build(ui);
-        body.set(Some(ui.stack(column(0.0), |ui| draw(ui, &raw))));
+        body.set(Some(ui.stack(column(0.0), |ui| {
+            if shown {
+                draw(ui, &reveal_spoilers(&raw));
+            } else {
+                draw(ui, &raw);
+            }
+        })));
     });
 }
 

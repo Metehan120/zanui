@@ -1,17 +1,29 @@
 //! Persistent user data, deliberately independent of the expiring media cache.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::{BitOr, BitOrAssign},
     path::PathBuf,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use arc_swap::ArcSwapOption;
 use serde::{Deserialize, Serialize};
 
 use super::cache::{AnimePage, ImageType, MediaKind};
 
 mod store;
+
+/// The list each title of the library is in.
+pub type Statuses = HashMap<u32, ListStatus>;
+
+static STATUSES: ArcSwapOption<Statuses> = ArcSwapOption::const_empty();
+
+/// The library as it was last saved, or loaded if it was not saved yet.
+pub fn statuses() -> Option<Arc<Statuses>> {
+    STATUSES.load_full()
+}
 
 const fn default_media_kind() -> MediaKind {
     MediaKind::Anime
@@ -924,6 +936,8 @@ fn valid_library_id(id: u32, manual: bool) -> bool {
 pub struct LibraryStore {
     path: PathBuf,
     manual: bool,
+    /// Whether `statuses` follows this file.
+    published: bool,
 }
 
 fn now() -> u64 {

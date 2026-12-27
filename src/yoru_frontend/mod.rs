@@ -58,6 +58,7 @@ use yoru::{
 };
 use zanui::backend::{
     cache::storage::APP_STORAGE,
+    library::LibraryStore,
     rate_limit::set_request_interval,
     settings::{Look, Settings, SettingsStore, cache_size_bytes},
 };
@@ -593,6 +594,7 @@ fn setup(
     apply_interface_scale(ui, settings.interface_scale);
     ui.load_font(include_bytes!("../../font/ZanUIFallback-Regular.otf").to_vec());
     apply_look(ui, &settings.look);
+    markdown::set_spoilers(settings.look.spoilers);
     i18n::apply(settings.ui_language);
     controls::set_motion(settings.motion);
     theme::set_glass_controls(settings.onboarding_complete && settings.glass_home_page);
@@ -614,10 +616,18 @@ fn setup(
             apply(ui, output);
         }
     });
+    // Pages only load the library themselves if they show it.
+    let library_waker = waker.clone();
+    let library = workspace::submit_library(runtime.handle(), || LibraryStore::open()?.load());
+    runtime.spawn(async move {
+        let _ = library.await;
+        library_waker.request_redraw();
+    });
     let laid_out = artwork.clone();
     ui.add_on_layout(move |ui| laid_out.borrow_mut().update_visibility(ui));
 
     let root = ui.frame(Frame::new(Size::Fill, Size::Fill, background()));
+    ui.on_update(root, |ui, _| catalog::refresh_library_marks(ui));
     let width = rail_width(ui.window_size().x());
     ui.child_of(root, |ui| {
         ui.stack(StackLayout::horizontal(Size::Fill, Size::Fill), |ui| {

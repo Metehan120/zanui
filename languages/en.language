@@ -1225,5 +1225,19 @@
   "updates_available": "ZanUI {version} is available",
   "updates_download": "Download",
   "updates_installed": "You have version {version}.",
-  "updates_failed": "Couldn’t check for updates. Try again later."
+  "updates_failed": "Couldn’t check for updates. Try again later.",
+  "content_titles": "Titles",
+  "content_hidden": "Hidden content",
+  "library_marks": "Mark titles in my library",
+  "library_marks_hint": "Their cards have another color outside the library.",
+  "spoilers": "Spoilers",
+  "spoilers_hint": "In descriptions and biographies. You can still show or hide them on each page.",
+  "spoilers_hidden": "Hide",
+  "spoilers_completed": "Show for completed titles",
+  "spoilers_shown": "Always show",
+  "hidden_genres": "Hidden genres",
+  "hidden_genres_about": "Left out of Home, Discover and recommendations.",
+  "hidden_genres_hint": "Titles with a genre you check here don’t show up on Home, in Discover or in recommendations. You can still find them by name, or by choosing the genre in the filters.",
+  "hidden_genres_none": "None hidden",
+  "hidden_genres_count": "{count} hidden"
 }

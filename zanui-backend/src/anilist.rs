@@ -92,7 +92,7 @@ query MediaRecommendations($id: Int!, $page: Int!) {
             nodes {
                 mediaRecommendation {
                     id type title { userPreferred romaji english native }
-                    coverImage { large } format seasonYear averageScore isAdult chapters volumes
+                    coverImage { large } format seasonYear averageScore isAdult chapters volumes genres
                 }
             }
         }
@@ -254,7 +254,7 @@ impl Client {
                 return None;
             }
             self.cached_search(
-                format!("recommendations:v2:{id}:{page}:{include_adult}"),
+                format!("recommendations:v3:{id}:{page}:{include_adult}"),
                 CACHE_TTL,
             )
             .await
@@ -373,7 +373,7 @@ impl Client {
                     message: "Recommendations require id > 0 and page > 0".into(),
                 });
             }
-            let key = format!("recommendations:v2:{id}:{page}:{include_adult}");
+            let key = format!("recommendations:v3:{id}:{page}:{include_adult}");
             let cache = self.cache();
             let service = CacheService::new(cache.storage());
             let reader = Arc::clone(&cache);

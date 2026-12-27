@@ -3,18 +3,30 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use directories::ProjectDirs;
 use rkyv::{rancor::Error as ArchiveError, util::AlignedVec};
 
-use super::{ArchivedLibrary, Library, LibraryStore, SyncFields};
+use super::{ArchivedLibrary, Library, LibraryStore, STATUSES, Statuses, SyncFields};
 
 const LIBRARY_HEADER: &[u8; 15] = b"ZANUI-LIBRARY-3";
 const LEGACY_HEADER: &[u8; 15] = b"ZANUI-LIBRARY-2";
 const MAX_LIBRARY_BYTES: u64 = 64 * 1024 * 1024;
 const LIBRARY_SIZE_ERROR: &str = "Library file exceeds the 64 MiB size limit";
+
+fn statuses_of(library: &Library) -> Arc<Statuses> {
+    let entries = library.entries.iter();
+    Arc::new(
+        entries
+            .map(|entry| (entry.media_id, entry.status))
+            .collect(),
+    )
+}
 
 impl LibraryStore {
     pub fn open() -> Result<Self, String> {
@@ -33,7 +45,10 @@ impl LibraryStore {
         let store = if manual {
             Self::manual_at(directory.join("library_manual.rkyv"))
         } else {
-            Self::at(directory.join("library.rkyv"))
+            Self {
+                published: true,
+                ..Self::at(directory.join("library.rkyv"))
+            }
         };
         store.create_parent()?;
         Ok(store)
@@ -44,11 +59,16 @@ impl LibraryStore {
         Self {
             path,
             manual: false,
+            published: false,
         }
     }
 
     pub fn manual_at(path: PathBuf) -> Self {
-        Self { path, manual: true }
+        Self {
+            path,
+            manual: true,
+            published: false,
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -70,6 +90,12 @@ impl LibraryStore {
             Ok(library)
         })
         .map(Option::unwrap_or_default)
+        .inspect(|library| {
+            // A save that finished since this file was read knows better.
+            if self.published && STATUSES.load().is_none() {
+                STATUSES.compare_and_swap(&None::<Arc<Statuses>>, Some(statuses_of(library)));
+            }
+        })
     }
 
     /// Borrow a validated library without allocating an owned library. The archive
@@ -168,7 +194,12 @@ impl LibraryStore {
         if result.is_err() {
             let _ = fs::remove_file(&temporary_path);
         }
-        result.map_err(|error| format!("Could not save library {}: {error}", self.path.display()))
+        result
+            .map_err(|error| format!("Could not save library {}: {error}", self.path.display()))?;
+        if self.published {
+            STATUSES.store(Some(statuses_of(library)));
+        }
+        Ok(())
     }
 
     fn parent(&self) -> &Path {

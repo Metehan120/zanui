@@ -1225,5 +1225,19 @@
   "updates_available": "ZanUI {version} çıktı",
   "updates_download": "İndir",
   "updates_installed": "Sizdeki sürüm: {version}.",
-  "updates_failed": "Güncellemeler denetlenemedi. Daha sonra tekrar deneyin."
+  "updates_failed": "Güncellemeler denetlenemedi. Daha sonra tekrar deneyin.",
+  "content_titles": "Başlıklar",
+  "content_hidden": "Gizlenen içerik",
+  "library_marks": "Kütüphanemdeki başlıkları işaretle",
+  "library_marks_hint": "Kütüphane dışında kartları farklı renkte olur.",
+  "spoilers": "Spoilerlar",
+  "spoilers_hint": "Açıklamalarda ve biyografilerde. Her sayfada yine de gösterip gizleyebilirsin.",
+  "spoilers_hidden": "Gizle",
+  "spoilers_completed": "Tamamladıklarımda göster",
+  "spoilers_shown": "Her zaman göster",
+  "hidden_genres": "Gizlenen türler",
+  "hidden_genres_about": "Ana Sayfa, Keşfet ve önerilerde gösterilmez.",
+  "hidden_genres_hint": "Burada işaretlediğin türlerdeki başlıklar Ana Sayfa’da, Keşfet’te ve önerilerde görünmez. Onları yine de adıyla arayarak veya filtrelerde o türü seçerek bulabilirsin.",
+  "hidden_genres_none": "Gizlenen yok",
+  "hidden_genres_count": "{count} tür gizli"
 }
