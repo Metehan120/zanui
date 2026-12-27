@@ -49,6 +49,10 @@ body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 1.0625rem/1.6 "Noto Sans", "Segoe UI", system-ui, sans-serif;
 }
+/* Japanese glyphs fill their whole box, so headings need more room and no tightening. */
+:lang(ja) body { font-family: "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic UI", Meiryo, system-ui, sans-serif; line-break: strict; }
+:lang(ja) :is(h1, h2, h3) { letter-spacing: 0; line-height: 1.3; word-break: auto-phrase; }
+:lang(ja) h1 { font-size: clamp(2.6rem, 5vw, 4.4rem); line-height: 1.15; }
 main:focus { outline: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 a { color: var(--accent); text-underline-offset: .2em; }
@@ -67,6 +71,16 @@ img { display: block; width: 100%; height: auto; border-radius: .75rem; border: 
 .top nav { display: flex; gap: clamp(.9rem, 2.4vw, 2rem); }
 .top nav a { color: var(--soft); text-decoration: none; font-size: .97rem; white-space: nowrap; }
 .top nav a:hover { color: var(--text); }
+.lang { position: relative; }
+.top:has(.lang) nav { margin-left: auto; }
+.lang summary { display: flex; align-items: center; gap: .4rem; padding: .3rem .5rem; border-radius: .5rem; color: var(--soft); font-size: .97rem; white-space: nowrap; list-style: none; cursor: pointer; }
+.lang summary::-webkit-details-marker { display: none; }
+.lang summary:hover, .lang[open] summary { color: var(--text); }
+.lang svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.lang div { position: absolute; right: 0; top: calc(100% + .4rem); display: grid; min-width: 9rem; padding: .35rem; background: var(--raised); border: 1px solid var(--line); border-radius: .6rem; }
+.lang a { padding: .45rem .7rem; border-radius: .4rem; color: var(--text); text-decoration: none; }
+.lang a:hover, .lang a[aria-current] { background: var(--wash); }
+.lang a[aria-current] { font-weight: 650; }
 
 main > section { padding: clamp(3.5rem, 8vw, 6.5rem) var(--gutter) 0; max-width: 88rem; margin-inline: auto; }
 
@@ -142,6 +156,10 @@ main > .yours { max-width: none; margin-top: clamp(3.5rem, 8vw, 6.5rem); padding
 .files strong { font-size: 1.15rem; }
 .files span { font-weight: 400; font-size: .9rem; }
 
+.news { padding: .55rem var(--gutter); background: var(--wash); border-bottom: 1px solid color-mix(in oklab, var(--accent) 22%, transparent); }
+.news p { max-width: none; margin: 0; font-size: .92rem; line-height: 1.45; text-align: center; text-wrap: balance; color: var(--soft); }
+.news strong { font-weight: 650; color: var(--text); }
+.news :is(strong, span) { display: inline-block; }
 main > .notice { padding-top: clamp(2rem, 4vw, 3rem); }
 .notice > div { display: grid; grid-template-columns: 1fr 1.9fr; gap: .8rem clamp(1.5rem, 4vw, 4rem); border: 1px solid #d99a2b; border-radius: .75rem; padding: 1.2rem 1.4rem; background: color-mix(in oklab, #d99a2b 10%, var(--bg)); }
 .notice h2 { font-size: 1.25rem; letter-spacing: 0; line-height: 1.3; }
@@ -205,7 +223,7 @@ footer a { margin-right: 1.2rem; white-space: nowrap; }
   figcaption { min-height: 0; }
 }
 @media (max-width: 36rem) {
-  .top nav a:nth-child(-n+2) { display: none; }
+  .top nav a:nth-child(-n+2), .lang summary span { display: none; }
   dl div { grid-template-columns: 1fr; }
   .files { grid-template-columns: 1fr; }
   .controls { flex-wrap: nowrap; }
@@ -218,7 +236,7 @@ footer a { margin-right: 1.2rem; white-space: nowrap; }
   .full img { width: auto; max-width: none; height: min(72dvh, 56.25rem); }
   .terminal pre { padding-top: 3.4rem; }
 }
-@media (max-width: 23rem) {
+@media (max-width: 25rem) {
   .top nav a:nth-child(3) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

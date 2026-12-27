@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ZanUIは、WindowsとLinux向けのネイティブなアニメ・マンガクライアントです。作品を探し、ライブラリを記録し、手持ちのマンガを読めます。無料でオープンソース、アカウントなしで使えます。">
+  <meta name="color-scheme" content="dark light">
+  <title>ZanUI 2.2：ネイティブなアニメ・マンガクライアント</title>
+  <link rel="icon" href="../favicon.ico" sizes="48x48">
+  <link rel="icon" href="../favicon-192.png" type="image/png" sizes="192x192">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZanUI">
+  <meta property="og:title" content="ZanUI 2.2：ネイティブなアニメ・マンガクライアント">
+  <meta property="og:description" content="ZanUIは、WindowsとLinux向けのネイティブなアニメ・マンガクライアントです。作品を探し、ライブラリを記録し、手持ちのマンガを読めます。無料でオープンソース、アカウントなしで使えます。">
+  <meta property="og:url" content="https://zanuiapp.moe/ja/">
+  <meta property="og:image" content="https://zanuiapp.moe/docs/social-card.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="ZanUI：探して、記録して、読む。LinuxとWindows向けのネイティブなアニメ・マンガクライアント。">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://zanuiapp.moe/ja/">
+  <link rel="alternate" hreflang="en" href="https://zanuiapp.moe/">
+  <link rel="alternate" hreflang="tr" href="https://zanuiapp.moe/tr/">
+  <link rel="alternate" hreflang="ja" href="https://zanuiapp.moe/ja/">
+  <link rel="alternate" hreflang="x-default" href="https://zanuiapp.moe/">
+  <link rel="stylesheet" href="../site.css">
+  <script src="../look.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">本文へ移動</a>
+  <header class="top">
+    <a class="brand" href="#main"><svg class="mark" aria-hidden="true" viewBox="0 0 256 256"><rect width="256" height="256" rx="58"/><path d="M44 58C43 42 55 37 67 46L104 74Q128 68 152 74L189 46C201 37 213 42 212 58L215 128C218 184 180 214 128 214C76 214 38 184 41 128Z" fill="#16211D"/><ellipse cx="89" cy="140" rx="25" ry="29" fill="#fff"/><ellipse cx="89" cy="140" rx="14" ry="19" fill="#16211D"/><circle cx="93.9" cy="132.4" r="5.0" fill="#fff"/><ellipse cx="167" cy="140" rx="25" ry="29" fill="#fff"/><ellipse cx="167" cy="140" rx="14" ry="19" fill="#16211D"/><circle cx="171.9" cy="132.4" r="5.0" fill="#fff"/></svg>ZanUI</a>
+    <nav aria-label="サイト">
+      <a href="#new">新機能</a> <a href="#yours">カスタマイズ</a> <a href="../features.html">機能</a> <a href="#download">ダウンロード</a> <a href="https://github.com/metehan120/zanui">GitHub</a>
+    </nav>
+    <details class="lang">
+      <summary aria-label="言語：日本語"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg><span>日本語</span></summary>
+      <div><a href="../index.html" hreflang="en" lang="en">English</a><a href="../tr/index.html" hreflang="tr" lang="tr">Türkçe</a><a href="index.html" hreflang="ja" lang="ja" aria-current="true">日本語</a></div>
+    </details>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <aside class="news" aria-label="アプリの言語">
+      <p><strong>ZanUIは日本語に対応しています。</strong><span>ここのスクリーンショットだけ英語表示です。</span></p>
+    </aside>
+
+    <section class="hero" aria-labelledby="hero-title">
+      <h1 id="hero-title"><span>探して、</span><span>記録して、</span><span>読む。</span></h1>
+      <div class="intro">
+        <p>ZanUIは、デスクトップ向けのネイティブなアニメ・マンガクライアントです。AniListのカタログを見て回り、ライブラリは自分のパソコンに保存し、手持ちのマンガも同じウィンドウで読めます。アカウントは不要です。</p>
+        <div class="actions">
+          <a class="button primary" href="#download">ZanUI 2.2を入手</a> <a class="button" href="#new">新機能を見る</a>
+        </div>
+        <p class="applies">Rustと、このアプリから生まれたGUIフレームワーク<a href="https://github.com/metehan120/yoru">Yoru</a>で作られています。<a href="../license.html">GPL-3.0</a>の無料オープンソースソフトウェアです。</p>
+      </div>
+    </section>
+
+    <section class="viewer" aria-label="アプリの画面を見る">
+      <div class="controls" hidden>
+        <div class="views" role="group" aria-label="表示するページ">
+          <button type="button" data-show="home" aria-pressed="true">ホーム</button>
+          <button type="button" data-show="discover" aria-pressed="false">探索</button>
+          <button type="button" data-show="filters" aria-pressed="false">絞り込み</button>
+          <button type="button" data-show="reader" aria-pressed="false">リーダー</button>
+          <button type="button" data-show="characters" aria-pressed="false">キャラクター</button>
+          <button type="button" data-show="calendar" aria-pressed="false">カレンダー</button>
+          <button type="button" data-show="settings" aria-pressed="false">設定</button>
+        </div>
+        <div class="themes" role="group" aria-label="テーマ">
+          <button type="button" data-theme-choice="light" aria-pressed="false">ライト</button>
+          <button type="button" data-theme-choice="dark" aria-pressed="false">ダーク</button>
+        </div>
+      </div>
+      <a class="shot" href="../../docs/screenshots/home-dark.webp">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="../../docs/screenshots/home.webp">
+          <img id="stage" data-view="home" src="../../docs/screenshots/home-dark.webp" width="1600" height="900" alt="ホーム画面。注目作品の下に、話題のアニメが並んでいる">
+        </picture>
+      </a>
+      <p class="credit">作品データと画像はAniListのものです。リーダーのマンガは見本用の架空の作品です。<a href="../themes.html">テーマを並べて比較</a></p>
+    </section>
+
+    <section class="split" aria-labelledby="switcher-title">
+      <div>
+        <h2 id="switcher-title"><kbd>Ctrl</kbd> <kbd>K</kbd> でどこへでも</h2>
+        <p>クイックスイッチャーから、どのページも、ライブラリのどの作品も、「次に見る・読む」のような項目も開けます。入力ミスにも強く、「cowbo bebob」でもCowboy Bebopが見つかります。</p>
+        <p>何も入力しなければ、最近見た作品が並びます。</p>
+      </div>
+      <a class="shot" href="../../docs/screenshots/quick-switcher-dark.webp">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="../../docs/screenshots/quick-switcher.webp">
+          <img data-view="quick-switcher" loading="lazy" src="../../docs/screenshots/quick-switcher-dark.webp" width="1600" height="900" alt="探索画面の上に開いたクイックスイッチャー。最近の作品とページが並んでいる">
+        </picture>
+      </a>
+    </section>
+
+    <section class="pair" aria-labelledby="pages-title">
+      <h2 id="pages-title">作品からキャストへ、キャストからその先へ</h2>
+      <figure>
+        <a class="shot" href="../../docs/screenshots/title-details-dark.webp">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="../../docs/screenshots/title-details.webp">
+            <img data-view="title-details" loading="lazy" src="../../docs/screenshots/title-details-dark.webp" width="1600" height="900" alt="Black Clover 2nd Seasonの作品ページ。バナー、カバー、ジャンル、あらすじ">
+          </picture>
+        </a>
+        <figcaption>スコア、次回放送までのカウントダウン、続編、おすすめ。</figcaption>
+      </figure>
+      <figure>
+        <a class="shot" href="../../docs/screenshots/character-details-dark.webp">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="../../docs/screenshots/character-details.webp">
+            <img data-view="character-details" loading="lazy" src="../../docs/screenshots/character-details-dark.webp" width="1600" height="900" alt="ルフィのキャラクターページ。画像、基本情報、紹介文">
+          </picture>
+        </a>
+        <figcaption>キャラクター紹介のネタバレは、自分で開くまで隠れています。</figcaption>
+      </figure>
+    </section>
+
+    <section class="keep" aria-labelledby="keep-title">
+      <h2 id="keep-title">ライブラリは自分のもの</h2>
+      <dl>
+        <div><dt>サインインなしで記録</dt><dd>話数、巻数、スコア、メモ、カスタムリストは自分のパソコンに保存されます。AniListにない作品も追加できます。</dd></div>
+        <div><dt>データは収集しません</dt><dd>ZanUIにも、その土台のYoruにも、テレメトリーやアクセス解析はありません。ZanUIが接続するのは、AniList、アップデートと規約の変更を確認するためのGitHubとこのサイト、そしてインストールしたプラグインが使うサイトだけです。<a href="../privacy.html">プライバシーポリシー（英語）</a></dd></div>
+        <div><dt>同期はお好みで</dt><dd>AniListと連携し、同期する作品を選べます。それ以外はすべて手元に残ります。</dd></div>
+        <div><dt>手持ちのファイルを読む</dt><dd>画像フォルダーやCBZ・ZIPアーカイブを、ページごとでも、縦に続くWebtoon形式でも開けます。どの話も、前回の続きから始まります。</dd></div>
+        <div><dt>プロバイダーは自分で追加</dt><dd>オンラインの話は、自分でインストールして許可したプラグインから読み込みます。ZanUIには付属していません。</dd></div>
+      </dl>
+    </section>
+
+    <section class="yours" id="yours" aria-labelledby="yours-title">
+      <div>
+        <h2 id="yours-title">色を選ぶ</h2>
+        <p>ZanUIのアクセントカラーです。選ぶと、アプリと同じようにこのページの色も変わります。最後の1つでは好きな色を選べます。</p>
+        <div class="swatches" role="group" aria-label="アクセントカラー" hidden></div>
+      </div>
+      <ul>
+        <li>ライト、ダーク、または1色ずつ編集できるパレット</li>
+        <li>パソコンに入っている好きなフォント</li>
+        <li>角の形は直角・控えめ・丸めの3種類、ポスターの大きさも3段階</li>
+        <li>サイドバーは、全表示、アイコンのみ、ポインターを合わせると広がるアイコンから選択</li>
+        <li>ホームの項目は好きな順に並べ替え、不要なものは非表示</li>
+        <li>English、Türkçe、日本語を再起動なしで切り替え</li>
+      </ul>
+    </section>
+
+    <section class="new" id="new" aria-labelledby="new-title">
+      <div class="lead">
+        <h2 id="new-title">2.2の新機能</h2>
+        <p>内部処理とパフォーマンスのアップデートです。読み込みが早くなり、待ち時間が減り、表示する内容をより細かく選べるようになりました。ライブラリと設定はそのまま引き継がれます。</p>
+      </div>
+      <div class="changes">
+        <div>
+          <h3>表示するものを選べる</h3>
+          <ul>
+            <li>見たくないジャンルを非表示に</li>
+            <li>ネタバレは、常に隠す、常に表示、見終えた作品だけ表示から選択</li>
+            <li>ライブラリにある作品を別の色で表示</li>
+          </ul>
+        </div>
+        <div>
+          <h3>待ち時間を短縮</h3>
+          <ul>
+            <li>キャッシュ済みのポスターやページを起動後すぐに表示</li>
+            <li>長いリストは読み込んだ分から表示</li>
+            <li>ページの更新中もカバーはそのまま</li>
+          </ul>
+        </div>
+        <div>
+          <h3>そのほかの変更</h3>
+          <ul>
+            <li>「次に見る・読む」がマイライブラリの独立したタブに</li>
+            <li>オンラインで読んだ話も進捗に反映（オフにもできます）</li>
+            <li>キャラクターとスタジオを <kbd>F5</kbd> で更新</li>
+          </ul>
+        </div>
+      </div>
+      <p class="more">変更の多くは、目に見えない内部の処理です。<a href="https://github.com/metehan120/zanui/blob/HEAD/UPDATES.md">すべての変更点を読む（英語）</a></p>
+    </section>
+
+    <section class="download" id="download" aria-labelledby="download-title">
+      <div>
+        <h2 id="download-title">ZanUI 2.2をダウンロード</h2>
+        <p>ファイルに署名がないため、Windowsで確認を求められることがあります。Linuxではアーカイブを展開して <code>./zanui</code> を実行してください。アプリメニューに追加するには <code class="nowrap">./install.sh</code> を実行します。</p>
+        <p>wgpuに対応したグラフィックスドライバーと、AVX2対応のプロセッサー<span class="nowrap">（x86-64-v3）</span>が必要です。<a href="https://github.com/Metehan120/zanui/releases/latest">GitHubでリリースを見る</a></p>
+      </div>
+      <div>
+        <div class="files">
+          <a class="button primary" href="https://github.com/Metehan120/zanui/releases/latest/download/zanui-windows-x86-64.exe"><strong>Windows</strong><span>.exe, 42 MB</span></a> <a class="button primary" href="https://github.com/Metehan120/zanui/releases/latest/download/zanui-linux-x86-64.tar.gz"><strong>Linux</strong><span>.tar.gz, 21 MB</span></a>
+        </div>
+        <p class="terms">ZanUIはバージョン2.1から<a href="../license.html">GNU GPL</a>バージョン3以降で公開しています。2.0以前は引き続き<a href="https://github.com/metehan120/zanui/blob/0.2.0/LICENSE">MITライセンス</a>です。</p>
+      </div>
+    </section>
+
+    <section class="notice" aria-labelledby="notice-title">
+      <div>
+        <h2 id="notice-title">ZanUIはアニメやマンガの本編を提供しません</h2>
+        <div>
+        <p>アニメやマンガのホスティング、配信、販売、配布は一切行わず、配信元やプロバイダープラグインも付属していません。AniListから取得するのは、作品情報と画像だけです。</p>
+        <p>読めるのは、手持ちのファイルか、自分で探してインストールしたプラグインの内容です。それらのプラグインはZanUIの一部ではありません。アクセスする権利のあるファイルや配信元だけを使うことは、利用者の責任です。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="build" id="build" aria-labelledby="build-title">
+      <div>
+        <h2 id="build-title">自分でビルドする</h2>
+        <p>自分でコンパイルしたい方や、動作確認の少ないmacOSで試したい方へ。必要なのは、最近の安定版Rustツールチェーンです。</p>
+        <p><a href="https://github.com/metehan120/zanui/blob/HEAD/BUILDING.md">必要な環境とビルドオプション（英語）</a></p>
+      </div>
+      <div class="terminal">
+        <button type="button" id="copy" hidden>コピー</button>
+        <pre tabindex="0" aria-label="ビルドコマンド"><code>git clone https://github.com/metehan120/zanui.git
+cd zanui
+cargo run --release --locked</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>ZanUIはGNU GPLで公開している、無料でオープンソースの個人の趣味プロジェクトです。アニメやマンガの本編のホスティングや配布はしていません。</p>
+    <p><a href="../features.html">すべての機能</a> <a href="../themes.html">テーマの比較</a> <a href="../providers.html">プロバイダーの作り方</a> <a href="../privacy.html">プライバシー</a> <a href="../terms.html">利用規約</a> <a href="../license.html">ライセンス</a> <a href="../notices.html">サードパーティーに関する表記</a></p>
+  </footer>
+  <script src="../site.js"></script>
+</body>
+</html>

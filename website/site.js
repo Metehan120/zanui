@@ -1,6 +1,36 @@
 // The page works without this. It adds the view switcher, the theme and accent pickers, full-size screenshots, and Copy.
 // The choices are kept by look.js, which every page loads.
 const root = document.documentElement;
+// The page's own texts are in its HTML. These are the ones added here.
+const words = {
+  tr: {
+    'Home, with a featured title above a shelf of trending anime': 'Ana sayfa: öne çıkan bir eser ve altında trend animelerin rafı',
+    'Discover, with a grid of trending anime posters': 'Keşfet: trend animelerin posterleri',
+    'Filters open over the Discover results': 'Keşfet sonuçlarının üzerinde açık filtreler',
+    'A grid of popular characters': 'Popüler karakterler',
+    'Airing Calendar, with a month of episodes over their artwork': 'Yayın Takvimi: bir ayın bölümleri, görsellerinin üzerinde',
+    'The manga reader, with its controls in a panel beside the page': 'Manga okuyucu: denetimler sayfanın yanındaki panelde',
+    'Appearance settings, with theme, accent color and font': 'Görünüm ayarları: tema, vurgu rengi ve yazı tipi',
+    'Screenshot at full size': 'Tam boyutlu ekran görüntüsü',
+    Close: 'Kapat', Copy: 'Kopyala', Copied: 'Kopyalandı', 'Couldn’t copy': 'Kopyalanamadı',
+    'Your own color': 'Kendi renginiz',
+    Mint: 'Nane yeşili', Blue: 'Mavi', Purple: 'Mor', Pink: 'Pembe', Red: 'Kırmızı', Orange: 'Turuncu', Yellow: 'Sarı', Green: 'Yeşil',
+  },
+  ja: {
+    'Home, with a featured title above a shelf of trending anime': 'ホーム画面。注目作品の下に、話題のアニメが並んでいる',
+    'Discover, with a grid of trending anime posters': '探索画面。話題のアニメのポスターが並んでいる',
+    'Filters open over the Discover results': '探索結果の上に開いた絞り込み',
+    'A grid of popular characters': '人気キャラクターの一覧',
+    'Airing Calendar, with a month of episodes over their artwork': '放送カレンダー。1か月分の放送が画像とともに並んでいる',
+    'The manga reader, with its controls in a panel beside the page': 'マンガリーダー。ページの横に操作パネルがある',
+    'Appearance settings, with theme, accent color and font': '外観の設定。テーマ、アクセントカラー、フォント',
+    'Screenshot at full size': '原寸のスクリーンショット',
+    Close: '閉じる', Copy: 'コピー', Copied: 'コピーしました', 'Couldn’t copy': 'コピーできませんでした',
+    'Your own color': '好きな色',
+    Mint: 'ミント', Blue: '青', Purple: '紫', Pink: 'ピンク', Red: '赤', Orange: 'オレンジ', Yellow: '黄', Green: '緑',
+  },
+}[root.lang] ?? {};
+const say = (text) => words[text] ?? text;
 const stage = document.getElementById('stage');
 // Taken from the page, since the deployed site keeps the screenshots at another path.
 const folder = stage.src.slice(0, stage.src.lastIndexOf('/') + 1);
@@ -67,7 +97,7 @@ for (const button of viewButtons) {
   button.addEventListener('click', () => {
     stage.dataset.view = show;
     swap(stage, file(show), true);
-    stage.alt = alts[show];
+    stage.alt = say(alts[show]);
     press(viewButtons, (other) => other === button);
     button.scrollIntoView({ block: 'nearest', inline: 'center' });
   });
@@ -77,11 +107,12 @@ applyTheme(false);
 
 const full = document.createElement('dialog');
 full.className = 'full';
-full.setAttribute('aria-label', 'Screenshot at full size');
-full.innerHTML = '<button type="button">Close</button><div tabindex="0"><img alt=""></div>';
+full.setAttribute('aria-label', say('Screenshot at full size'));
+full.innerHTML = '<button type="button"></button><div tabindex="0"><img alt=""></div>';
 full.addEventListener('click', (event) => {
   if (!event.target.closest('div')) full.close();
 });
+full.querySelector('button').textContent = say('Close');
 document.body.append(full);
 for (const link of document.querySelectorAll('.shot')) {
   link.addEventListener('click', (event) => {
@@ -100,7 +131,8 @@ const colors = {
   Red: '#ff7c7c', Orange: '#ffa461', Yellow: '#f0d05f', Green: '#89d670',
 };
 const custom = document.createElement('label');
-custom.innerHTML = '<span aria-hidden="true">+</span><input type="color" value="#5ad1e6" aria-label="Your own color">';
+custom.innerHTML = '<span aria-hidden="true">+</span><input type="color" value="#5ad1e6">';
+custom.querySelector('input').setAttribute('aria-label', say('Your own color'));
 const pick = (color, chosen) => {
   root.style.setProperty('--pick', color);
   look.set('accent', color === colors.Mint ? null : color);
@@ -110,8 +142,8 @@ const pick = (color, chosen) => {
 for (const [name, color] of Object.entries(colors)) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.title = name;
-  button.setAttribute('aria-label', name);
+  button.title = say(name);
+  button.setAttribute('aria-label', say(name));
   button.setAttribute('aria-pressed', 'false');
   button.style.setProperty('--swatch', color);
   button.addEventListener('click', () => pick(color, button));
@@ -137,10 +169,10 @@ if (navigator.clipboard) {
   copy.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(document.querySelector('.terminal code').textContent);
-      copy.textContent = 'Copied';
+      copy.textContent = say('Copied');
     } catch {
-      copy.textContent = 'Couldn’t copy';
+      copy.textContent = say('Couldn’t copy');
     }
-    setTimeout(() => { copy.textContent = 'Copy'; }, 1800);
+    setTimeout(() => { copy.textContent = say('Copy'); }, 1800);
   });
 }
