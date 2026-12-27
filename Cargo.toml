@@ -47,6 +47,7 @@ anilist_moe.workspace = true
 chrono.workspace = true
 directories.workspace = true
 # The version Yoru shapes text with, to list the same fonts.
+fast_image_resize = { version = "=5.5.0", features = ["image"] }
 fontdb = "0.23"
 futures-util.workspace = true
 hardened-malloc = { version = "=16.0", optional = true }

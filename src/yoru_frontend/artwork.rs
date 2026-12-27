@@ -6,7 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use image::{ImageReader, Limits};
+use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
+use image::{DynamicImage, ImageReader, Limits};
 use tokio::{runtime::Runtime, sync::Semaphore};
 use yoru::{
     Mailbox, NodeId, Ui,
@@ -563,13 +564,25 @@ fn decode(bytes: Vec<u8>, target: u32) -> Option<Pixels> {
     reader.limits(limits);
     let image = reader.decode().ok()?;
     let image = if image.width().max(image.height()) > target {
-        image.thumbnail(target, target)
+        shrink(&image, target)?
     } else {
         image
     }
     .into_rgba8();
     let (width, height) = image.dimensions();
     Some((image.into_raw(), width, height))
+}
+
+/// Fits the image in a square of `target` pixels.
+fn shrink(image: &DynamicImage, target: u32) -> Option<DynamicImage> {
+    let scale = f64::from(target) / f64::from(image.width().max(image.height()));
+    let edge = |length: u32| ((f64::from(length) * scale).round() as u32).max(1);
+    let mut small = DynamicImage::new(edge(image.width()), edge(image.height()), image.color());
+    let filter = ResizeAlg::Convolution(FilterType::CatmullRom);
+    Resizer::new()
+        .resize(image, &mut small, &ResizeOptions::new().resize_alg(filter))
+        .ok()?;
+    Some(small)
 }
 
 #[cfg(test)]
