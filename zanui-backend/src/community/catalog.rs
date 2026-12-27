@@ -43,7 +43,11 @@ query CommunityMediaStaff($mediaId: Int!, $page: Int!) {
 }"#;
 
 /// Load credited staff using the shared public transport and metadata cache.
-pub async fn media_staff(id: u32) -> Result<Vec<Staff>, String> {
+/// `on_part` gets the staff so far after each page but the last.
+pub async fn media_staff(
+    id: u32,
+    on_part: impl Fn(&[Staff]) + Send + Sync,
+) -> Result<Vec<Staff>, String> {
     let _activity = timing::span(Category::Api);
     valid_id(id, "media ID")?;
     let client = rate_limit::client();
@@ -68,6 +72,7 @@ pub async fn media_staff(id: u32) -> Result<Vec<Staff>, String> {
         if !has_next {
             return Ok(staff);
         }
+        on_part(&staff);
     }
     Err("AniList staff pagination exceeded the page budget".into())
 }

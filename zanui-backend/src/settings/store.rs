@@ -4,7 +4,10 @@ use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use rkyv::{
@@ -24,6 +27,7 @@ const SEARCH_PRESETS_HEADER: &[u8; 16] = b"ZANUI-SEARCH--02";
 const FAVORITES_HEADER: &[u8; 16] = b"ZANUI-FAVORIT-01";
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+static UPDATES: Mutex<()> = Mutex::new(());
 
 #[derive(Default, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 struct Favorites {
@@ -96,6 +100,23 @@ impl SettingsStore {
         Ok(Some(settings.normalized()))
     }
 
+    /// Changes what is saved, one caller at a time, so that none undoes another's change.
+    /// Nothing is written if `edit` fails or changes nothing. It must not update settings itself.
+    pub fn update<T>(
+        &self,
+        edit: impl FnOnce(&mut Settings) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _updates = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = self.load()?;
+        let mut settings = before.clone();
+        let value = edit(&mut settings)?;
+        if settings != before {
+            self.save(&settings)?;
+        }
+        Ok(value)
+    }
+
+    /// Replaces all settings. Use `update` to change some of them.
     /// Preserve unreadable files rather than overwriting a failed load.
     pub fn save(&self, settings: &Settings) -> Result<(), String> {
         let _activity = crate::backend::timing::span(crate::backend::timing::Category::Persistence);
@@ -472,6 +493,32 @@ mod integrity_tests {
         assert!(store.load().unwrap_err().contains("favorites.rkyv"));
         assert!(store.save(&settings).is_err());
         assert_eq!(fs::read(favorites.path()).unwrap(), b"broken archive");
+    }
+
+    #[test]
+    fn simultaneous_updates_keep_each_others_changes() {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("zanui-updates-{:x}", u64::from_ne_bytes(random)));
+        fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::at(dir.join("settings.toml"));
+        std::thread::scope(|scope| {
+            for id in 1..=8 {
+                let store = &store;
+                scope.spawn(move || {
+                    store
+                        .update(|settings| {
+                            settings.favorite_studios.insert(id);
+                            Ok(())
+                        })
+                        .unwrap()
+                });
+            }
+        });
+        let saved = store.load().unwrap().favorite_studios;
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(saved.into_iter().eq(1..=8));
     }
 
     #[test]

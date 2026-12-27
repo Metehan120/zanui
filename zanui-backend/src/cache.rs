@@ -29,6 +29,14 @@ use storage::{CACHE_TTL, Storage, now};
 
 pub(super) const MEDIA_QUERY_PREFIX: &str = "query:v2:";
 
+#[derive(Debug, Clone, Default, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
+pub enum ImageType {
+    #[default]
+    Missing,
+    CachedImage(String),
+    ImageUrl(String),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ID(u64);
 
@@ -41,14 +49,6 @@ impl ID {
         let _activity = crate::backend::timing::span(crate::backend::timing::Category::Cache);
         self.0
     }
-}
-
-#[derive(Debug, Clone, Default, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
-pub enum ImageType {
-    #[default]
-    Missing,
-    CachedImage(String),
-    ImageUrl(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
@@ -321,9 +321,6 @@ impl<'a> Cache<'a> {
         if metadata_generation & 1 != 0 {
             return None;
         }
-        // A blocking read may outlive its request lease. Do not promote over
-        // any admission or clear since lookup began, even in the same generation.
-        let revision = memory.revision();
 
         let record = match memory.get(key, metadata_generation, ttl, allow_stale) {
             Some(record) => record,
@@ -339,7 +336,7 @@ impl<'a> Cache<'a> {
                 {
                     return None;
                 }
-                memory.insert_if_revision(key.to_owned(), record.clone(), revision);
+                memory.insert(key.to_owned(), record.clone());
                 record
             }
         };

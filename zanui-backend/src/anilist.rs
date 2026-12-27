@@ -528,15 +528,21 @@ impl Client {
 
     /// Fetches full anime or manga detail.
     pub async fn get_media_by_id(&self, id: u32) -> Result<AnimePage, AniListError> {
-        self.load_media_by_id(id, false).await
+        self.load_media_by_id(id, false, |_| ()).await
     }
 
     /// Forces detail and artwork revalidation without evicting data on failure.
     pub async fn refresh_media_by_id(&self, id: u32) -> Result<AnimePage, AniListError> {
-        self.load_media_by_id(id, true).await
+        self.load_media_by_id(id, true, |_| ()).await
     }
 
-    async fn load_media_by_id(&self, id: u32, force: bool) -> Result<AnimePage, AniListError> {
+    /// `on_part` gets the details before their artwork is downloaded.
+    pub async fn load_media_by_id(
+        &self,
+        id: u32,
+        force: bool,
+        on_part: impl Fn(&AnimePage) + Send + Sync,
+    ) -> Result<AnimePage, AniListError> {
         super::timing::measure(async {
             if id == 0 || id > i32::MAX as u32 {
                 return Err(AniListError::BadRequest {
@@ -573,6 +579,7 @@ impl Client {
                             });
                         }
                         let mut page = AnimePage::from(media);
+                        on_part(&page);
                         cache_page_images(&mut page, self.images.as_deref(), force, artwork_epoch)
                             .await;
                         Ok(page)

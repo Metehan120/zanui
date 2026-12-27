@@ -9,6 +9,7 @@ use zanui::backend::{
 pub(super) struct Activity {
     pub(super) chapter: u32,
     pub(super) finished: bool,
+    pub(super) online: bool,
 }
 
 impl Activity {
@@ -39,10 +40,11 @@ impl Activity {
             entry.status = ListStatus::Watching;
             changed |= SyncFields::STATUS;
         }
-        let chapter = self
-            .chapter
-            .min(entry.progress_total().unwrap_or(i32::MAX as u32));
-        if self.finished && chapter > entry.progress {
+        let total = entry.progress_total().unwrap_or(i32::MAX as u32);
+        let chapter = self.chapter.min(total);
+        // A provider that counts past the total numbers its chapters differently.
+        let counts = !self.online || self.chapter <= total;
+        if self.finished && counts && chapter > entry.progress {
             entry.progress = chapter;
             entry.last_watched_at = Some(now());
             changed |= SyncFields::PROGRESS;
@@ -53,6 +55,51 @@ impl Activity {
         entry.mark_dirty(changed);
         true
     }
+}
+
+/// The whole chapter a provider's label names, so 12 for "Vol. 2 Ch. 12.5".
+pub(super) fn chapter_number(label: &str) -> Option<u32> {
+    const BEFORE: [&str; 9] = [
+        "chapter", "chapters", "chap", "ch", "c", "episode", "ep", "bölüm", "bolum",
+    ];
+    const AFTER: [&str; 7] = ["話", "话", "章", "回", "화", "장", "bölüm"];
+
+    let label = label.trim().to_lowercase();
+    let mut leading = None;
+    let mut from = 0;
+    while let Some(start) = label[from..].find(|c: char| c.is_ascii_digit()) {
+        let start = from + start;
+        // The number with its decimals, which do not count.
+        let rest = &label[start..];
+        let length = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        from = start + length;
+        let whole = rest[..length].split('.').next().unwrap_or_default();
+        let Ok(number) = whole.parse() else {
+            continue;
+        };
+        let before = &label[..start];
+        let word = before.trim_end_matches([' ', '.', ':', '-', '_']);
+        let word = word
+            .rsplit(|c: char| !c.is_alphabetic())
+            .next()
+            .unwrap_or_default();
+        let after = &label[from..];
+        if before.ends_with('#')
+            || BEFORE.contains(&word)
+            || AFTER
+                .iter()
+                .any(|unit| after.trim_start().starts_with(unit))
+        {
+            return Some(number);
+        }
+        let volume = after.trim_start_matches(['.', ' ']).starts_with("cilt");
+        if start == 0 && !volume && !after.starts_with(char::is_alphabetic) {
+            leading = Some(number);
+        }
+    }
+    leading
 }
 
 #[cfg(test)]
@@ -80,7 +127,52 @@ mod tests {
     }
 
     fn read(library: &mut Library, chapter: u32, finished: bool) -> bool {
-        Activity { chapter, finished }.apply(library, 42)
+        Activity {
+            chapter,
+            finished,
+            online: false,
+        }
+        .apply(library, 42)
+    }
+
+    #[test]
+    fn online_chapters_past_the_total_do_not_complete_a_title() {
+        let mut library = manga();
+        let mut read = |chapter| {
+            Activity {
+                chapter,
+                finished: true,
+                online: true,
+            }
+            .apply(&mut library, 42);
+            library.entry(42).unwrap().progress
+        };
+        assert_eq!(read(130), 2);
+        assert_eq!(read(5), 5);
+    }
+
+    #[test]
+    fn chapter_numbers_come_from_the_label() {
+        for (label, number) in [
+            ("12.5", Some(12)),
+            ("Chapter 7", Some(7)),
+            ("Vol. 3 Ch. 12.5 - The 100 Girls", Some(12)),
+            ("Volume 2 Chapter 5: Part 1", Some(5)),
+            ("#18", Some(18)),
+            ("c012", Some(12)),
+            ("014 - Return", Some(14)),
+            ("第3巻 第12話", Some(12)),
+            ("2. Cilt 5. Bölüm", Some(5)),
+            ("Bölüm 9", Some(9)),
+            ("Volume 3", None),
+            ("3巻", None),
+            ("2. Cilt", None),
+            ("2nd Anniversary Extra", None),
+            ("Oneshot", None),
+            ("Chapter 99999999999999", None),
+        ] {
+            assert_eq!(chapter_number(label), number, "{label}");
+        }
     }
 
     #[test]

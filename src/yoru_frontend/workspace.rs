@@ -3,7 +3,8 @@
 use super::{Context, Route, action, column, heading, label, row};
 use crate::yoru_frontend::i18n::tr;
 use crate::yoru_frontend::{chrome::page_inset, page, theme};
-use std::{collections::VecDeque, sync::Mutex};
+use crossbeam_queue::SegQueue;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::{runtime::Handle, sync::oneshot};
 use yoru::{
     NodeId, Ui,
@@ -142,10 +143,14 @@ fn input(ui: &mut Ui, caption: &str, value: &str, multiline: bool) -> TextInputH
 
 type Job = Box<dyn FnOnce() + Send>;
 
-struct Queue(Mutex<Option<VecDeque<Job>>>);
+/// Runs jobs one at a time, in the order they were submitted.
+struct Queue {
+    jobs: SegQueue<Job>,
+    draining: AtomicBool,
+}
 
-static LIBRARY_IO: Queue = Queue(Mutex::new(None));
-static ACCOUNT_IO: Queue = Queue(Mutex::new(None));
+static LIBRARY_IO: Queue = Queue::new();
+static ACCOUNT_IO: Queue = Queue::new();
 
 /// Submit a library transaction without tying the write to a mounted workspace screen.
 pub(super) fn submit_library<T: Send + 'static>(
@@ -156,20 +161,24 @@ pub(super) fn submit_library<T: Send + 'static>(
 }
 
 impl Queue {
+    const fn new() -> Self {
+        Self {
+            jobs: SegQueue::new(),
+            draining: AtomicBool::new(false),
+        }
+    }
+
     fn submit<T: Send + 'static>(
         &'static self,
         runtime: &Handle,
         work: impl FnOnce() -> Result<T, String> + Send + 'static,
     ) -> oneshot::Receiver<Result<T, String>> {
         let (send, receive) = oneshot::channel();
-        let job: Job = Box::new(move || {
+        self.jobs.push(Box::new(move || {
             let _ = send.send(work());
-        });
-        let mut queue = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(queue) = queue.as_mut() {
-            queue.push_back(job);
-        } else {
-            *queue = Some(VecDeque::from([job]));
+        }));
+        // After the push, so that a drain about to stop finds the job.
+        if !self.draining.swap(true, Ordering::AcqRel) {
             // The runtime owns the drain, not the route. Navigation can discard a
             // paint callback, but never a submitted write or its position in the queue.
             runtime.spawn_blocking(move || self.drain());
@@ -179,18 +188,16 @@ impl Queue {
 
     fn drain(&self) {
         loop {
-            let job = {
-                let mut queue = self.0.lock().unwrap_or_else(|e| e.into_inner());
-                match queue.as_mut().and_then(VecDeque::pop_front) {
-                    Some(job) => job,
-                    None => {
-                        *queue = None;
-                        return;
-                    }
-                }
-            };
-            // A failed job should not strand the ones queued behind it.
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            while let Some(job) = self.jobs.pop() {
+                // A failed job should not strand the ones queued behind it.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            }
+            // A swap and not a store: it has to see the jobs of every `submit` that found
+            // this drain still running. Those are ours, unless a newer drain took over.
+            self.draining.swap(false, Ordering::AcqRel);
+            if self.jobs.is_empty() || self.draining.swap(true, Ordering::AcqRel) {
+                return;
+            }
         }
     }
 }
@@ -249,4 +256,59 @@ pub(super) fn set_notice(ui: &mut Ui, notice: NodeId, message: &str) {
             text.color(theme::muted())
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queued_jobs_all_run_one_at_a_time_and_in_order() {
+        const JOBS: usize = 500;
+        static QUEUE: Queue = Queue::new();
+        static SEEN: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+        static BUSY: AtomicBool = AtomicBool::new(false);
+
+        let submitters: Vec<_> = (0..4)
+            .map(|submitter| {
+                tokio::spawn(async move {
+                    for job in 0..JOBS {
+                        let done = QUEUE.submit(&Handle::current(), move || {
+                            assert!(!BUSY.swap(true, Ordering::AcqRel));
+                            SEEN.lock().unwrap().push((submitter, job));
+                            BUSY.store(false, Ordering::Release);
+                            Ok(())
+                        });
+                        // Waiting lets the drain stop, so that the next job has to restart it.
+                        if job % 3 == 0 {
+                            done.await.unwrap().unwrap();
+                        }
+                    }
+                    let last = QUEUE.submit(&Handle::current(), || Ok(()));
+                    last.await.unwrap().unwrap();
+                })
+            })
+            .collect();
+        for submitter in submitters {
+            tokio::time::timeout(std::time::Duration::from_secs(20), submitter)
+                .await
+                .expect("a job was stranded")
+                .unwrap();
+        }
+        let seen = SEEN.lock().unwrap();
+        for submitter in 0..4 {
+            let jobs = seen.iter().filter(|(from, _)| *from == submitter);
+            assert!(jobs.map(|(_, job)| *job).eq(0..JOBS));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panicking_job_does_not_stop_the_queue() {
+        static QUEUE: Queue = Queue::new();
+        let failed = QUEUE.submit::<()>(&Handle::current(), || panic!("expected by this test"));
+        let next = QUEUE.submit(&Handle::current(), || Ok(7));
+        assert!(failed.await.is_err());
+        assert_eq!(next.await.unwrap(), Ok(7));
+    }
 }

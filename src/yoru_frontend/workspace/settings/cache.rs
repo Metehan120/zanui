@@ -15,7 +15,9 @@ use zanui::backend::{
     },
 };
 
-use super::{Context, FIELD_WIDTH, Range, button, divider, row, setting_row, slider, summary};
+use super::{
+    Context, FIELD_WIDTH, Range, action, button, divider, row, setting_row, slider, summary,
+};
 use crate::yoru_frontend::{catalog::styled_text_block, i18n::tr, modal, theme};
 
 const MIB: f64 = 1024.0 * 1024.0;
@@ -108,6 +110,21 @@ impl Section {
             divider(ui);
             self.limit(ui);
             divider(ui);
+            // Without a file, the cache is in memory.
+            if usage.is_none_or(|usage| usage.file.is_some()) {
+                let section = self.clone();
+                setting_row(
+                    ui,
+                    tr("cache_compact_title"),
+                    tr("cache_compact_hint"),
+                    |ui| {
+                        action(ui, tr("cache_compact"), FIELD_WIDTH, move |ui| {
+                            section.compact(ui)
+                        });
+                    },
+                );
+                divider(ui);
+            }
             let section = self.clone();
             button(ui, tr("refresh_storage_details"), move |ui| {
                 let shown = !section.state.borrow().details;
@@ -186,10 +203,10 @@ impl Section {
                     APP_STORAGE
                         .set_max_cache_bytes(cache_size_bytes(gib))
                         .map_err(|error| error.to_string())?;
-                    let store = SettingsStore::open()?;
-                    let mut settings = store.load()?;
-                    settings.cache_size_gib = gib;
-                    store.save(&settings)
+                    SettingsStore::open()?.update(|settings| {
+                        settings.cache_size_gib = gib;
+                        Ok(())
+                    })
                 })
                 .await
                 .map_err(|error| error.to_string())?
@@ -204,6 +221,36 @@ impl Section {
                     }
                     Err(error) => section.say(ui, error),
                 }
+            },
+        );
+    }
+
+    fn compact(&self, ui: &mut Ui) {
+        if std::mem::replace(&mut self.state.borrow_mut().busy, true) {
+            return;
+        }
+        self.say(ui, tr("cache_compacting"));
+        let section = self.clone();
+        self.cx.task(
+            ui,
+            self.area.root,
+            async {
+                tokio::task::spawn_blocking(|| {
+                    APP_STORAGE.compact().map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())?
+            },
+            move |ui, result| {
+                section.state.borrow_mut().busy = false;
+                let message = match result {
+                    Ok(freed) if freed as f64 >= 0.05 * MIB => tr("cache_compacted")
+                        .replace("{mib}", &format!("{:.1}", freed as f64 / MIB)),
+                    Ok(_) => tr("cache_compact_nothing").into(),
+                    Err(error) => error,
+                };
+                section.say(ui, message);
+                section.inspect(ui);
             },
         );
     }

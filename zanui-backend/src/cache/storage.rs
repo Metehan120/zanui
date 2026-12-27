@@ -25,8 +25,8 @@ use admission::Admission;
 use arc_swap::ArcSwapOption;
 use directories::ProjectDirs;
 use redb::{
-    Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, Table, TableDefinition,
-    WriteTransaction,
+    CompactionMode, Database, Durability, ReadableDatabase, ReadableTable, ReadableTableMetadata,
+    Table, TableDefinition, WriteTransaction,
     backends::{FileBackend, InMemoryBackend},
 };
 
@@ -36,6 +36,9 @@ pub const MAX_CACHE_BYTES: u64 = DEFAULT_CACHE_SIZE_GIB * 1024 * 1024 * 1024;
 
 // The fallback retains its fixed 256 MiB logical payload budget.
 const MEMORY_PAYLOAD_BUDGET: u64 = 256 * 1024 * 1024;
+
+/// Artwork that a crash may lose. It also stays in memory until it is flushed.
+const MAX_UNFLUSHED_BYTES: u64 = 8 * 1024 * 1024;
 
 const PAYLOADS: TableDefinition<&str, &[u8]> = TableDefinition::new("cache_v3_payloads");
 // Separate fixed-size metadata avoids decoding/copying images for accounting.
@@ -86,6 +89,10 @@ pub enum StorageError {
     Storage(#[from] redb::StorageError),
     #[error("committing cache transaction failed: {0}")]
     Commit(#[from] redb::CommitError),
+    #[error("cache durability is unsupported: {0}")]
+    Durability(#[from] redb::SetDurabilityError),
+    #[error("compacting the cache failed: {0}")]
+    Compaction(#[from] redb::CompactionError),
     #[error("the platform has no application cache directory")]
     CacheDirectoryUnavailable,
     #[error("encoding cached titles failed: {0}")]
@@ -103,7 +110,8 @@ impl StorageError {
             | Self::Database(redb::DatabaseError::Storage(error))
             | Self::Transaction(redb::TransactionError::Storage(error))
             | Self::Table(redb::TableError::Storage(error))
-            | Self::Commit(redb::CommitError::Storage(error)) => Some(error),
+            | Self::Commit(redb::CommitError::Storage(error))
+            | Self::Compaction(redb::CompactionError::Storage(error)) => Some(error),
             _ => None,
         }
     }
@@ -166,6 +174,8 @@ pub struct Storage {
     policy_cap: Option<AtomicU64>,
     // Serialize recovery and reconfiguration while admission is closed.
     recovery: Mutex<()>,
+    /// Artwork bytes committed since the last commit that reached the disk.
+    unflushed: AtomicU64,
     file: Option<FileStorage>,
 }
 
@@ -224,6 +234,7 @@ impl Storage {
             title_revision: AtomicU64::new(u64::from(titles_changed)),
             policy_cap: Some(AtomicU64::new(max)),
             recovery: Mutex::new(()),
+            unflushed: AtomicU64::new(0),
             file: Some(file),
         })
     }
@@ -265,6 +276,7 @@ impl Storage {
             title_revision: AtomicU64::new(u64::from(titles_changed)),
             policy_cap: cap.map(AtomicU64::new),
             recovery: Mutex::new(()),
+            unflushed: AtomicU64::new(0),
             file: None,
         })
     }
@@ -508,7 +520,7 @@ impl Storage {
                 return Ok(false);
             }
             let chunks = title_index::encode(pages)?;
-            let transaction = database.begin_write()?;
+            let mut transaction = database.begin_write()?;
             let mut reset = None;
             let titles_changed;
             {
@@ -561,7 +573,17 @@ impl Storage {
                 }
                 tables.persist_total()?;
             }
+            // Waiting for the disk after each poster holds up the ones behind it, and a lost
+            // one is downloaded again. Any later flushed commit saves these too.
+            let unflushed = self.unflushed.load(Ordering::Relaxed) + incoming_bytes;
+            let unflushed = if is_image(key) && unflushed < MAX_UNFLUSHED_BYTES {
+                transaction.set_durability(Durability::None)?;
+                unflushed
+            } else {
+                0
+            };
             transaction.commit()?;
+            self.unflushed.store(unflushed, Ordering::Relaxed);
             if titles_changed {
                 self.bump_title_revision();
             }
@@ -632,7 +654,7 @@ impl Storage {
     }
 
     /// Clears this logical store, not unrelated tables or old user cache files.
-    /// redb reuses freed pages; this does not promise to shrink the disk file.
+    /// redb reuses freed pages; only `compact` promises to shrink the disk file.
     /// Pending request admissions are invalidated even if clearing fails.
     pub fn clear(&self) -> Result<(), StorageError> {
         self.clear_scope(super::ClearScope::All)
@@ -705,6 +727,53 @@ impl Storage {
             .expect("file policy")
             .store(max, Ordering::Release);
         Ok(())
+    }
+
+    /// Saves artwork that was not flushed yet and closes the file, which redb would
+    /// otherwise have to repair at the next launch. A later operation opens it again.
+    pub fn close(&self) -> Result<(), StorageError> {
+        let _recovery = self
+            .recovery
+            .lock()
+            .map_err(|_| io::Error::other("cache recovery lock poisoned"))?;
+        // Without a file, there is nothing to open again.
+        if self.file.is_none() {
+            return Ok(());
+        }
+        let _closed = self.admission.close()?;
+        self.unflushed.store(0, Ordering::Relaxed);
+        match self.database.swap(None).and_then(Arc::into_inner) {
+            Some(database) => Ok(database.close()?),
+            None => Ok(()),
+        }
+    }
+
+    /// Shrinks the file without removing any entry, and returns by how many bytes.
+    /// Every other cache operation waits until it is done.
+    pub fn compact(&self) -> Result<u64, StorageError> {
+        let _activity = crate::backend::timing::span(crate::backend::timing::Category::Cache);
+        let file = self
+            .file
+            .as_ref()
+            .ok_or(StorageError::PhysicalLimitUnsupported)?;
+        let _recovery = self
+            .recovery
+            .lock()
+            .map_err(|_| io::Error::other("cache recovery lock poisoned"))?;
+        let _closed = self.admission.close()?;
+        let before = std::fs::metadata(&file.path)?.len();
+        let mut database = self
+            .database
+            .swap(None)
+            .ok_or(redb::StorageError::PreviousIo)?;
+        // Operations let go of the database before they leave admission.
+        let result = Arc::get_mut(&mut database)
+            .ok_or(redb::CompactionError::TransactionInProgress)
+            .and_then(|database| database.compact(CompactionMode::Balanced));
+        // After an I/O error, the next operation reopens the file.
+        self.database.store(Some(database));
+        result?;
+        Ok(before.saturating_sub(std::fs::metadata(&file.path)?.len()))
     }
 
     /// Invalidation tag for metadata memory caches. Capture BEFORE starting a
@@ -966,5 +1035,82 @@ impl<'transaction> Tables<'transaction> {
         self.accounting
             .insert(METADATA_BYTES, self.metadata_bytes)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_saves_artwork_and_a_later_use_opens_the_file_again() {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).unwrap();
+        let name = format!("zanui-close-{:x}", u64::from_ne_bytes(random));
+        let dir = std::env::temp_dir().join(name);
+        let storage = Storage::open(dir.join("cache.redb")).unwrap();
+        assert!(storage.put("image:1", b"poster", 1).unwrap());
+        assert_eq!(storage.unflushed.load(Ordering::Relaxed), 6);
+        storage.close().unwrap();
+        let other = Storage::open(dir.join("cache.redb")).unwrap();
+        assert_eq!(other.get("image:1").unwrap().unwrap().bytes, b"poster");
+        drop(other);
+
+        assert!(storage.get("image:1").unwrap().is_some());
+        // Large artwork is flushed on its own.
+        let large = vec![0; MAX_UNFLUSHED_BYTES as usize];
+        assert!(storage.put("image:2", &large, 1).unwrap());
+        assert_eq!(storage.unflushed.load(Ordering::Relaxed), 0);
+        drop(storage);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compacting_shrinks_the_file_and_keeps_every_entry() {
+        const SIZE: usize = 256 * 1024;
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).unwrap();
+        let name = format!("zanui-compact-{:x}", u64::from_ne_bytes(random));
+        let dir = std::env::temp_dir().join(name);
+        let storage = Storage::open(dir.join("cache.redb")).unwrap();
+        for i in 0..40 {
+            let key = format!("image:{i}");
+            assert!(storage.put(&key, &vec![i; SIZE], 1).unwrap());
+        }
+        storage
+            .clear_scope(super::super::ClearScope::Images)
+            .unwrap();
+        for i in 0..4 {
+            let key = format!("kept:{i}");
+            assert!(storage.put(&key, &vec![i; SIZE], 7).unwrap());
+        }
+        let payload = storage.size_bytes().unwrap();
+        let before = storage.file_size_bytes().unwrap().unwrap();
+
+        let freed = std::thread::scope(|scope| {
+            // Reads that come in meanwhile wait, and then find their entry.
+            for i in 0..4 {
+                let storage = &storage;
+                scope.spawn(move || {
+                    for _ in 0..200 {
+                        let entry = storage.get(&format!("kept:{i}")).unwrap().unwrap();
+                        assert_eq!((entry.fetched_at, entry.bytes.len()), (7, SIZE));
+                        assert!(entry.bytes.iter().all(|byte| *byte == i));
+                    }
+                });
+            }
+            storage.compact().unwrap()
+        });
+
+        let after = storage.file_size_bytes().unwrap().unwrap();
+        assert_eq!(before - after, freed);
+        assert!(after < before / 2, "{before} to {after}");
+        assert_eq!(storage.size_bytes().unwrap(), payload);
+        assert!(storage.put("image:new", b"new", 1).unwrap());
+        drop(storage);
+        let storage = Storage::open(dir.join("cache.redb")).unwrap();
+        assert!(storage.get("kept:3").unwrap().is_some());
+        drop(storage);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

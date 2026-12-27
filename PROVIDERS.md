@@ -86,7 +86,8 @@ Each request uses a fresh instance, so there is no need for a deallocation expor
 | `{"op":"pages","chapter_id":"chapter-a"}` | `[{"url":"https://upload.wikimedia.org/wikipedia/commons/4/47/PNG_transparency_demonstration_1.png"}]` |
 
 Return arrays in display or reading order. Use stable IDs; chapter labels are
-not identifiers. API v1 has no host HTTP import: the plugin must supply its own
+not identifiers. Put the chapter number in the label, such as `12.5` or
+`Vol. 2 Ch. 12.5`, so that finishing it can count as reading progress. API v1 has no host HTTP import: the plugin must supply its own
 catalog and return page URLs. For trusted providers, ZanUI downloads pages from
 the public HTTPS hosts they return, only on port 443 and without redirects or
 proxies. With **Download pages ahead** enabled, the reader may fetch up to three

@@ -1,78 +1,93 @@
-//! Storage-scoped singleflight locks. Registry locks cover bookkeeping only,
-//! never the work performed by a request owner.
+//! Storage-scoped singleflight locks. Requests for different keys never wait for
+//! each other, not even while they are being registered.
 
 use std::sync::{Arc, Weak};
 
+use crossbeam_skiplist::SkipMap;
 use tokio::sync::{Mutex, OwnedMutexGuard};
-use whirlwind::ShardMap;
 
+/// Finished requests are swept once this many keys are registered.
+const SWEEP_AT: usize = 64;
+
+/// Only entries whose request has finished are ever replaced or removed. A dead
+/// `Weak` can't come back, so that needs no lock.
+#[derive(Default)]
 pub struct RequestCoordinator {
-    requests: ShardMap<String, Weak<Mutex<()>>>,
-    insertions: Mutex<Vec<(String, Weak<Mutex<()>>)>>,
-}
-
-impl Default for RequestCoordinator {
-    fn default() -> Self {
-        Self {
-            requests: ShardMap::new(),
-            insertions: Mutex::new(Vec::new()),
-        }
-    }
+    requests: SkipMap<String, Weak<Mutex<()>>>,
 }
 
 impl RequestCoordinator {
     /// Serializes work for this exact key without blocking unrelated requests.
-    /// The returned guard also keeps its registry lock alive while waiting or
+    /// The returned guard also keeps its registry entry alive while waiting or
     /// after being transferred to a blocking cache write.
     pub async fn lock(&self, key: &str) -> OwnedMutexGuard<()> {
-        self.request(key).await.lock_owned().await
+        self.request(key).lock_owned().await
     }
 
-    async fn request(&self, key: &str) -> Arc<Mutex<()>> {
-        let key = key.to_owned();
+    fn request(&self, key: &str) -> Arc<Mutex<()>> {
         if let Some(request) = self
             .requests
-            .get(&key)
-            .await
+            .get(key)
             .and_then(|entry| entry.value().upgrade())
         {
             return request;
         }
-
-        // ShardMap has no atomic entry API. Recheck under the insertion gate
-        // so simultaneous misses (including expired entries) share one mutex.
-        let mut tracked = self.insertions.lock().await;
-        if let Some(request) = self
-            .requests
-            .get(&key)
-            .await
-            .and_then(|entry| entry.value().upgrade())
-        {
-            return request;
-        }
-
-        if tracked.len() >= 64 {
-            let mut index = 0;
-            while index < tracked.len() {
-                if tracked[index].1.strong_count() == 0 {
-                    self.requests.remove(&tracked[index].0).await;
-                    // Only stop tracking after removal completes. Cancellation
-                    // at either map await must not leave an untracked entry.
-                    tracked.swap_remove(index);
-                } else {
-                    index += 1;
-                }
-            }
+        if self.requests.len() >= SWEEP_AT {
+            self.sweep();
         }
 
         let request = Arc::new(Mutex::new(()));
-        let weak = Arc::downgrade(&request);
-        if let Some((_, tracked_request)) = tracked.iter_mut().find(|(name, _)| name == &key) {
-            *tracked_request = weak.clone();
-        } else {
-            tracked.push((key.clone(), weak.clone()));
+        loop {
+            // Simultaneous misses all get the entry that was registered first.
+            let entry =
+                self.requests
+                    .compare_insert(key.to_owned(), Arc::downgrade(&request), |old| {
+                        old.strong_count() == 0
+                    });
+            // It can still finish before the upgrade; then the next try replaces it.
+            if let Some(request) = entry.value().upgrade() {
+                return request;
+            }
         }
-        self.requests.insert(key, weak).await;
-        request
+    }
+
+    fn sweep(&self) {
+        for entry in self.requests.iter() {
+            if entry.value().strong_count() == 0 {
+                entry.remove();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn one_owner_per_key_while_entries_expire_and_are_swept() {
+        const KEYS: usize = 4;
+        let coordinator = RequestCoordinator::default();
+        let busy: [AtomicBool; KEYS] = Default::default();
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let (coordinator, busy) = (&coordinator, &busy);
+                scope.spawn(move || {
+                    for round in 0..5_000 {
+                        let key = round % KEYS;
+                        let guard = coordinator.request(&key.to_string()).blocking_lock_owned();
+                        assert!(!busy[key].swap(true, Ordering::SeqCst));
+                        busy[key].store(false, Ordering::SeqCst);
+                        drop(guard);
+                        // Unique keys keep the registry over the sweep limit.
+                        coordinator.request(&format!("{thread}-{round}"));
+                    }
+                });
+            }
+        });
+        coordinator.sweep();
+        assert!(coordinator.requests.is_empty());
     }
 }

@@ -11,15 +11,17 @@ separate from the backend's compressed artwork storage.
   cached payload limits, recovery, and invalidation epochs.
 - `requests.rs`: one concurrent per-key request coordinator per `Storage`. Separate
   clients sharing a storage handle share coordination; different stores are
-  independent. Whirlwind shards handle registry lookups. An async insertion gate
-  protects only weak-lock creation and cleanup, never HTTP or disk work.
+  independent. The registry is a skip map, so different keys never wait for each
+  other. Only finished requests are replaced or swept.
 - `service.rs`: validated archive reads, GraphQL JSON-to-type parsing, typed-cache
   loading, and cancellation-safe admission. `RequestPolicy` explicitly chooses TTL,
   forced refresh, and stale-on-error for GraphQL requests.
-- `memory.rs`: bounded, generation-tagged metadata memory tiers. Reads use a
-  concurrent map; brief admissions/clears share a mutex to enforce exact capacity.
-  Optimistic admission revisions prevent delayed disk promotions from replacing a
-  newer memory record, even when both fetch timestamps are the same second.
+- `storage.rs` commits artwork without waiting for the disk, and flushes it every
+  8 MiB, with the next metadata write, or in `close()`, which the app calls on exit.
+- `memory.rs`: bounded, generation-tagged metadata memory tiers. Reads and
+  inserts use a concurrent map without a lock. An insert keeps a record that is
+  newer by generation or fetch timestamp, so a delayed disk promotion cannot replace
+  it. Simultaneous inserts may briefly exceed the capacity by one entry each.
 - `cache.rs` and `databse.rs`: typed adapters for archived media details
   and query pages. `image.rs` keeps artwork-specific validation and download
   limits but uses the same storage-scoped request/admission machinery.

@@ -3,7 +3,7 @@ members = ["zanui-backend"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
@@ -39,6 +39,7 @@ path = "src/yoru_main.rs"
 # Keep the existing `zanui::backend` imports in the desktop binary.
 zanui = { package = "zanui-backend", path = "zanui-backend", version = "0.1.0" }
 
+crossbeam-queue = "0.3.14"
 crossbeam-skiplist.workspace = true
 log.workspace = true
 env_logger = "0.11"

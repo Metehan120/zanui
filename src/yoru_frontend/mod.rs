@@ -18,6 +18,7 @@ mod motion;
 mod notifications;
 mod page;
 mod page_scroll;
+mod parts;
 mod people;
 mod policies;
 mod reader;
@@ -531,7 +532,11 @@ pub(super) fn run(
         setup(ui, runtime, settings, notice, waker, system_light);
         log_startup(&log_runtime, started, setup_started);
     });
-    app.run()
+    let result = app.run();
+    if let Err(error) = APP_STORAGE.close() {
+        log::warn!("Could not close the cache: {error}");
+    }
+    result
 }
 
 // Appends one line per launch to <local data>/profiling/startup_time.log.

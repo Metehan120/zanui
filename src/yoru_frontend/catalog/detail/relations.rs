@@ -14,9 +14,7 @@ use zanui::backend::{
 };
 
 use super::super::{cards, format_name, home, kind_name, label, media_id, poster, title};
-use super::{
-    Context, PageTarget, Update, action, cache_first, detail_hero, replace, section_note, slot,
-};
+use super::{Context, PageTarget, Update, action, detail_hero, replace, section_note, slot};
 use crate::yoru_frontend::{
     i18n::tr,
     jumps::{Anchor, Jump},
@@ -92,7 +90,7 @@ impl Relations {
             include_adult: self.include_adult,
         };
         let view = self.clone();
-        cache_first(
+        crate::yoru_frontend::catalog::cache_first(
             ui,
             &self.cx,
             self.requests[index],

@@ -28,7 +28,9 @@ use crate::yoru_frontend::controls::{Button, ButtonHandle};
 use super::{
     CLEAR, Context, Route, action, action_button, heading,
     i18n::{fill, tr},
-    label, markdown, motion, page, row,
+    label, markdown, motion, page,
+    parts::{self, Update},
+    row,
     skeleton::Skeleton,
 };
 
@@ -116,6 +118,7 @@ impl Request {
         kind: Kind,
         favorites: Vec<u32>,
         include_adult: bool,
+        on_part: impl Fn(Data) + Send + Sync,
     ) -> Result<Data, String> {
         match self {
             Self::List(
@@ -151,7 +154,10 @@ impl Request {
                     Ok(Data::Studios(list, page))
                 }
             },
-            Self::Character(id) => community::character(id).await.map(Data::Character),
+            Self::Character(id) => {
+                let part = |character: &Character| on_part(Data::Character(character.clone()));
+                community::character(id, part).await.map(Data::Character)
+            }
             Self::Studio(listing) => studios::studio_catalog(
                 listing.id,
                 listing.page as i32,
@@ -198,6 +204,52 @@ struct Feed {
     status: Option<NodeId>,
     next: Option<Request>,
     loading: bool,
+}
+
+/// The titles a character is in, which may still be loading.
+#[derive(Clone, Default)]
+struct Appearances {
+    media: Rc<RefCell<Vec<CharacterMedia>>>,
+    title: Rc<Cell<Option<NodeId>>>,
+    status: Rc<Cell<Option<NodeId>>>,
+}
+
+impl Appearances {
+    fn set(&self, ui: &mut Ui, media: Vec<CharacterMedia>, more: bool) {
+        let total = media.len();
+        *self.media.borrow_mut() = media;
+        let title = match total {
+            0 => tr("related_titles").to_owned(),
+            _ => format!(
+                "{}  ·  {total}{}",
+                tr("related_titles"),
+                if more { "+" } else { "" }
+            ),
+        };
+        refill(ui, &self.title, |ui| page::section(ui, &title, Size::Fill));
+        refill(ui, &self.status, |ui| {
+            if more {
+                label(ui, tr("loading_more"));
+            } else if total == 0 {
+                label(ui, tr("no_related_titles_yet"));
+            }
+        });
+    }
+
+    fn fail(&self, ui: &mut Ui, error: &str, retry: impl Fn(&mut Ui) + 'static) {
+        refill(ui, &self.status, |ui| {
+            label(ui, error);
+            action(ui, tr("retry"), 82.0, retry);
+        });
+    }
+}
+
+fn refill(ui: &mut Ui, slot: &Cell<Option<NodeId>>, content: impl FnOnce(&mut Ui)) {
+    if let Some(slot) = slot.get()
+        && ui.clear_children(slot)
+    {
+        ui.child_of(slot, content);
+    }
 }
 
 /// Start fetching before the reader reaches the last card.
@@ -567,18 +619,35 @@ impl Browser {
         let kind = self.kind;
         let pending = request.clone();
         let browser = self.clone();
-        self.cx.task(
+        // A character that is on screen while the rest of its titles load.
+        let mut open: Option<Appearances> = None;
+        parts::load(
             ui,
+            &self.cx,
             scope,
-            async move {
-                tokio::time::timeout(
-                    REQUEST_TIMEOUT,
-                    pending.fetch(kind, favorites, include_adult),
-                )
-                .await
-                .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+            move |parts| async move {
+                let fetch = pending.fetch(kind, favorites, include_adult, |data| parts.show(data));
+                tokio::time::timeout(REQUEST_TIMEOUT, fetch)
+                    .await
+                    .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
             },
-            move |ui, result| {
+            move |ui, update| {
+                let (result, more) = match update {
+                    Update::Preview(data) => (Ok(data), true),
+                    Update::Finished(result) => (result, false),
+                };
+                if let Some(open) = &open {
+                    match result {
+                        Ok(Data::Character(character)) => open.set(ui, character.media, more),
+                        Ok(_) => (),
+                        Err(error) => {
+                            let retry = browser.clone();
+                            let failed = request.clone();
+                            open.fail(ui, &error, move |ui| retry.load(ui, failed.clone()));
+                        }
+                    }
+                    return;
+                }
                 // A new search, page, or detail replaces this request's node.
                 if !ui.clear_children(scope) {
                     return;
@@ -586,7 +655,9 @@ impl Browser {
                 ui.child_of(scope, |ui| match result {
                     Ok(Data::Characters(list, page)) => browser.characters(ui, list, page),
                     Ok(Data::Studios(list, page)) => browser.studios(ui, list, page),
-                    Ok(Data::Character(character)) => browser.character(ui, Rc::new(character)),
+                    Ok(Data::Character(character)) => {
+                        open = Some(browser.character(ui, character, more));
+                    }
                     Ok(Data::Studio(catalog, page)) => browser.studio(ui, catalog, page),
                     Err(error) => {
                         heading(ui, tr("anilist_load_failed"));
@@ -679,7 +750,7 @@ impl Browser {
             async move {
                 tokio::time::timeout(
                     REQUEST_TIMEOUT,
-                    pending.fetch(kind, favorites, include_adult),
+                    pending.fetch(kind, favorites, include_adult, |_| ()),
                 )
                 .await
                 .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
@@ -896,16 +967,20 @@ impl Browser {
         self.begin_feed(ui, grid, next_list(list, page.has_next_page));
     }
 
-    fn character(&self, ui: &mut Ui, character: Rc<Character>) {
+    fn character(&self, ui: &mut Ui, mut character: Character, more: bool) -> Appearances {
         self.show_head(ui, false);
         self.back(ui);
+        let media = std::mem::take(&mut character.media);
+        let appearances = Appearances::default();
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto).gap(page::SECTION - 8.0),
             |ui| {
                 self.character_hero(ui, &character);
-                self.related(ui, character);
+                self.related(ui, &appearances);
             },
         );
+        appearances.set(ui, media, more);
+        appearances
     }
 
     /// The portrait, with the name, what is known and what can be done beside it.
@@ -996,38 +1071,31 @@ impl Browser {
         );
     }
 
-    fn related(&self, ui: &mut Ui, character: Rc<Character>) {
+    fn related(&self, ui: &mut Ui, appearances: &Appearances) {
+        let slot = |ui: &mut Ui| {
+            Some(ui.stack(
+                StackLayout::vertical(Size::Fill, Size::Auto).gap(6.0),
+                |_| {},
+            ))
+        };
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto).gap(page::GAP),
             |ui| {
-                let total = character.media.len();
-                let title = if total == 0 {
-                    tr("related_titles").to_owned()
-                } else {
-                    format!("{}  ·  {total}", tr("related_titles"))
-                };
-                page::section(ui, &title, Size::Fill);
-                if total == 0 {
-                    label(ui, tr("no_related_titles_yet"));
-                    return;
-                }
+                appearances.title.set(slot(ui));
                 let grid = grid(ui, 186.0);
-                let shown = Rc::new(Cell::new(APPEARANCES_PER_PAGE.min(total)));
-                ui.child_of(grid, |ui| {
-                    self.media_cards(ui, &character.media[..shown.get()])
-                });
                 let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
+                appearances.status.set(slot(ui));
                 let browser = self.clone();
+                let media = appearances.media.clone();
+                let mut shown = 0;
                 ui.on_update(watcher, move |ui, _| {
-                    let start = shown.get();
-                    if start >= total || !browser.near_end(ui) {
+                    let media = media.borrow();
+                    if shown >= media.len() || (shown > 0 && !browser.near_end(ui)) {
                         return;
                     }
-                    let end = (start + APPEARANCES_PER_PAGE).min(total);
-                    shown.set(end);
-                    ui.child_of(grid, |ui| {
-                        browser.media_cards(ui, &character.media[start..end])
-                    });
+                    let end = (shown + APPEARANCES_PER_PAGE).min(media.len());
+                    ui.child_of(grid, |ui| browser.media_cards(ui, &media[shown..end]));
+                    shown = end;
                 });
             },
         );
@@ -1271,11 +1339,11 @@ impl Browser {
     fn toggle_favorite(&self, id: u32) -> Result<bool, String> {
         let kind = self.kind;
         let saved = !kind.favorites(&self.cx.settings.borrow()).contains(&id);
-        let store = SettingsStore::open().map_err(|error| error.to_string())?;
         // Update only this ID, keeping settings written by other screens.
-        let mut disk = store.load().map_err(|error| error.to_string())?;
-        set_favorite(kind.favorites_mut(&mut disk), id, saved);
-        store.save(&disk).map_err(|error| error.to_string())?;
+        SettingsStore::open()?.update(|disk| {
+            set_favorite(kind.favorites_mut(disk), id, saved);
+            Ok(())
+        })?;
         set_favorite(
             kind.favorites_mut(&mut self.cx.settings.borrow_mut()),
             id,

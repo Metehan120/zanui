@@ -14,7 +14,11 @@ use zanui::backend::{
     settings::TitleLanguage,
 };
 
-use super::{Context, Route, action, label, row};
+use super::{
+    Context, Route, action, label,
+    parts::{self, Parts, Update},
+    row,
+};
 
 pub(super) mod browser;
 mod cards;
@@ -178,11 +182,6 @@ fn kind_name(page: &AnimePage) -> &'static str {
     }
 }
 
-enum Update<T> {
-    Preview(T),
-    Finished(Result<T, String>),
-}
-
 fn cache_first<T: Send + 'static>(
     ui: &mut Ui,
     cx: &Context,
@@ -192,6 +191,35 @@ fn cache_first<T: Send + 'static>(
     apply: impl FnMut(&mut Ui, Update<T>) + 'static,
 ) {
     load_with_preview(ui, cx, scope, cached, fetch, |_| false, apply);
+}
+
+/// `cache_first` for a fetch that shows what it has before it is done.
+fn cache_then_parts<T, F>(
+    ui: &mut Ui,
+    cx: &Context,
+    scope: NodeId,
+    cached: impl Future<Output = Option<T>> + Send + 'static,
+    fetch: impl FnOnce(Parts<T>) -> F + 'static,
+    mut apply: impl FnMut(&mut Ui, Update<T>) + 'static,
+) where
+    T: Send + 'static,
+    F: Future<Output = Result<T, String>> + Send + 'static,
+{
+    let context = cx.clone();
+    cx.task(ui, scope, cached, move |ui, preview| {
+        if let Some(preview) = preview {
+            apply(ui, Update::Preview(preview));
+        }
+        let fetch = move |parts| {
+            let fetch = fetch(parts);
+            async move {
+                tokio::time::timeout(Duration::from_secs(40), fetch)
+                    .await
+                    .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+            }
+        };
+        parts::load(ui, &context, scope, fetch, apply);
+    });
 }
 
 fn load_with_preview<T: Send + 'static>(

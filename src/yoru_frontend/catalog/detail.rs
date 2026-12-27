@@ -13,8 +13,8 @@ use zanui::backend::{
 };
 
 use super::{
-    Context, PageTarget, Route, Update, action, cache_first, detail_hero, feed, image_url, label,
-    link, media_id, replace, slot, styled_text_block, wrapped,
+    Context, PageTarget, Route, Update, action, cache_then_parts, detail_hero, feed, image_url,
+    label, link, media_id, replace, slot, styled_text_block, wrapped,
 };
 
 pub(super) mod links;
@@ -93,18 +93,21 @@ impl Detail {
             let request = slot(ui);
             let id = self.id;
             let view = self.clone();
-            cache_first(
+            cache_then_parts(
                 ui,
                 &self.context,
                 request,
                 async move { ANILIST_CLIENT.cached_media_by_id(id).await },
-                async move {
-                    if force {
-                        ANILIST_CLIENT.refresh_media_by_id(id).await
-                    } else {
-                        ANILIST_CLIENT.get_media_by_id(id).await
-                    }
-                    .map_err(|error| error.to_string())
+                move |parts| async move {
+                    ANILIST_CLIENT
+                        .load_media_by_id(id, force, |page| {
+                            // A refresh is drawn once, when it is done.
+                            if !force {
+                                parts.show(page.clone());
+                            }
+                        })
+                        .await
+                        .map_err(|error| error.to_string())
                 },
                 move |ui, update| match update {
                     Update::Preview(page) => {

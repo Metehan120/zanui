@@ -148,6 +148,8 @@ pub struct Look {
     pub reader_tips_seen: bool,
     /// Whether providers may list adult titles. Needs `Settings::enable_hentai` too.
     pub provider_adult_titles: bool,
+    /// Reading an online chapter leaves the library alone.
+    pub online_progress_off: bool,
 }
 
 impl Look {
@@ -208,6 +210,7 @@ mod tests {
             reader_page_number: true,
             reader_tips_seen: true,
             provider_adult_titles: true,
+            online_progress_off: true,
         };
         let settings = Settings {
             look: look.clone(),

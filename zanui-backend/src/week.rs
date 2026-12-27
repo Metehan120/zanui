@@ -136,7 +136,13 @@ pub async fn cached(start: i64, end: i64) -> Option<Schedule> {
         })
 }
 
-pub async fn load(start: i64, end: i64, force: bool) -> Result<Schedule, String> {
+/// `on_part` gets the airings so far after each page but the last.
+pub async fn load(
+    start: i64,
+    end: i64,
+    force: bool,
+    on_part: impl Fn(&Schedule) + Send + Sync,
+) -> Result<Schedule, String> {
     let _activity = super::timing::span(super::timing::Category::Api);
     let service = CacheService::shared()
         .await
@@ -162,7 +168,7 @@ pub async fn load(start: i64, end: i64, force: bool) -> Result<Schedule, String>
                 .await
                 .ok()?
             },
-            fetch(start, end),
+            fetch(start, end, on_part),
             move |value| {
                 // Store only a complete snapshot, never a partial set of pages.
                 CacheService::put_archived(&target, &write_key, &value.airings, value.fetched_at)
@@ -171,7 +177,11 @@ pub async fn load(start: i64, end: i64, force: bool) -> Result<Schedule, String>
         .await
 }
 
-async fn fetch(start: i64, end: i64) -> Result<Schedule, String> {
+async fn fetch(
+    start: i64,
+    end: i64,
+    on_part: impl Fn(&Schedule) + Send + Sync,
+) -> Result<Schedule, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Page {
@@ -184,9 +194,11 @@ async fn fetch(start: i64, end: i64) -> Result<Schedule, String> {
         has_next_page: bool,
     }
 
-    let fetched_at = now();
     let client = rate_limit::client();
-    let mut airings = Vec::new();
+    let mut schedule = Schedule {
+        fetched_at: now(),
+        airings: Vec::new(),
+    };
     let mut seen = HashSet::new();
     for page in 1..=MAX_PAGES {
         let response = client
@@ -199,7 +211,7 @@ async fn fetch(start: i64, end: i64) -> Result<Schedule, String> {
         let data = graphql_data(response)?;
         let page: Page =
             serde_json::from_value(data["Page"].clone()).map_err(|err| err.to_string())?;
-        airings.extend(
+        schedule.airings.extend(
             page.airing_schedules
                 .into_iter()
                 .flatten()
@@ -215,11 +227,9 @@ async fn fetch(start: i64, end: i64) -> Result<Schedule, String> {
                 }),
         );
         if !page.page_info.has_next_page {
-            return Ok(Schedule {
-                fetched_at,
-                airings,
-            });
+            return Ok(schedule);
         }
+        on_part(&schedule);
     }
     Err("AniList airing schedule exceeded the pagination limit".into())
 }

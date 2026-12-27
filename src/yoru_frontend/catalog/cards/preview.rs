@@ -15,7 +15,7 @@ use zanui::backend::{
 };
 
 use super::super::{
-    Context, Route, Update, action, cache_first,
+    Context, Route, Update, action, cache_then_parts,
     detail::{description, links},
     detail_hero::{metadata, status_name},
     media_id, replace, slot, styled_text_block, title, wrapped,
@@ -211,14 +211,14 @@ fn show(ui: &mut Ui, cx: &Context, page: &AnimePage) {
 
     let view = context.clone();
     let mut cached_at = None;
-    cache_first(
+    cache_then_parts(
         ui,
         &context,
         body,
         async move { ANILIST_CLIENT.cached_media_by_id(id).await },
-        async move {
+        move |parts| async move {
             ANILIST_CLIENT
-                .get_media_by_id(id)
+                .load_media_by_id(id, false, |page| parts.show(page.clone()))
                 .await
                 .map_err(|error| error.to_string())
         },

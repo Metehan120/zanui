@@ -4,6 +4,31 @@ What changed in each version of ZanUI, newest first. Your library and settings c
 
 [Download the latest version](https://github.com/Metehan120/zanui/releases/latest) · [All features](FEATURES.md)
 
+## ZanUI 2.2 (`0.2.2`)
+
+A backend and performance update. Most of it is under the hood: ZanUI looks the same, but loads sooner and waits less.
+
+**This update was directed and audited by [Metehan120](https://github.com/Metehan120), the developer of ZanUI.**
+
+### Performance
+
+- Cached posters and pages are ready sooner after launch. ZanUI now closes its cache properly on exit, so it no longer has to repair it at every start. In a test with a 274 MB cache, opening it went from about 560 ms to under 1 ms. The first start after updating still repairs it once.
+- Posters already on disk no longer wait behind slow downloads.
+- Saving a new poster no longer waits for the disk each time: about 0.1 ms instead of 3.4 ms in the same kind of test.
+- Long lists show what has arrived instead of waiting for all of it: the calendar with **All**, staff credits, the titles of a character, and the order of **Continue Watching**. If a later part fails, staff credits, characters and the calendar keep what they have.
+- The page of a title no longer waits for its artwork.
+
+### Backend
+
+- The memory cache, the request registry, and the library and provider job queues no longer use a shared lock, so unrelated work doesn't wait for each other.
+- Settings changed in two places at the same moment no longer overwrite each other.
+- An error in one reader save no longer stops the saves after it.
+
+### New
+
+- **Count online chapters as progress**, in **Settings → Providers**: finishing an online chapter now counts in your library, as a local one does. AniList follows your sync settings. It's on by default.
+- **Compact**, in **Settings → Storage & network**, shrinks the cache file without deleting anything.
+
 ## ZanUI 2.1 (`0.2.1`)
 
 ### Updates and policies

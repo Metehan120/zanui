@@ -21,7 +21,7 @@ use zanui::backend::{
     watching::{WatchingMetadata, cached_watching_metadata, watching_metadata},
 };
 
-use super::{Context, Route, Update, cache_first, label, poster, replace, slot};
+use super::{Context, Route, Update, cache_then_parts, label, poster, replace, slot};
 use crate::yoru_frontend::{
     CLEAR,
     controls::ButtonHandle,
@@ -254,12 +254,14 @@ pub(super) fn mount(
         view.draw_continue(ui);
         if !anime_ids.is_empty() {
             let cached_ids = anime_ids.clone();
-            cache_first(
+            cache_then_parts(
                 ui,
                 cx,
                 ranking,
                 async move { cached_watching_metadata(&cached_ids).await },
-                async move { watching_metadata(&anime_ids).await },
+                move |parts| async move {
+                    watching_metadata(&anime_ids, |items| parts.show(items.to_vec())).await
+                },
                 move |ui, update| {
                     {
                         let mut state = view.state.borrow_mut();
@@ -272,10 +274,9 @@ pub(super) fn mount(
                             }
                         };
                         if let Some(items) = items {
-                            state.metadata = items
-                                .into_iter()
-                                .map(|item| (item.media_id, item))
-                                .collect();
+                            // A part must not hide what the cache already had.
+                            let items = items.into_iter().map(|item| (item.media_id, item));
+                            state.metadata.extend(items);
                         }
                     }
                     view.draw_continue(ui);

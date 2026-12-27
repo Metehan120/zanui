@@ -26,7 +26,6 @@ tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 wasmi = { version = "=2.0.5", default-features = false, features = ["std", "validate", "portable-dispatch"] }
 toml = "1"
 wasmparser = { version = "=0.263.0", default-features = false }
-whirlwind = "0.1.1"
 xxhash-rust.workspace = true
 zeroize = "1.9"
 zip.workspace = true

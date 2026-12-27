@@ -7,7 +7,7 @@ use std::{
 };
 
 use image::{ImageReader, Limits};
-use tokio::runtime::Runtime;
+use tokio::{runtime::Runtime, sync::Semaphore};
 use yoru::{
     Mailbox, NodeId, Ui,
     raw_elements::frame::Frame,
@@ -24,7 +24,9 @@ use super::{artwork_accent, i18n::tr, motion, theme};
 // Artwork residency budget, separate from Yoru's shared, growing GPU atlas.
 const BUDGET: usize = 96 * 1024 * 1024;
 const SIDE_BUDGET: usize = BUDGET / 2;
+/// Jobs at once in each `Lane`, and decodes at once in both together.
 const JOB_LIMIT: usize = 4;
+static DECODES: Semaphore = Semaphore::const_new(JOB_LIMIT);
 const MAX_EDGE: u32 = 1024;
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
@@ -50,6 +52,8 @@ struct Entry {
     resident: usize,
     revealed: bool,
     loading: bool,
+    /// Not on disk, so it waits for a download.
+    missing: bool,
     retry_at: Option<Instant>,
 }
 
@@ -73,13 +77,34 @@ impl Position {
 }
 
 type Pixels = (Vec<u8>, u32, u32);
-type Completion = (NodeId, Option<Pixels>);
+type Completion = (NodeId, Lane, Loaded);
+
+/// Artwork on disk never waits for slow downloads.
+#[derive(Clone, Copy)]
+enum Lane {
+    Disk,
+    Web,
+}
+
+enum Loaded {
+    Pixels(Pixels),
+    /// The disk has no copy; it has to be downloaded.
+    Missing,
+    Failed,
+}
+
+impl From<Option<Pixels>> for Loaded {
+    fn from(pixels: Option<Pixels>) -> Self {
+        pixels.map_or(Self::Failed, Self::Pixels)
+    }
+}
 
 pub(super) struct Artwork {
     runtime: Arc<Runtime>,
     mailbox: Option<Mailbox<Completion>>,
     entries: Vec<Entry>,
-    in_flight: usize,
+    /// By `Lane`.
+    in_flight: [usize; 2],
 }
 
 impl Artwork {
@@ -92,7 +117,7 @@ impl Artwork {
             runtime,
             mailbox: None,
             entries: Vec::new(),
-            in_flight: 0,
+            in_flight: [0; 2],
         });
         let received = artwork.clone();
         let mailbox = ui.on_message(move |ui, completion| {
@@ -156,6 +181,7 @@ impl Artwork {
             resident: 0,
             revealed: false,
             loading: false,
+            missing: false,
             retry_at: None,
         });
         node
@@ -258,7 +284,7 @@ impl Artwork {
         settings: &SharedState<Settings>,
         completion: Completion,
     ) {
-        self.in_flight -= 1;
+        self.in_flight[completion.1 as usize] -= 1;
         self.entries
             .retain(|entry| ui.root_of(entry.node).is_some());
         self.apply_pixels(ui, settings, completion);
@@ -269,16 +295,21 @@ impl Artwork {
         &mut self,
         ui: &mut Ui,
         settings: &SharedState<Settings>,
-        (node, result): Completion,
+        (node, _, loaded): Completion,
     ) {
         let Some(index) = self.entries.iter().position(|entry| entry.node == node) else {
             return;
         };
         self.entries[index].loading = false;
-        let Some((rgba, width, height)) = result else {
-            self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
-            self.plan(ui);
-            return;
+        self.entries[index].missing = matches!(loaded, Loaded::Missing);
+        let (rgba, width, height) = match loaded {
+            Loaded::Pixels(pixels) => pixels,
+            Loaded::Missing => return,
+            Loaded::Failed => {
+                self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
+                self.plan(ui);
+                return;
+            }
         };
         let bytes = texture_cost(width, height);
         self.entries[index].decoded_size = Some(bytes);
@@ -330,11 +361,13 @@ impl Artwork {
             } else {
                 JOB_LIMIT - 1
             };
-            if self.in_flight >= limit {
-                break;
+            let lane = if entry.missing { Lane::Web } else { Lane::Disk };
+            let in_flight = &mut self.in_flight[lane as usize];
+            if *in_flight >= limit {
+                continue;
             }
             entry.loading = true;
-            self.in_flight += 1;
+            *in_flight += 1;
             let (node, source, target) = (
                 entry.node,
                 entry.source.clone(),
@@ -342,8 +375,12 @@ impl Artwork {
             );
             let mailbox = mailbox.clone();
             self.runtime.spawn(async move {
-                let result = load(source, target).await;
-                let _ = mailbox.send((node, result));
+                let loaded = match (source, lane) {
+                    (Source::File(path), _) => load_file(path, target).await.into(),
+                    (Source::Web(url), Lane::Disk) => load_cached(url, target).await,
+                    (Source::Web(url), Lane::Web) => download(url, target).await.into(),
+                };
+                let _ = mailbox.send((node, lane, loaded));
             });
         }
     }
@@ -428,27 +465,31 @@ fn overlaps(clip: Bounds, image: Bounds) -> bool {
     size.x() > 0.0 && size.y() > 0.0
 }
 
-async fn load(source: Source, target: u32) -> Option<Pixels> {
-    let url = match source {
-        Source::Web(url) => url,
-        Source::File(path) => {
-            return tokio::task::spawn_blocking(move || {
-                decode(read_file(&path, MAX_FILE_BYTES).ok()??, target)
-            })
-            .await
-            .ok()?;
-        }
-    };
-    let bytes = tokio::time::timeout(Duration::from_secs(20), async {
-        // Both frontends use the same disk cache; an expired but usable local
-        // copy is enough for browsing. Only download on a cache miss.
-        match IMAGE_CACHE.cached_with_timestamp(&url).await {
-            Ok(Some((bytes, _))) => Some(bytes),
-            _ => IMAGE_CACHE.load(&url).await.ok(),
-        }
-    })
-    .await
-    .ok()??;
+async fn load_file(path: PathBuf, target: u32) -> Option<Pixels> {
+    let _slot = DECODES.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || decode(read_file(&path, MAX_FILE_BYTES).ok()??, target))
+        .await
+        .ok()?
+}
+
+/// An expired copy is enough for browsing.
+async fn load_cached(url: String, target: u32) -> Loaded {
+    match IMAGE_CACHE.cached_with_timestamp(&url).await {
+        Ok(Some((bytes, _))) => decode_poster(url, bytes, target).await.into(),
+        _ => Loaded::Missing,
+    }
+}
+
+async fn download(url: String, target: u32) -> Option<Pixels> {
+    let bytes = tokio::time::timeout(Duration::from_secs(20), IMAGE_CACHE.load(&url))
+        .await
+        .ok()?
+        .ok()?;
+    decode_poster(url, bytes, target).await
+}
+
+async fn decode_poster(url: String, bytes: Vec<u8>, target: u32) -> Option<Pixels> {
+    let _slot = DECODES.acquire().await.ok()?;
     tokio::task::spawn_blocking(move || {
         let pixels = decode(bytes, target)?;
         artwork_accent::record(url, &pixels.0);

@@ -1518,11 +1518,10 @@ fn save_changes(before: &Settings, after: &Settings) -> Result<bool, String> {
     }
     // Saving only fields changed in this screen preserves presets, bookmarks,
     // custom themes and other settings not represented by its controls.
-    let store = SettingsStore::open()?;
-    let mut disk = store.load()?;
-    apply_changes(&mut disk, before, after);
-    store.save(&disk)?;
-    Ok(true)
+    SettingsStore::open()?.update(|disk| {
+        apply_changes(disk, before, after);
+        Ok(true)
+    })
 }
 
 fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
@@ -1584,6 +1583,7 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         reader_page_number,
         reader_tips_seen,
         provider_adult_titles,
+        online_progress_off,
     );
     target.update_over_18();
 }

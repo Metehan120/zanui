@@ -65,11 +65,12 @@ impl Preferences {
 }
 
 fn save(store: &SettingsStore, initial: Preferences, draft: Preferences) -> Result<(), String> {
-    let mut settings = store.load()?;
-    draft.write_changes(initial, &mut settings);
-    settings.onboarding_complete = true;
-    settings.seen_policies = policies::built_in();
-    store.save(&settings)
+    store.update(|settings| {
+        draft.write_changes(initial, settings);
+        settings.onboarding_complete = true;
+        settings.seen_policies = policies::built_in();
+        Ok(())
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

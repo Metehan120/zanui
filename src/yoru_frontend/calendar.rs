@@ -27,7 +27,9 @@ use zanui::backend::{
 use crate::yoru_frontend::controls::Button;
 
 use super::{
-    CLEAR, Context, Route, action, action_button, heading, label, motion, page, row, theme,
+    CLEAR, Context, Route, action, action_button, heading, label, motion, page,
+    parts::{self, Update},
+    row, theme,
 };
 
 const DAY_WIDTH: f32 = 108.0;
@@ -205,6 +207,7 @@ impl MonthView {
                 })
             },
             move |ui, cached| {
+                let had_cached = cached.is_some();
                 if let Some((airings, fresh)) = cached {
                     if fresh && !force {
                         view.finish(ui, Ok(airings));
@@ -218,17 +221,35 @@ impl MonthView {
                     view.draw(ui);
                 }
                 let done = view.clone();
-                view.calendar.cx.task(
+                parts::load(
                     ui,
+                    &view.calendar.cx,
                     scope,
-                    async move {
-                        let schedule =
-                            tokio::time::timeout(REQUEST_TIMEOUT, week::load(start, end, force))
-                                .await
-                                .map_err(|_| tr("anilist_took_too_long").to_owned())??;
-                        Ok(airing_days(month, Some(&schedule), None, language))
+                    move |parts| async move {
+                        let days =
+                            |schedule: &_| airing_days(month, Some(schedule), None, language);
+                        let load = week::load(start, end, force, |so_far| {
+                            // The cached month has more in it than the first pages.
+                            if !had_cached {
+                                parts.show(days(so_far));
+                            }
+                        });
+                        let schedule = tokio::time::timeout(REQUEST_TIMEOUT, load)
+                            .await
+                            .map_err(|_| tr("anilist_took_too_long").to_owned())??;
+                        Ok(days(&schedule))
                     },
-                    move |ui, result| done.finish(ui, result),
+                    move |ui, update| match update {
+                        Update::Preview(airings) => {
+                            {
+                                let mut data = done.data.borrow_mut();
+                                data.airings = Some(airings);
+                                data.message = tr("loading_more").into();
+                            }
+                            done.draw(ui);
+                        }
+                        Update::Finished(result) => done.finish(ui, result),
+                    },
                 );
             },
         );

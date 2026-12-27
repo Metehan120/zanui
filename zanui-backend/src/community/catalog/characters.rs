@@ -111,29 +111,23 @@ async fn characters_with_mode(
 }
 
 /// Loads the character and every page of its associated media, including manga.
-pub async fn character(id: u32) -> Result<Character, String> {
+/// `on_part` gets the character with the media so far after each page but the last.
+pub async fn character(
+    id: u32,
+    on_part: impl Fn(&Character) + Send + Sync,
+) -> Result<Character, String> {
     timing::measure(async {
-        let client = rate_limit::client();
-        character_with(&client, public_storage().await, id).await
+        character_with_mode(
+            &rate_limit::client(),
+            public_storage().await,
+            id,
+            CHARACTER_BUDGET,
+            false,
+            on_part,
+        )
+        .await
     })
     .await
-}
-
-async fn character_with(
-    client: &AniListClient,
-    storage: Option<Arc<Storage>>,
-    id: u32,
-) -> Result<Character, String> {
-    character_with_budget(client, storage, id, CHARACTER_BUDGET).await
-}
-
-async fn character_with_budget(
-    client: &AniListClient,
-    storage: Option<Arc<Storage>>,
-    id: u32,
-    budget: PaginationBudget,
-) -> Result<Character, String> {
-    character_with_mode(client, storage, id, budget, false).await
 }
 
 pub async fn refresh_character(id: u32) -> Result<Character, String> {
@@ -144,6 +138,7 @@ pub async fn refresh_character(id: u32) -> Result<Character, String> {
         id,
         CHARACTER_BUDGET,
         true,
+        |_| (),
     )
     .await
 }
@@ -154,6 +149,7 @@ async fn character_with_mode(
     id: u32,
     budget: PaginationBudget,
     force: bool,
+    on_part: impl Fn(&Character) + Send + Sync,
 ) -> Result<Character, String> {
     valid_id(id, "character ID")?;
     let mut page = 1;
@@ -183,6 +179,7 @@ async fn character_with_mode(
         if !has_next {
             break;
         }
+        on_part(result);
         page = next_page(page)?;
     }
     result.ok_or_else(|| "AniList returned no character".into())
