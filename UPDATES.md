@@ -33,7 +33,7 @@ A backend and performance update. Most of it is under the hood: ZanUI loads soon
 - **Count online chapters as progress**, in **Settings → Providers**: finishing an online chapter now counts in your library, as a local one does. AniList follows your sync settings. It's on by default.
 - **Up Next** moved from Home to its own tab in **My Library**.
 - **Refresh for characters and studios:** the top bar button and `F5` now load the lists, a character or a studio again from AniList.
-- Manga pages always show the characters and staff buttons separately.
+- Manga pages show the characters and staff buttons separately. To have one button on every page, turn on **Always combine characters and staff** in **Settings → Appearance**.
 - On title pages, the buttons sit beside the title in smaller windows too.
 - Type an exact cache limit in GiB or request spacing in ms, instead of only dragging the slider.
 - **Compact**, in **Settings → Storage & network**, shrinks the cache file without deleting anything.

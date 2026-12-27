@@ -144,6 +144,8 @@ pub struct Look {
     pub shelf_fades: bool,
     /// A title in the library keeps two buttons for its cast and staff instead of one.
     pub separate_credits: bool,
+    /// The cast and the staff share a button on every title page, whatever `separate_credits` says.
+    pub merge_all_credits: bool,
     pub sidebar: SidebarMode,
     #[serde(deserialize_with = "known_pages")]
     pub hidden_pages: BTreeSet<Page>,
@@ -221,6 +223,7 @@ mod tests {
             poster_size: PosterSize::Large,
             shelf_fades: true,
             separate_credits: true,
+            merge_all_credits: true,
             back_to_top: true,
             sidebar: SidebarMode::Hover,
             hidden_pages: [Page::Studios, Page::Statistics].into(),

@@ -582,12 +582,23 @@ fn mount_panes(
                         initial.look.artwork_accent,
                     );
                     divider(ui);
-                    let credits = switch_row(
+                    let always_merged = initial.look.merge_all_credits;
+                    let all_credits = switch_row(
                         ui,
-                        tr("merge_credits"),
-                        tr("merge_credits_hint"),
-                        !initial.look.separate_credits,
+                        tr("merge_all_credits"),
+                        tr("merge_all_credits_hint"),
+                        always_merged,
                     );
+                    let (by_library, credits) = Dependent::mount(ui, !always_merged, |ui| {
+                        divider(ui);
+                        switch_row(
+                            ui,
+                            tr("merge_credits"),
+                            tr("merge_credits_hint"),
+                            !initial.look.separate_credits,
+                        )
+                    });
+                    all_credits.set_on_change(move |ui, on| by_library.show(ui, !on));
                     divider(ui);
                     let glass = switch_row(
                         ui,
@@ -634,7 +645,15 @@ fn mount_panes(
                         })
                     });
                     (
-                        glass, spotlight, tint, fades, corners, posters, artwork, credits,
+                        glass,
+                        spotlight,
+                        tint,
+                        fades,
+                        corners,
+                        posters,
+                        artwork,
+                        all_credits,
+                        credits,
                     )
                 });
                 let reader = preference_panel(ui, "", tr("reader_full_title"), |ui| {
@@ -701,6 +720,7 @@ fn mount_panes(
                     corners,
                     posters,
                     artwork_accent,
+                    merge_all_credits,
                     merge_credits,
                 ),
                 (custom, palette),
@@ -1004,6 +1024,7 @@ fn mount_panes(
                         artwork_accent: artwork_accent.is_on(),
                         shelf_fades: shelf_fades.is_on(),
                         separate_credits: !merge_credits.is_on(),
+                        merge_all_credits: merge_all_credits.is_on(),
                         back_to_top: !left_off.is_on(),
                         corners: selected(
                             &corners,
@@ -1735,6 +1756,7 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         poster_size,
         shelf_fades,
         separate_credits,
+        merge_all_credits,
         sidebar,
         hidden_pages,
         start_page,

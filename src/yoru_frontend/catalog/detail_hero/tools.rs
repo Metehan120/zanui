@@ -165,7 +165,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Too
                     separate: [button.root, other.root],
                     merged: credits_menu(ui, cx, id),
                 };
-                both.merge(ui, false);
+                both.merge(ui, cx.settings.borrow().look.merge_all_credits);
                 actions.extend(both.separate);
                 actions.push(both.merged);
                 credits = Some(both);
