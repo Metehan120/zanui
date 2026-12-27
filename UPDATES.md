@@ -17,6 +17,7 @@ A backend and performance update. Most of it is under the hood: ZanUI looks the 
 - Saving a new poster no longer waits for the disk each time: about 0.1 ms instead of 3.4 ms in the same kind of test.
 - Long lists show what has arrived instead of waiting for all of it: the calendar with **All**, staff credits, the titles of a character, and the order of **Continue Watching**. If a later part fails, staff credits, characters and the calendar keep what they have.
 - The page of a title no longer waits for its artwork.
+- Covers and banners stay in place when a page updates while it's open, instead of loading and fading in again.
 
 ### Backend
 

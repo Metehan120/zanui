@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="ZanUI is a native anime and manga client for Windows and Linux. Discover titles, track your library, and read your own manga. Free, open source, and usable without an account.">
   <meta name="color-scheme" content="dark light">
-  <title>ZanUI 2.1: native anime and manga client</title>
+  <title>ZanUI 2.2: native anime and manga client</title>
   <link rel="icon" href="favicon.ico" sizes="48x48">
   <link rel="icon" href="favicon-192.png" type="image/png" sizes="192x192">
   <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any">
@@ -34,7 +34,7 @@
       <div class="intro">
         <p>ZanUI is a native anime and manga client for your desktop. Browse the AniList catalog, keep your library on your own computer, and read your manga in the same window. No account needed.</p>
         <div class="actions">
-          <a class="button primary" href="#download">Get ZanUI 2.1</a>
+          <a class="button primary" href="#download">Get ZanUI 2.2</a>
           <a class="button" href="#new">See what’s new</a>
         </div>
         <p class="applies">Written in Rust with <a href="https://github.com/metehan120/yoru">Yoru</a>, a GUI framework that started in this app.</p>
@@ -123,32 +123,31 @@
 
     <section class="new" id="new" aria-labelledby="new-title">
       <div class="lead">
-        <h2 id="new-title">New in 2.1</h2>
-        <p>A smaller release that keeps you up to date. Your library and settings carry over. <a href="https://github.com/metehan120/zanui/blob/HEAD/UPDATES.md">Full list of changes</a></p>
+        <h2 id="new-title">New in 2.2</h2>
+        <p>A backend and performance update. ZanUI looks the same, but loads sooner and waits less. Your library and settings carry over. <a href="https://github.com/metehan120/zanui/blob/HEAD/UPDATES.md">Full list of changes</a></p>
       </div>
       <div class="changes">
         <div>
-          <h3>Updates</h3>
+          <h3>Performance</h3>
           <ul>
-            <li>A notice when there’s a new version</li>
-            <li>A popup when the terms or privacy policy change</li>
-            <li>A switch to turn off each check</li>
+            <li>Cached posters and pages are ready sooner after launch</li>
+            <li>Slow downloads no longer hold up posters you already have</li>
+            <li>Long lists fill in as they load</li>
+            <li>Covers stay in place when a page updates</li>
           </ul>
         </div>
         <div>
-          <h3>Notifications</h3>
+          <h3>Backend</h3>
           <ul>
-            <li>Clearer list and popups, with icons</li>
-            <li>Opening the list marks them as read</li>
+            <li>Fewer shared locks, so less waiting</li>
+            <li>Settings changed at the same moment are all kept</li>
           </ul>
         </div>
         <div>
-          <h3>App</h3>
+          <h3>New</h3>
           <ul>
-            <li>Miso the cat as the logo and app icon</li>
-            <li>Optional adult titles from providers</li>
-            <li>Where to watch an anime officially</li>
-            <li>Going back returns to where you were</li>
+            <li>Online chapters count as progress, if you want</li>
+            <li>Shrink the cache file without deleting anything</li>
           </ul>
         </div>
       </div>
@@ -156,7 +155,7 @@
 
     <section class="download" id="download" aria-labelledby="download-title">
       <div>
-        <h2 id="download-title">Download ZanUI 2.1</h2>
+        <h2 id="download-title">Download ZanUI 2.2</h2>
         <p>Windows may ask you to confirm, because the file isn’t signed. On Linux, extract the archive and run <code>./zanui</code>, or <code>./install.sh</code> to add it to your app menu.</p>
         <p>You need a graphics driver that works with wgpu and a processor with AVX2 <span class="nowrap">(x86-64-v3)</span>. <a href="https://github.com/Metehan120/zanui/releases/latest">See the release on GitHub</a></p>
       </div>

@@ -33,7 +33,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(60);
 /// The largest image a reader can import.
 pub(super) const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Source {
     Web(String),
     File(PathBuf),
@@ -50,6 +50,8 @@ struct Entry {
     decoded_size: Option<usize>,
     wanted: bool,
     resident: usize,
+    /// Shared with the frame while it shows them.
+    pixels: Option<SharedPixels>,
     revealed: bool,
     loading: bool,
     /// Not on disk, so it waits for a download.
@@ -77,6 +79,7 @@ impl Position {
 }
 
 type Pixels = (Vec<u8>, u32, u32);
+type SharedPixels = (Arc<Vec<u8>>, u32, u32);
 type Completion = (NodeId, Lane, Loaded);
 
 /// Artwork on disk never waits for slow downloads.
@@ -168,6 +171,24 @@ impl Artwork {
         let Some(source) = source else {
             return node;
         };
+        // A page that is drawn again, such as with fresh details, keeps the artwork it had.
+        let before = self.entries.iter().rev().find(|entry| {
+            (entry.revealed || entry.resident != 0)
+                && entry.source == source
+                && !clips.is_empty()
+                && entry.clips.first() == clips.first()
+        });
+        let revealed = before.is_some();
+        // A file may have been replaced under the same name.
+        let pixels = before
+            .filter(|entry| {
+                matches!(source, Source::Web(_)) && entry.logical_edge == width.max(height)
+            })
+            .and_then(|entry| entry.pixels.clone())
+            .filter(|pixels| show(ui, node, pixels));
+        let size = pixels
+            .as_ref()
+            .map(|&(_, width, height)| texture_cost(width, height));
         self.entries.push(Entry {
             node,
             source,
@@ -176,10 +197,11 @@ impl Artwork {
             position: Position::default(),
             visible: false,
             nearby: None,
-            decoded_size: None,
+            decoded_size: size,
             wanted: false,
-            resident: 0,
-            revealed: false,
+            resident: size.unwrap_or(0),
+            pixels,
+            revealed,
             loading: false,
             missing: false,
             retry_at: None,
@@ -274,6 +296,7 @@ impl Artwork {
             if !entry.wanted && entry.resident != 0 {
                 ui.unload_texture(entry.node);
                 entry.resident = 0;
+                entry.pixels = None;
             }
         }
     }
@@ -323,14 +346,11 @@ impl Artwork {
             self.entries[index].retry_at = Some(Instant::now() + RETRY_AFTER);
             return;
         }
-        if ui.load_texture(node, rgba, width, height) {
-            if let Some(mut frame) = ui.frame_mut(node)
-                && let Some(texture) = &mut frame.texture
-            {
-                texture.fit = Fit::Cover;
-            }
+        let pixels = (Arc::new(rgba), width, height);
+        if show(ui, node, &pixels) {
             let entry = &mut self.entries[index];
             entry.resident = bytes;
+            entry.pixels = Some(pixels);
             if entry.visible && !std::mem::replace(&mut entry.revealed, true) {
                 motion::cover(ui, node, settings);
             }
@@ -429,6 +449,17 @@ impl PrefetchBudget {
         self.total += bytes;
         true
     }
+}
+
+fn show(ui: &mut Ui, node: NodeId, (rgba, width, height): &SharedPixels) -> bool {
+    let Some(mut frame) = ui.frame_mut(node) else {
+        return false;
+    };
+    let shown = frame.load_texture(rgba.clone(), *width, *height);
+    if shown && let Some(texture) = &mut frame.texture {
+        texture.fit = Fit::Cover;
+    }
+    shown
 }
 
 fn texture_cost(width: u32, height: u32) -> usize {
