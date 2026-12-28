@@ -836,6 +836,7 @@
   "preview_no_synopsis": "このプレビューにあらすじはありません。詳細を開くと表示されます。",
   "detail_invalid_id": "この AniList ID は無効です。",
   "detail_refresh_failed": "キャッシュ済みの詳細を更新できませんでした",
+  "detail_on_the_way": "もうすぐ表示します",
   "detail_load_failed": "この作品を読み込めませんでした",
   "link_copied": "AniList のリンクをコピーしました。",
   "link_copy_failed": "リンクをコピーできませんでした: {url}",

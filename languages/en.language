@@ -836,6 +836,7 @@
   "preview_no_synopsis": "No synopsis in this preview. Open details for more.",
   "detail_invalid_id": "This AniList ID is invalid.",
   "detail_refresh_failed": "Could not refresh cached details",
+  "detail_on_the_way": "We’ll get you there",
   "detail_load_failed": "Could not load this title",
   "link_copied": "AniList link copied.",
   "link_copy_failed": "Could not copy the link: {url}",

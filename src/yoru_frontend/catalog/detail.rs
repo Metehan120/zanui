@@ -134,7 +134,7 @@ impl Detail {
                             return;
                         }
                         if view.rendered.get().is_none() {
-                            // The outline of a page that is not coming.
+                            // It is not on the way anymore.
                             ui.clear_children(view.overview);
                         }
                         replace(ui, view.notice, |ui| {

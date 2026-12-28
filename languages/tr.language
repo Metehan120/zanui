@@ -836,6 +836,7 @@
   "preview_no_synopsis": "Bu önizlemede özet yok. Daha fazlası için ayrıntıları açın.",
   "detail_invalid_id": "Bu AniList kimliği geçersiz.",
   "detail_refresh_failed": "Önbellekteki ayrıntılar yenilenemedi",
+  "detail_on_the_way": "Seni oraya götürüyoruz",
   "detail_load_failed": "Bu başlık yüklenemedi",
   "link_copied": "AniList bağlantısı kopyalandı.",
   "link_copy_failed": "Bağlantı kopyalanamadı: {url}",
