@@ -2,7 +2,7 @@ use crate::yoru_frontend::i18n::tr;
 use std::cell::Cell;
 use yoru::{
     NodeId, Ui,
-    layout::{Justify, StackLayout},
+    layout::{GridLayout, Justify, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Size, Vec2},
 };
@@ -79,6 +79,47 @@ pub(super) fn initial_grid_width(window: f32) -> f32 {
     let available = available_width(window);
     let columns = grid_columns(window) as f32;
     (available - GAP * (columns - 1.0)) / columns
+}
+
+/// An empty grid as wide as the page, for `in_grid`.
+pub(in crate::yoru_frontend) fn grid(ui: &mut Ui) -> NodeId {
+    ui.grid(
+        GridLayout::new(Size::Fill, Size::Auto)
+            .min_cell(min_width())
+            .gap(GAP),
+        |_| {},
+    )
+}
+
+pub(in crate::yoru_frontend) fn in_grid(
+    ui: &mut Ui,
+    cx: &Context,
+    grid: NodeId,
+    pages: &[AnimePage],
+) {
+    let width = initial_grid_width(ui.window_size().x());
+    ui.child_of(grid, |ui| {
+        for page in pages {
+            mount(ui, cx, page, Size::Fill, width);
+        }
+    });
+}
+
+/// A grid with two rows of cards that have no title yet.
+pub(in crate::yoru_frontend) fn grid_placeholders(ui: &mut Ui, cx: &Context) {
+    let window = ui.window_size().x();
+    let grid = grid(ui);
+    ui.child_of(grid, |ui| {
+        let count = grid_columns(window) * 2;
+        placeholders(
+            ui,
+            cx,
+            count,
+            Size::Fill,
+            initial_grid_width(window),
+            |_| true,
+        );
+    });
 }
 
 pub(super) fn mount(
@@ -200,7 +241,7 @@ fn cover(
         }
         let mut edge = Frame::new(Size::Fill, Size::Fill, CLEAR)
             .radius(radius)
-            .border(1.0, theme::border());
+            .border(theme::border_width(), theme::border());
         edge.geometry.layer = 1;
         ui.frame(edge);
     });
@@ -285,7 +326,7 @@ fn badge(
     let mut frame = Frame::new(Size::Px(width), Size::Px(24.0), fill)
         .at(Vec2::new(x, BADGE_INSET))
         .radius(theme::radius(5))
-        .border(1.0, edge);
+        .border(theme::border_width(), edge);
     frame.geometry.layer = 2;
     let node = ui.frame(frame);
     ui.child_of(node, |ui| {

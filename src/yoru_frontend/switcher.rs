@@ -421,7 +421,7 @@ pub(super) fn open(ui: &mut Ui, cx: &Context) {
                     let chip = ui.frame(
                         Frame::new(Size::Px(width), Size::Px(28.0), theme::background())
                             .radius(theme::radius(5))
-                            .border(1.0, theme::border()),
+                            .border(theme::border_width(), theme::border()),
                     );
                     ui.child_of(chip, |ui| {
                         theme::text(key)

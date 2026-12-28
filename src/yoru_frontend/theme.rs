@@ -1,5 +1,6 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
+use super::theme_file::{Colors, Ink, ThemeFile};
 use yoru::{
     utils::{Color, Icon},
     widgets::{
@@ -17,6 +18,43 @@ thread_local! {
     /// Whether the desktop is light. Known shortly after the start, and can change.
     static SYSTEM_LIGHT: Cell<bool> = const { Cell::new(false) };
     static CORNERS: Cell<CornerStyle> = const { Cell::new(CornerStyle::Soft) };
+    /// Goes before everything else while it is there.
+    static FILE: RefCell<Option<ThemeFile>> = const { RefCell::new(None) };
+}
+
+/// True if that changed the file. The palette follows with the next `apply`.
+pub(super) fn set_file(file: Option<ThemeFile>) -> bool {
+    FILE.with_borrow_mut(|current| {
+        let changed = *current != file;
+        *current = file;
+        changed
+    })
+}
+
+/// Runs `f` as if there was no theme file.
+pub(super) fn without_file<T>(f: impl FnOnce() -> T) -> T {
+    let (file, palette) = (FILE.take(), PALETTE.get());
+    let result = f();
+    FILE.set(file);
+    PALETTE.set(palette);
+    result
+}
+
+fn from_file<T>(value: impl FnOnce(&ThemeFile) -> Option<T>) -> Option<T> {
+    FILE.with_borrow(|file| file.as_ref().and_then(value))
+}
+
+fn file_color(color: impl FnOnce(&Colors) -> Option<Ink>) -> Option<Color> {
+    from_file(|file| color(&file.colors)).map(|ink| rgba(ink.0))
+}
+
+/// The font family of the theme file, if it has one. Empty for the system's.
+pub(super) fn font() -> Option<String> {
+    from_file(|file| file.font.clone())
+}
+
+pub(super) fn border_width() -> f32 {
+    from_file(|file| file.border_width).unwrap_or(1.0)
 }
 
 pub(super) fn set_system_light(light: bool) {
@@ -36,6 +74,11 @@ pub(super) fn builtin(mode: ThemeMode, system_light: bool) -> ThemePalette {
 }
 
 pub(super) fn resolve(settings: &Settings, system_light: bool) -> ThemePalette {
+    let palette = resolve_settings(settings, system_light);
+    from_file(|file| Some(file.palette(palette))).unwrap_or(palette)
+}
+
+fn resolve_settings(settings: &Settings, system_light: bool) -> ThemePalette {
     if settings.custom_theme {
         return settings.theme_palette;
     }
@@ -134,6 +177,9 @@ pub(super) fn set_corners(corners: CornerStyle) {
 
 /// A corner radius in the chosen style. Circles and thin bars keep their own.
 pub(super) fn radius(soft: u32) -> u32 {
+    if let Some(radius) = from_file(|file| file.radius(soft)) {
+        return radius;
+    }
     match CORNERS.get() {
         CornerStyle::Sharp => 0,
         CornerStyle::Soft => soft,
@@ -147,6 +193,16 @@ pub(super) fn control_radius() -> u32 {
 
 pub(super) fn apply(next: ThemePalette) -> bool {
     PALETTE.with(|palette| palette.replace(next) != next)
+}
+
+pub(super) fn palette() -> ThemePalette {
+    PALETTE.get()
+}
+
+pub(super) fn bytes(color: Color) -> [u8; 4] {
+    color
+        .get_color()
+        .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
 pub(super) fn rgba([r, g, b, a]: [u8; 4]) -> Color {
@@ -175,6 +231,9 @@ colors! {
 /// Yoru draws borders as crisp, fully opaque pixels, which read harsher than
 /// the antialiased egui strokes. In dark themes, ease them toward the background.
 pub(super) fn border() -> Color {
+    if let Some(color) = file_color(|colors| colors.border) {
+        return color;
+    }
     let palette = PALETTE.with(|p| p.get());
     let edge = rgba(palette.border);
     let background = rgba(palette.background);
@@ -188,7 +247,22 @@ pub(super) fn border() -> Color {
 /// One color serves every scrollbar in the window, so it has to show on the
 /// reader's black page as well as on the theme's own surfaces.
 pub(super) fn scroll_bar() -> Color {
-    alpha(muted(), 200)
+    file_color(|colors| colors.scroll_bar).unwrap_or_else(|| alpha(muted(), 200))
+}
+
+/// For what deletes something.
+pub(super) fn danger() -> Color {
+    file_color(|colors| colors.danger).unwrap_or(Color::rgb(245, 115, 115))
+}
+
+/// Covers the page behind a dialog.
+pub(super) fn dim() -> Color {
+    file_color(|colors| colors.dim).unwrap_or(Color::rgba(0, 0, 0, 96))
+}
+
+/// Under what floats above the page.
+pub(super) fn shadow() -> Color {
+    file_color(|colors| colors.shadow).unwrap_or(Color::rgba(0, 0, 0, 48))
 }
 
 pub(super) fn alpha(color: Color, opacity: u8) -> Color {
@@ -237,7 +311,9 @@ pub(super) fn set_glass_controls(glass: bool) -> bool {
 
 /// What cards on a page are filled with. Not for dialogs, which are never glass.
 pub(super) fn card_fill() -> Color {
-    if GLASS_CONTROLS.get() {
+    if let Some(color) = file_color(|colors| colors.card) {
+        color
+    } else if GLASS_CONTROLS.get() {
         alpha(rail(), 170)
     } else {
         surface()
@@ -246,6 +322,17 @@ pub(super) fn card_fill() -> Color {
 
 pub(super) fn control_hover() -> Color {
     surface().lerp(accent(), 0.07)
+}
+
+/// The button of the theme file, if it has a color of its own.
+fn file_button() -> Option<ButtonStyle> {
+    let background = file_color(|colors| colors.button)?;
+    Some(ButtonStyle {
+        background,
+        hover: file_color(|colors| colors.button_hover)
+            .unwrap_or_else(|| background.lerp(accent(), 0.07)),
+        ..plain_button()
+    })
 }
 
 pub(super) fn button() -> ButtonStyle {
@@ -257,12 +344,16 @@ pub(super) fn button() -> ButtonStyle {
 }
 
 fn solid_button() -> ButtonStyle {
+    file_button().unwrap_or_else(plain_button)
+}
+
+fn plain_button() -> ButtonStyle {
     ButtonStyle {
         background: surface(),
-        hover: control_hover(),
+        hover: file_color(|colors| colors.button_hover).unwrap_or_else(control_hover),
         text: foreground(),
         border_color: border(),
-        border_width: 1.0,
+        border_width: border_width(),
         radius: control_radius(),
         font_size: 13.0,
         ..ButtonStyle::default()
@@ -270,15 +361,21 @@ fn solid_button() -> ButtonStyle {
 }
 
 pub(super) fn glass_button() -> ButtonStyle {
+    if let Some(button) = file_button() {
+        return button;
+    }
     ButtonStyle {
         background: alpha(rail(), 85),
-        hover: alpha(rail(), 110),
+        hover: file_color(|colors| colors.button_hover).unwrap_or_else(|| alpha(rail(), 110)),
         ..solid_button()
     }
 }
 
 /// A button that stands out on a card, whose color is that of a plain button.
 pub(super) fn raised_button() -> ButtonStyle {
+    if let Some(button) = file_button() {
+        return button;
+    }
     let background = surface().lerp(foreground(), 0.06);
     ButtonStyle {
         background,
@@ -322,20 +419,20 @@ pub(super) fn tooltip(value: &str) -> Tooltip {
 }
 
 fn selection() -> Color {
-    surface().lerp(accent(), 0.21)
+    file_color(|colors| colors.selection).unwrap_or_else(|| surface().lerp(accent(), 0.21))
 }
 
 pub(super) fn input_style() -> TextInputStyle {
     TextInputStyle {
         height: 34.0,
-        background: rail(),
+        background: file_color(|colors| colors.input).unwrap_or_else(rail),
         text: foreground(),
         placeholder: muted(),
         caret: foreground(),
         selection: selection(),
         focus: accent(),
         border_color: border(),
-        border_width: 1.0,
+        border_width: border_width(),
         focus_width: 1.0,
         radius: control_radius(),
         font_size: 14.0,

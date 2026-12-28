@@ -538,16 +538,18 @@ impl TopBar {
         let route = nav.current();
         let visible = !matches!(route, Route::Reader(_) | Route::ManualReader(_));
         let home = route == Route::Home;
-        let (glass_home, home_edge) = if home {
+        let (glass_home, solid, home_edge) = if home {
             let settings = cx.settings.borrow();
-            (settings.glass_home_page, home_accent_edge(&settings))
+            let glass = settings.glass_home_page;
+            let solid = !glass && settings.look.solid_top_bar;
+            (glass, solid, home_accent_edge(&settings))
         } else {
-            (false, None)
+            (false, false, None)
         };
         if let Some(mut frame) = ui.frame_mut(self.root) {
             frame.visible = visible;
             let style = frame.borrow_mut_style();
-            style.color = if home && !glass_home {
+            style.color = if solid {
                 theme::rail()
             } else {
                 theme::background()

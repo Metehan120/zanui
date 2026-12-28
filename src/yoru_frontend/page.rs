@@ -4,7 +4,7 @@ use yoru::{
     NodeId, Ui,
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Color, Icon, Size, TextAlign, Vec2},
+    utils::{Icon, Size, TextAlign, Vec2},
 };
 
 use super::{catalog::styled_text_block, controls, modal, theme};
@@ -24,22 +24,22 @@ const HEAD_GAP: f32 = 10.0;
 pub(super) fn card(width: Size, height: Size) -> Frame {
     Frame::new(width, height, theme::card_fill())
         .radius(theme::radius(12))
-        .border(1.0, theme::border())
+        .border(theme::border_width(), theme::border())
 }
 
 /// A row or a box inside a dialog.
 pub(super) fn inner(width: Size, height: Size) -> Frame {
     Frame::new(width, height, theme::surface())
         .radius(theme::radius(8))
-        .border(1.0, theme::border())
+        .border(theme::border_width(), theme::border())
 }
 
 /// Something that floats above the page, like a menu or a notification.
 pub(super) fn floating(width: Size, height: Size) -> Frame {
     Frame::new(width, height, modal::opaque_surface())
         .radius(theme::radius(12))
-        .border(1.0, theme::border())
-        .shadow(Vec2::new(0.0, 6.0), 20.0, Color::rgba(0, 0, 0, 48))
+        .border(theme::border_width(), theme::border())
+        .shadow(Vec2::new(0.0, 6.0), 20.0, theme::shadow())
         .block_input(true)
 }
 

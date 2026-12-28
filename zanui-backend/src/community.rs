@@ -3,7 +3,7 @@
 use anilist_moe::AniListClient;
 use serde::{Deserialize, Serialize};
 
-use super::cache::MediaKind;
+use super::cache::AnimePage;
 
 mod account;
 mod catalog;
@@ -49,7 +49,7 @@ pub struct Character {
     pub blood_type: String,
     pub favourites: u32,
     pub site_url: String,
-    pub media: Vec<CharacterMedia>,
+    pub media: Vec<AnimePage>,
 }
 
 #[derive(Clone, Debug, Default, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
@@ -72,20 +72,6 @@ pub struct StreamingService {
     pub color: String,
     /// What sets it apart from another link to the same service, such as a language.
     pub note: String,
-}
-
-#[derive(Clone, Debug, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
-pub struct CharacterMedia {
-    pub id: u32,
-    pub media_type: Option<MediaKind>,
-    pub episodes: Option<u32>,
-    pub chapters: Option<u32>,
-    pub volumes: Option<u32>,
-    pub title: String,
-    pub title_english: Option<String>,
-    pub title_romaji: Option<String>,
-    pub title_native: Option<String>,
-    pub image: String,
 }
 
 #[derive(Clone, Debug, Default, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]

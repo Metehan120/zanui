@@ -136,7 +136,7 @@ fn row(ui: &mut Ui, cx: &Context, notice: NodeId, service: StreamingService) {
     let style = theme::raised_button();
     let shell = ui.frame(
         Frame::new(Size::Fill, Size::Px(ROW_HEIGHT), style.background)
-            .border(1.0, theme::border())
+            .border(theme::border_width(), theme::border())
             .radius(theme::radius(8)),
     );
     if let Some(mut frame) = ui.frame_mut(shell) {
@@ -200,7 +200,7 @@ fn line(text: &str) -> Text {
 fn badge(ui: &mut Ui, name: &str, color: Color) {
     let badge = ui.frame(
         Frame::new(Size::Px(BADGE), Size::Px(BADGE), color)
-            .border(1.0, theme::alpha(theme::foreground(), 36))
+            .border(theme::border_width(), theme::alpha(theme::foreground(), 36))
             .radius(theme::radius(9)),
     );
     let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();

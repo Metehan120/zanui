@@ -6251,6 +6251,7 @@ dependencies = [
  "rfd",
  "rkyv",
  "rsmalloc",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tikv-jemallocator",

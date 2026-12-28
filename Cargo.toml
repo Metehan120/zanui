@@ -68,6 +68,7 @@ rfd = { version = "=0.15.4", default-features = false, features = [
     "tokio",
 ] }
 rkyv.workspace = true
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }

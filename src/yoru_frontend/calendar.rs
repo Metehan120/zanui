@@ -5,6 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet},
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
@@ -19,7 +20,7 @@ use yoru::{
 };
 use zanui::backend::{
     cache::storage::now,
-    library::{Library, LibraryStore},
+    library::{Entry, Library, LibraryStore},
     settings::TitleLanguage,
     week,
 };
@@ -175,46 +176,36 @@ impl MonthView {
         let scope = self.area.root;
         let view = self.clone();
 
-        if selection.scope == Scope::Library {
-            cx.task(
-                ui,
-                scope,
-                async move {
-                    let (library, cached) = tokio::join!(
-                        tokio::task::spawn_blocking(|| LibraryStore::open()?.load()),
-                        week::cached(start, end),
-                    );
-                    let library = library.map_err(|error| error.to_string())??;
-                    Ok(airing_days(
-                        month,
-                        cached.as_ref(),
-                        Some(&library),
-                        language,
-                    ))
-                },
-                move |ui, result| view.finish(ui, result),
-            );
-            return;
-        }
-
         cx.task(
             ui,
             scope,
             async move {
-                week::cached(start, end).await.map(|cached| {
-                    let fresh = now()
+                let (library, cached) =
+                    tokio::join!(saved_library(selection.scope), week::cached(start, end));
+                let library = library?;
+                let airings = airing_days(month, cached.as_ref(), library.as_deref(), language);
+                let fresh = cached.as_ref().is_some_and(|cached| {
+                    now()
                         .checked_sub(cached.fetched_at)
-                        .is_some_and(|age| age < week::TTL.as_secs());
-                    (airing_days(month, Some(&cached), None, language), fresh)
-                })
+                        .is_some_and(|age| age < week::TTL.as_secs())
+                });
+                Ok((library, airings, cached.is_some(), fresh))
             },
-            move |ui, cached| {
-                let had_cached = cached.is_some();
-                if let Some((airings, fresh)) = cached {
-                    if fresh && !force {
-                        view.finish(ui, Ok(airings));
-                        return;
-                    }
+            move |ui, saved| {
+                let (library, airings, had_cached, fresh) = match saved {
+                    Ok(saved) => saved,
+                    Err(error) => return view.finish(ui, Err(error)),
+                };
+                // The whole public month is a lot to ask for if nothing in it can match.
+                let nothing_to_find = library
+                    .as_ref()
+                    .is_some_and(|library| anime(library).next().is_none());
+                if (fresh && !force) || nothing_to_find {
+                    view.finish(ui, Ok(airings));
+                    return;
+                }
+                // The library knows its next episodes even without a saved month.
+                if had_cached || !airings.is_empty() {
                     {
                         let mut data = view.data.borrow_mut();
                         data.airings = Some(airings);
@@ -228,8 +219,9 @@ impl MonthView {
                     &view.calendar.cx,
                     scope,
                     move |parts| async move {
-                        let days =
-                            |schedule: &_| airing_days(month, Some(schedule), None, language);
+                        let days = |schedule: &_| {
+                            airing_days(month, Some(schedule), library.as_deref(), language)
+                        };
                         let load = week::load(start, end, force, |so_far| {
                             // The cached month has more in it than the first pages.
                             if !had_cached {
@@ -323,7 +315,7 @@ impl MonthView {
                 if !data.loading {
                     let calendar = self.calendar.clone();
                     action(ui, tr("refresh"), 92.0, move |ui| {
-                        calendar.open(ui, selection.scope == Scope::All);
+                        calendar.open(ui, true);
                     });
                 }
             });
@@ -374,9 +366,7 @@ impl MonthView {
                 };
                 let calendar = self.calendar.clone();
                 failure::note(ui, what, error, |ui| {
-                    failure::retry(ui, false, move |ui| {
-                        calendar.open(ui, selection.scope == Scope::All)
-                    })
+                    failure::retry(ui, false, move |ui| calendar.open(ui, true))
                 });
             }
             self.grid(ui, selection.day, today, data.airings.as_ref());
@@ -663,6 +653,22 @@ fn query_bounds(month: NaiveDate) -> (i64, i64) {
     )
 }
 
+fn anime(library: &Library) -> impl Iterator<Item = &Entry> + Clone {
+    let entries = library.entries.iter();
+    entries.filter(|entry| entry.media_id != 0 && !entry.is_manga())
+}
+
+/// What to filter the public schedule by, if anything. AniList is never told.
+async fn saved_library(scope: Scope) -> Result<Option<Arc<Library>>, String> {
+    if scope == Scope::All {
+        return Ok(None);
+    }
+    tokio::task::spawn_blocking(|| LibraryStore::open()?.load())
+        .await
+        .map_err(|error| error.to_string())?
+        .map(|library| Some(Arc::new(library)))
+}
+
 fn airing_days(
     month: NaiveDate,
     schedule: Option<&week::Schedule>,
@@ -674,10 +680,7 @@ fn airing_days(
         let time = DateTime::<Utc>::from_timestamp(timestamp, 0)?.with_timezone(&Local);
         (episode != 0 && (month..end).contains(&time.date_naive())).then_some(time)
     };
-    let entries = library
-        .into_iter()
-        .flat_map(|library| &library.entries)
-        .filter(|entry| entry.media_id != 0 && !entry.is_manga());
+    let entries = library.into_iter().flat_map(anime);
     let library_ids: HashSet<_> = entries.clone().map(|entry| entry.media_id).collect();
     let mut known = HashSet::new();
     let mut days = Airings::new();
@@ -742,10 +745,7 @@ fn airing_days(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zanui::backend::{
-        cache::{AnimePage, MediaKind, NextAiring},
-        library::Entry,
-    };
+    use zanui::backend::cache::{AnimePage, MediaKind, NextAiring};
 
     #[test]
     fn month_grid_starts_monday_and_cache_key_bounds_include_utc_padding() {

@@ -103,7 +103,10 @@ fn field(ui: &mut Ui, cx: &Context, name: &'static str, color: [u8; 4]) -> Field
             |ui| {
                 let mut swatch = Frame::new(Size::Px(34.0), Size::Px(34.0), theme::rgba(color))
                     .radius(theme::radius(8))
-                    .border(1.0, theme::border().lerp(theme::muted(), 0.5));
+                    .border(
+                        theme::border_width(),
+                        theme::border().lerp(theme::muted(), 0.5),
+                    );
                 swatch.cursor = Some(Cursor::Click);
                 let swatch = ui.frame(swatch);
                 let input = theme::input(118.0).build(ui);
@@ -340,7 +343,7 @@ fn format_color([r, g, b, a]: [u8; 4]) -> String {
     format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
 }
 
-fn parse_color(value: &str) -> Option<[u8; 4]> {
+pub(in crate::yoru_frontend) fn parse_color(value: &str) -> Option<[u8; 4]> {
     let value = value.trim();
     if let Some(hex) = value.strip_prefix('#') {
         if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {

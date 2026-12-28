@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use yoru::{NodeId, Ui, layout::GridLayout, raw_elements::frame::Frame, utils::Size};
+use yoru::{NodeId, Ui, raw_elements::frame::Frame, utils::Size};
 use zanui::backend::cache::SearchPage;
 
 use super::{
@@ -68,12 +68,7 @@ pub(super) fn mount(
             let rail = Rail::mount(ui, cx, 0.0, DETAIL_GAP, false);
             (rail.context(cx), Surface::Rail(rail))
         } else {
-            let grid = ui.grid(
-                GridLayout::new(Size::Fill, Size::Auto)
-                    .min_cell(cards::min_width())
-                    .gap(cards::GAP),
-                |_| {},
-            );
+            let grid = cards::grid(ui);
             (cx.clone(), Surface::Grid(grid))
         };
         let feed = Feed {

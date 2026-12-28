@@ -646,7 +646,7 @@ fn badge(
     let node = ui.frame(
         Frame::new(Size::Px(width), Size::Px(CHIP_HEIGHT), background)
             .radius(theme::radius(6))
-            .border(1.0, border),
+            .border(theme::border_width(), border),
     );
     ui.child_of(node, |ui| {
         theme::text(text)

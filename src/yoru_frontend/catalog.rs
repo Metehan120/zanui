@@ -23,7 +23,10 @@ use super::{
 
 pub(super) mod browser;
 mod cards;
-pub(super) use cards::{refresh_library_marks, set_poster_size};
+pub(super) use cards::{
+    grid as poster_grid, grid_placeholders as poster_placeholders, in_grid as posters,
+    refresh_library_marks, set_poster_size,
+};
 mod detail;
 mod detail_hero;
 mod feed;

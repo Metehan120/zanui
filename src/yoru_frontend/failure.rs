@@ -128,7 +128,7 @@ fn details(ui: &mut Ui, error: &str) {
 pub(super) fn note(ui: &mut Ui, what: &str, error: &str, more: impl FnOnce(&mut Ui)) {
     Panel::new(Size::Fill, Size::Auto, theme::card_fill())
         .radius(theme::radius(12))
-        .border(1.0, theme::border())
+        .border(theme::border_width(), theme::border())
         .build(ui, |ui| {
             ui.stack(
                 StackLayout::horizontal(Size::Fill, Size::Auto)

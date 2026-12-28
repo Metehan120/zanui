@@ -1286,7 +1286,7 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
                         theme::alpha(theme::gold(), 28),
                     )
                     .radius(theme::radius(6))
-                    .border(1.0, theme::alpha(theme::gold(), 65)),
+                    .border(theme::border_width(), theme::alpha(theme::gold(), 65)),
                 );
                 ui.child_of(badge, |ui| {
                     theme::text(&format!("{:.1} / 10", score as f32 / 10.0))

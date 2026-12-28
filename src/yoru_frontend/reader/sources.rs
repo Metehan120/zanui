@@ -67,7 +67,7 @@ fn section(ui: &mut Ui, name: &str, about: &str, content: impl FnOnce(&mut Ui)) 
         theme::alpha(theme::background(), 110),
     )
     .radius(theme::radius(12))
-    .border(1.0, theme::border())
+    .border(theme::border_width(), theme::border())
     .build(ui, |ui| {
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto)
@@ -248,7 +248,7 @@ impl Reader {
             .style(PopoverStyle {
                 background: theme::surface(),
                 border_color: theme::border(),
-                border_width: 1.0,
+                border_width: theme::border_width(),
                 radius: theme::radius(12),
                 shadow: Color::rgba(0, 0, 0, 90),
             })

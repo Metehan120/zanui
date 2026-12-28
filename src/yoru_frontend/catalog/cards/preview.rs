@@ -341,7 +341,7 @@ fn status_badge(ui: &mut Ui, status: &str) {
     let chip = ui.frame(
         Frame::new(Size::Px(width), Size::Px(25.0), theme::alpha(ink, 26))
             .radius(theme::radius(6))
-            .border(1.0, theme::alpha(ink, 64)),
+            .border(theme::border_width(), theme::alpha(ink, 64)),
     );
     ui.child_of(chip, |ui| {
         theme::text(status)

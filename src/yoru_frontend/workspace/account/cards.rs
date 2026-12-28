@@ -494,7 +494,7 @@ fn inset(ui: &mut Ui, accent: bool, body: impl FnOnce(&mut Ui)) {
     };
     let frame = ui.frame(
         Frame::new(Size::Fill, Size::Auto, theme::background())
-            .border(1.0, border)
+            .border(theme::border_width(), border)
             .radius(theme::radius(8)),
     );
     ui.child_of(frame, |ui| {

@@ -812,7 +812,7 @@ impl Screen {
             let cover = ui.frame(
                 Frame::new(Size::Px(width), Size::Px(height), theme::rail())
                     .radius(theme::radius(7))
-                    .border(1.0, theme::border()),
+                    .border(theme::border_width(), theme::border()),
             );
             ui.child_of(cover, |ui| {
                 theme::text(tr("no_cover"))

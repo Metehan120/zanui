@@ -195,7 +195,7 @@ impl Reader {
             // The words must stay readable on a backdrop that is not the theme's.
             Panel::new(Size::Auto, Size::Auto, theme::surface())
                 .radius(theme::radius(12))
-                .border(1.0, theme::border())
+                .border(theme::border_width(), theme::border())
                 .build(ui, |ui| {
                     ui.stack(
                         StackLayout::vertical(Size::Auto, Size::Auto)
