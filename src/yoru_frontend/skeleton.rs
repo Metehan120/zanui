@@ -4,7 +4,7 @@ use std::{cell::Cell, f32::consts::TAU, rc::Rc, time::Duration};
 
 use yoru::{
     NodeId, Ui,
-    raw_elements::frame::Frame,
+    raw_elements::frame::{Frame, Gradient},
     states::SharedState,
     utils::{Color, Ease, Size},
 };
@@ -12,7 +12,9 @@ use zanui::backend::settings::{MotionPreference, Settings};
 
 use super::theme;
 
-const PULSE: Duration = Duration::from_millis(1600);
+const PULSE: Duration = Duration::from_millis(1800);
+/// How far apart two waves of light are.
+const WAVE: f32 = 2200.0;
 
 #[derive(Default)]
 pub(super) struct Skeleton(Vec<NodeId>);
@@ -24,7 +26,7 @@ impl Skeleton {
         );
     }
 
-    /// Pulses the blocks together while `on_screen`, until `node` is removed.
+    /// Moves a soft light over the blocks while `on_screen`, until `node` is removed.
     pub(super) fn pulse(
         self,
         ui: &mut Ui,
@@ -47,10 +49,20 @@ impl Skeleton {
             let pulsing = pulsing.clone();
             let blocks = blocks.clone();
             ui.animate(node, PULSE, Ease::Linear, move |ui, _, t| {
-                let color = tint(t);
                 for &block in blocks.iter() {
+                    let Some(area) = ui.area(block) else {
+                        continue;
+                    };
+                    // By their place in the window, so that one light crosses all of them.
+                    let start = area.pos.x() + area.pos.y() * 0.4;
+                    let light = |x: f32| tint(t - x / WAVE);
                     if let Some(mut frame) = ui.frame_mut(block) {
-                        frame.style.color = color;
+                        let style = frame.borrow_mut_style();
+                        style.color = light(start);
+                        style.gradient = Some(Gradient {
+                            to: light(start + area.size.x()),
+                            angle: 90.0,
+                        });
                     }
                 }
                 pulsing.set(t < 1.0);
@@ -59,8 +71,11 @@ impl Skeleton {
     }
 }
 
-/// Starts and ends a pulse at its faintest, so that pulses join up.
+/// The same at both ends of a pulse, so that pulses join up.
 fn tint(progress: f32) -> Color {
     let wave = 0.5 - 0.5 * (progress * TAU).cos();
-    theme::alpha(theme::foreground(), (16.0 + 16.0 * wave).round() as u8)
+    theme::alpha(
+        theme::foreground(),
+        (14.0 + 20.0 * wave * wave).round() as u8,
+    )
 }

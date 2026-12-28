@@ -86,17 +86,16 @@ impl Detail {
         if self.loading.replace(true) {
             return;
         }
-        // Only announce a blank page; cached details replace this as soon as they arrive.
+        ui.clear_children(self.notice);
         if self.rendered.get().is_none() {
             // Open with whatever a card already showed, then fill in the rest.
             if let Some(known) = super::recall(self.id) {
                 self.show(ui, &known, false);
-                replace(ui, self.notice, |ui| label(ui, tr("loading_full_details")));
             } else {
-                replace(ui, self.notice, |ui| label(ui, tr("detail_loading_title")));
+                replace(ui, self.overview, |ui| {
+                    detail_hero::placeholder(ui, &self.context)
+                });
             }
-        } else {
-            ui.clear_children(self.notice);
         }
         replace(ui, self.request, |ui| {
             let request = slot(ui);
@@ -133,6 +132,10 @@ impl Detail {
                         if cancel::is(&error) && view.rendered.get().is_some() {
                             ui.clear_children(view.notice);
                             return;
+                        }
+                        if view.rendered.get().is_none() {
+                            // The outline of a page that is not coming.
+                            ui.clear_children(view.overview);
                         }
                         replace(ui, view.notice, |ui| {
                             let retry = view.clone();

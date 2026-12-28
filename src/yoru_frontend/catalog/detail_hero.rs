@@ -21,6 +21,8 @@ use crate::yoru_frontend::{
 
 mod artwork;
 mod info;
+mod placeholder;
+pub(super) use placeholder::mount as placeholder;
 mod tools;
 
 const HERO_GAP: f32 = 24.0;
