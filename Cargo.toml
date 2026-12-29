@@ -3,7 +3,7 @@ members = ["zanui-backend"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
@@ -68,6 +68,7 @@ rfd = { version = "=0.15.4", default-features = false, features = [
     "tokio",
 ] }
 rkyv.workspace = true
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }

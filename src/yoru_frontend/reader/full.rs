@@ -357,7 +357,7 @@ impl Reader {
         let mut parts = None;
         let bar = Panel::new(Size::Px(BAR_WIDTH), Size::Px(BAR_HEIGHT), theme::surface())
             .radius(theme::radius(12))
-            .border(1.0, theme::border())
+            .border(theme::border_width(), theme::border())
             .build(ui, |ui| {
                 ui.stack(
                     StackLayout::horizontal(Size::Fill, Size::Fill)
@@ -372,7 +372,7 @@ impl Reader {
         let mut next_title = bar;
         let mut frame = Frame::new(Size::Px(NEXT.x()), Size::Px(NEXT.y()), theme::surface())
             .radius(theme::radius(12))
-            .border(1.0, theme::border());
+            .border(theme::border_width(), theme::border());
         frame.cursor = Some(Cursor::Click);
         frame.set_on_hover(|_, (mut style, _)| style.border_color = theme::accent());
         frame.set_on_leave(|_, (mut style, _)| style.border_color = theme::border());
@@ -412,7 +412,7 @@ impl Reader {
         let mut notes = None;
         let notice = Panel::new(Size::Px(NOTICE_WIDTH), Size::Auto, theme::surface())
             .radius(theme::radius(12))
-            .border(1.0, theme::border())
+            .border(theme::border_width(), theme::border())
             .build(ui, |ui| {
                 ui.stack(
                     StackLayout::vertical(Size::Fill, Size::Auto)
@@ -430,7 +430,7 @@ impl Reader {
         let mut tips_content = notice;
         let tips = Panel::new(Size::Px(TIPS.x()), Size::Px(TIPS.y()), theme::surface())
             .radius(theme::radius(12))
-            .border(1.0, theme::border())
+            .border(theme::border_width(), theme::border())
             .build(ui, |ui| {
                 tips_content = ui.stack(
                     StackLayout::vertical(Size::Fill, Size::Fill)

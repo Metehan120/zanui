@@ -4,6 +4,50 @@ What changed in each version of ZanUI, newest first. Your library and settings c
 
 [Download the latest version](https://github.com/Metehan120/zanui/releases/latest) · [All features](FEATURES.md)
 
+## ZanUI 2.3 (`0.2.3`)
+
+Mostly about how ZanUI looks and what it does when something goes wrong. You can write your own theme, cancel what takes too long, and errors finally make sense.
+
+### Your own theme
+
+- **Use my own theme**, in **Settings → Advanced**, opens an editor inside ZanUI. You can change the colors, corners, glass, border width and font.
+- It starts with your current look, so you only change what you want. It checks what you type and tells you what is wrong.
+- **Save** or `Ctrl+S` changes the whole app right away. A theme with a mistake isn't saved, so you can't break the one in use.
+- **Save as…** and **Import from…** let you back up a theme or share it.
+- A guide in the editor lists everything you can set. It's also in [THEME.md](THEME.md).
+
+### Errors and loading
+
+- Errors say what happened and what you can do, such as "AniList is having problems right now. Try again in a few minutes." When a whole page fails, **Details** has the exact error for a bug report.
+- **Refresh becomes Cancel** while a page loads, or while a sync or pull runs. What was already on the page stays. Edits that weren't uploaded yet go with the next sync, and a cancelled pull leaves your library as it was.
+- Refreshing a title page also tries again whatever failed on it, such as recommendations. On Home, that goes for the calendar too.
+- Title pages have a new loading screen, with Miso running.
+
+### Calendar
+
+- **My Library** in the airing calendar now loads the month's schedule from AniList, so it finds every anime in your library that airs. It used to show only what was already saved. Your titles are picked out on your device, so this request doesn't tell AniList what is in your library.
+
+### Look
+
+- Cards, dialogs, menus and notifications now share the same colors, corners and borders.
+- Character and studio pages use the same title cards as Home, with scores and the rest.
+- **Colored top bar on Home**, in **Settings → Appearance**, gives the bar the sidebar's color when glass pages are off. It's off by default.
+- **Glass dialogs and menus**, in **Settings → Appearance**, blurs the page behind dialogs, menus and notifications when glass pages are on. **Glass sidebar** does the same for a sidebar that widens under the mouse. Both are off by default, as they take more from the graphics card. **Full glass** turns them and glass pages on or off at once. Your own theme can set how strong the blur is.
+- Enlarged posters, banners and portraits no longer have a dark box around them.
+- The buttons on the **No chapters yet** card are equally wide and line up.
+
+### Library editor
+
+- Progress, volumes read and score have buttons to step them up and down, and the arrow keys work too. A number that is too high goes to the highest one possible.
+
+### Fixes
+
+- The titles on a character's page no longer include adult ones while adult content is off.
+
+### Under the hood
+
+- ZanUI now uses [Yoru](https://github.com/Metehan120/yoru) 0.1.2. Texts that didn't change take less work to draw, open dropdown lists follow their round corners, and on Wayland, touchpad scrolling glides on after you lift your fingers.
+
 ## ZanUI 2.2 (`0.2.2`)
 
 A backend and performance update. Most of it is under the hood: ZanUI loads sooner and waits less. There are also a few new options, mostly in **Settings → Content**.

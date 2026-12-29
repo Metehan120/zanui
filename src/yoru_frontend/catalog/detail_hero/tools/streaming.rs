@@ -12,9 +12,10 @@ use yoru::{
 use zanui::backend::community::{self, StreamingService};
 
 use crate::yoru_frontend::{
-    Context, action,
-    catalog::{detail::links, replace, slot, styled_text_block, wrapped},
+    Context,
+    catalog::{detail::links, replace, slot, styled_text_block},
     controls::Button,
+    failure,
     i18n::tr,
     modal::close_style,
     page,
@@ -80,7 +81,7 @@ fn load(ui: &mut Ui, cx: &Context, results: NodeId, notice: NodeId, footer: Node
         async move {
             tokio::time::timeout(Duration::from_secs(70), community::media_streaming(id))
                 .await
-                .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+                .map_err(|_| tr("anilist_took_too_long").to_owned())?
         },
         move |ui, result| {
             // Nothing to open, so nothing to explain.
@@ -103,9 +104,10 @@ fn load(ui: &mut Ui, cx: &Context, results: NodeId, notice: NodeId, footer: Node
                     });
                 }
                 Err(error) => {
-                    wrapped(ui, &error);
-                    action(ui, tr("retry"), 84.0, move |ui| {
-                        load(ui, &context, results, notice, footer, id)
+                    failure::page(ui, tr("anilist_load_failed"), &error, |ui| {
+                        failure::retry(ui, true, move |ui| {
+                            load(ui, &context, results, notice, footer, id)
+                        })
                     });
                 }
             });
@@ -134,8 +136,8 @@ fn row(ui: &mut Ui, cx: &Context, notice: NodeId, service: StreamingService) {
     let style = theme::raised_button();
     let shell = ui.frame(
         Frame::new(Size::Fill, Size::Px(ROW_HEIGHT), style.background)
-            .border(1.0, theme::border())
-            .radius(theme::radius(12)),
+            .border(theme::border_width(), theme::border())
+            .radius(theme::radius(8)),
     );
     if let Some(mut frame) = ui.frame_mut(shell) {
         frame.cursor = Some(Cursor::Click);
@@ -198,7 +200,7 @@ fn line(text: &str) -> Text {
 fn badge(ui: &mut Ui, name: &str, color: Color) {
     let badge = ui.frame(
         Frame::new(Size::Px(BADGE), Size::Px(BADGE), color)
-            .border(1.0, theme::alpha(theme::foreground(), 36))
+            .border(theme::border_width(), theme::alpha(theme::foreground(), 36))
             .radius(theme::radius(9)),
     );
     let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();

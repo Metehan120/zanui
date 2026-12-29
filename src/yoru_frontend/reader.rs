@@ -78,7 +78,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) ->
 fn toolbar(ui: &mut Ui, content: impl FnOnce(&mut Ui)) -> NodeId {
     Panel::new(Size::Fill, Size::Auto, theme::surface())
         .radius(theme::radius(12))
-        .border(1.0, theme::border())
+        .border(theme::border_width(), theme::border())
         .build(ui, |ui| {
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto)

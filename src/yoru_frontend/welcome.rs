@@ -617,7 +617,7 @@ fn preview(ui: &mut Ui, titles: TitleLanguage) -> NodeId {
     let window = ui.frame(
         Frame::new(Size::Px(width), Size::Px(height), theme::background())
             .radius(theme::radius(14))
-            .border(1.0, theme::border())
+            .border(theme::border_width(), theme::border())
             .clip(true),
     );
     ui.child_of(window, |ui| {
@@ -730,7 +730,7 @@ fn outlined(ui: &mut Ui, at: Vec2, size: Vec2, color: Color, radius: u32) {
         Frame::new(Size::Px(size.x()), Size::Px(size.y()), color)
             .at(at)
             .radius(theme::radius(radius))
-            .border(1.0, theme::border()),
+            .border(theme::border_width(), theme::border()),
     );
 }
 

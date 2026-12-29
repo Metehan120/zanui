@@ -1,3 +1,4 @@
+use crate::yoru_frontend::cancel;
 use crate::yoru_frontend::i18n::tr;
 use std::{
     cell::{Cell, RefCell},
@@ -5,14 +6,14 @@ use std::{
     rc::Rc,
 };
 
-use yoru::{NodeId, Ui, layout::GridLayout, raw_elements::frame::Frame, utils::Size};
+use yoru::{NodeId, Ui, raw_elements::frame::Frame, utils::Size};
 use zanui::backend::cache::SearchPage;
 
 use super::{
-    Context, PageTarget, Update, action, cards, hidden_genres, hide_slot, label, optional_slot,
-    replace, show_slot, wrapped,
+    Context, PageTarget, Update, cards, hidden_genres, hide_slot, label, optional_slot, replace,
+    show_slot,
 };
-use crate::yoru_frontend::{CLEAR, page};
+use crate::yoru_frontend::{CLEAR, failure, page};
 
 pub(super) mod rail;
 
@@ -47,6 +48,7 @@ struct Feed {
 
 struct PagePreview {
     fetched_at: u64,
+    has_next: bool,
     cards: Vec<(usize, NodeId)>,
 }
 
@@ -66,12 +68,7 @@ pub(super) fn mount(
             let rail = Rail::mount(ui, cx, 0.0, DETAIL_GAP, false);
             (rail.context(cx), Surface::Rail(rail))
         } else {
-            let grid = ui.grid(
-                GridLayout::new(Size::Fill, Size::Auto)
-                    .min_cell(cards::min_width())
-                    .gap(cards::GAP),
-                |_| {},
-            );
+            let grid = cards::grid(ui);
             (cx.clone(), Surface::Grid(grid))
         };
         let feed = Feed {
@@ -142,6 +139,7 @@ impl Feed {
                     let cards = feed.append(ui, &data);
                     *feed.preview.borrow_mut() = Some(PagePreview {
                         fetched_at: data.fetched_at,
+                        has_next: data.has_next_page,
                         cards,
                     });
                     feed.summary(ui, data.has_next_page);
@@ -165,12 +163,20 @@ impl Feed {
                 }
                 Update::Finished(Err(error)) => {
                     feed.first_load.set(false);
+                    if cancel::is(&error) {
+                        // What was saved is as good as loaded then.
+                        let saved = feed.preview.borrow_mut().take();
+                        if let Some(saved) = saved {
+                            feed.finish(ui, page, saved.has_next);
+                            return;
+                        }
+                    }
                     if feed.preview.borrow().is_some() {
                         feed.cx.notifications.push_event(
                             ui,
                             crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
                             "AniList",
-                            error.to_string(),
+                            failure::reason(&error),
                         );
                     }
                     feed.failed(ui, page, refresh, &error);
@@ -329,11 +335,13 @@ impl Feed {
             } else {
                 tr("could_not_load_more_titles")
             };
-            wrapped(ui, &format!("{message}: {error}"));
             let feed = self.clone();
-            action(ui, tr("retry"), 84.0, move |ui| {
-                feed.load(ui, page, refresh)
-            });
+            let retry = move |ui: &mut Ui| feed.load(ui, page, refresh);
+            if page == 1 && matches!(self.surface, Surface::Grid(_)) {
+                failure::page(ui, message, error, |ui| failure::retry(ui, true, retry));
+            } else {
+                failure::note(ui, message, error, |ui| failure::retry(ui, false, retry));
+            }
         });
     }
 }

@@ -1,4 +1,5 @@
 use crate::yoru_frontend::i18n::tr;
+use crate::yoru_frontend::{Work, cancel};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -22,10 +23,10 @@ use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
 use super::{
     Context, PageTarget, Route, Update, browser, detail, format_name, home_library, home_picks,
-    kind_name, label, media_id, poster, replace, slot, title, wrapped,
+    kind_name, label, media_id, poster, replace, slot, title,
 };
 use crate::yoru_frontend::{
-    CLEAR, calendar,
+    CLEAR, calendar, failure,
     jumps::{Anchor, Jump, Sections},
     modal, motion, page, rail_width, theme, topbar,
 };
@@ -188,6 +189,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
             let mut spotlight = None;
             let mut activity = None;
             let mut recommendations = None;
+            let mut calendar = None;
             let mut shelves = Vec::new();
             let mut above = None;
             for section in layout.visible() {
@@ -233,7 +235,8 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                     HomeSection::Calendar => {
                         sections.mark(ui, &cx, Jump::AiringCalendar);
                         let anchor = sections.next();
-                        sections.track(mount_calendar(ui, &cx, scroll.root, anchor));
+                        let month = mount_calendar(ui, &cx, scroll.root, anchor);
+                        calendar = Some(sections.track(month));
                     }
                 }
             }
@@ -274,7 +277,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                 .collect::<Vec<_>>();
             cx.refresh_action(
                 ui,
-                move || loading.iter().any(|busy| busy.get()),
+                move || Work::loading(loading.iter().any(|busy| busy.get())),
                 move |ui| {
                     if let Some(reload) = &reload_library {
                         reload(ui);
@@ -284,6 +287,9 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context) {
                     }
                     if let Some(feed) = &own_feed {
                         feed.load(ui, true);
+                    }
+                    if let Some(calendar) = calendar {
+                        failure::retry_all(ui, calendar);
                     }
                 },
             );
@@ -373,11 +379,7 @@ fn load_library(
                     if let Some(node) = activity.map(|(node, _)| node).or(recommendations) {
                         replace(ui, node, |ui| {
                             space(ui, home_library::SPACE_ABOVE);
-                            wrapped(
-                                ui,
-                                &tr("home_library_load_failed")
-                                    .replace("{error}", &error.to_string()),
-                            );
+                            failure::note(ui, tr("home_library_load_failed"), &error, |_| {});
                         });
                     }
                 }
@@ -398,7 +400,7 @@ fn load_library(
 
 /// The calendar loads once it is about to be seen.
 fn mount_calendar(ui: &mut Ui, cx: &Context, scroll: NodeId, anchor: Anchor) -> NodeId {
-    let month = ui.frame(panel(Size::Fill, Size::Px(CALENDAR_HEIGHT), panel_fill(cx)).clip(true));
+    let month = ui.frame(page::card(Size::Fill, Size::Px(CALENDAR_HEIGHT)).clip(true));
     let cx = cx.clipped_to(month);
     let mut mounted = false;
     ui.on_update(month, move |ui, node| {
@@ -447,12 +449,13 @@ impl SpotlightFeed {
                         feed.busy.set(false);
                         match result {
                             Ok(page) => page,
+                            Err(error) if cancel::is(&error) => return,
                             Err(error) => {
                                 feed.spotlight.cx.notifications.push_event(
                                     ui,
                                     crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
                                     "AniList",
-                                    error,
+                                    failure::reason(&error),
                                 );
                                 return;
                             }
@@ -615,23 +618,28 @@ impl Shelf {
                 }
                 Update::Finished(Err(error)) => {
                     shelf.busy.set(false);
-                    shelf.cx.notifications.push_event(
-                        ui,
-                        crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
-                        "AniList",
-                        error.to_string(),
-                    );
+                    let cancelled = cancel::is(&error);
+                    if cancelled && shelf.loaded_at.get().is_some() {
+                        return;
+                    }
+                    if !cancelled {
+                        shelf.cx.notifications.push_event(
+                            ui,
+                            crate::yoru_frontend::notifications::Event::BackgroundMetadataError,
+                            "AniList",
+                            failure::reason(&error),
+                        );
+                    }
                     if shelf.loaded_at.get().is_none() {
                         shelf.rail.viewport.clear(ui);
                         shelf.rail.set_height(ui, 0.0);
                     }
                     replace(ui, shelf.status, |ui| {
-                        wrapped(
-                            ui,
-                            &tr("anilist_unreachable").replace("{error}", &error.to_string()),
-                        );
+                        let what = tr("could_not_load_titles");
                         let shelf = shelf.clone();
-                        super::action(ui, tr("try_again"), 92.0, move |ui| shelf.load(ui, refresh));
+                        failure::note(ui, what, &error, |ui| {
+                            failure::retry(ui, false, move |ui| shelf.load(ui, refresh))
+                        });
                     });
                 }
             },
@@ -686,13 +694,10 @@ impl Shelf {
                 Update::Finished(Err(error)) => {
                     shelf.busy.set(false);
                     replace(ui, shelf.status, |ui| {
-                        wrapped(
-                            ui,
-                            &format!("{}: {error}", tr("could_not_load_more_titles")),
-                        );
+                        let what = tr("could_not_load_more_titles");
                         let shelf = shelf.clone();
-                        super::action(ui, tr("try_again"), 92.0, move |ui| {
-                            shelf.load_more(ui, page)
+                        failure::note(ui, what, &error, |ui| {
+                            failure::retry(ui, false, move |ui| shelf.load_more(ui, page))
                         });
                     });
                 }
@@ -924,7 +929,7 @@ impl Spotlight {
         media: MediaKind,
         background: Option<(Context, NodeId)>,
     ) -> Self {
-        let root = ui.frame(spotlight_panel(cx));
+        let root = ui.frame(page::card(Size::Fill, Size::Auto).clip(true));
         let view = Self {
             cx: cx.clone(),
             root,
@@ -1161,7 +1166,7 @@ impl Spotlight {
         }
         // Yoru does not expose subtree opacity. Use a passive wash that dissolves
         // over the entering content and leaves the carousel controls stationary.
-        let fade = panel_fill(&self.cx);
+        let fade = theme::card_fill();
         let mut overlay = None;
         ui.child_of(node, |ui| {
             let mut frame = Frame::new(Size::Fill, Size::Fill, theme::alpha(fade, 156));
@@ -1281,7 +1286,7 @@ fn spotlight_copy(ui: &mut Ui, cx: &Context, page: &AnimePage, media: MediaKind)
                         theme::alpha(theme::gold(), 28),
                     )
                     .radius(theme::radius(6))
-                    .border(1.0, theme::alpha(theme::gold(), 65)),
+                    .border(theme::border_width(), theme::alpha(theme::gold(), 65)),
                 );
                 ui.child_of(badge, |ui| {
                     theme::text(&format!("{:.1} / 10", score as f32 / 10.0))
@@ -1371,38 +1376,12 @@ pub(super) fn section_title(ui: &mut Ui, text: &str, width: Size) {
     page::section(ui, text, width);
 }
 
-fn spotlight_panel(cx: &Context) -> Frame {
-    let glass = cx.settings.borrow().glass_home_page;
-    panel(Size::Fill, Size::Auto, panel_fill(cx))
-        .radius(theme::radius(if glass { 12 } else { 16 }))
-        .border(1.0, theme::border())
-        .clip(true)
-}
-
 pub(super) fn eyebrow(ui: &mut Ui, text: &str) {
     theme::text(text)
         .font_size(10.0)
         .color(theme::accent())
         .selectable(false)
         .build(ui);
-}
-
-pub(super) fn panel_fill(cx: &Context) -> Color {
-    let glass = cx.settings.borrow().glass_home_page;
-    theme::alpha(
-        if glass {
-            theme::rail()
-        } else {
-            theme::surface()
-        },
-        if glass { 170 } else { 190 },
-    )
-}
-
-pub(super) fn panel(width: Size, height: Size, fill: Color) -> Frame {
-    Frame::new(width, height, fill)
-        .radius(theme::radius(12))
-        .border(1.0, theme::border())
 }
 
 pub(super) fn space(ui: &mut Ui, height: f32) -> NodeId {

@@ -4,13 +4,16 @@ use yoru::{
     Ui,
     layout::{Align, Justify, Padding, StackLayout},
     raw_elements::frame::Frame,
-    utils::{Icon, Size, TextAlign},
+    utils::{Font, Icon, Size, TextAlign},
     widgets::Panel,
 };
 use zanui::backend::local_manga::SourceKind;
 
 use super::{Active, CLEAR, Placeholder, Reader, Request, State, provider_preferences, theme, tr};
-use crate::yoru_frontend::controls::detail_action;
+use crate::yoru_frontend::{
+    controls::{ButtonHandle, detail_action},
+    modal,
+};
 
 const TEXT_WIDTH: f32 = 460.0;
 
@@ -195,7 +198,7 @@ impl Reader {
             // The words must stay readable on a backdrop that is not the theme's.
             Panel::new(Size::Auto, Size::Auto, theme::surface())
                 .radius(theme::radius(12))
-                .border(1.0, theme::border())
+                .border(theme::border_width(), theme::border())
                 .build(ui, |ui| {
                     ui.stack(
                         StackLayout::vertical(Size::Auto, Size::Auto)
@@ -209,21 +212,21 @@ impl Reader {
     }
 
     fn link_buttons(&self, ui: &mut Ui, chapter: u32, card: Card) {
-        self.card_button(
+        self.even_button(
             ui,
             tr("discover_chapters"),
             Icon::Search,
             card == Card::Empty,
             Self::pick_discovery,
         );
-        self.card_button(
+        self.even_button(
             ui,
             tr("reader_link_folder"),
             Icon::FolderOpen,
             card != Card::Empty,
             move |r, ui| r.link_chapter(ui, chapter, SourceKind::Folder),
         );
-        self.card_button(
+        self.even_button(
             ui,
             tr("reader_link_archive"),
             Icon::FileText,
@@ -244,7 +247,7 @@ impl Reader {
         };
         match card {
             Card::PickOnline => {
-                self.card_button(
+                self.even_button(
                     ui,
                     tr("read_online_manga"),
                     Icon::Globe,
@@ -253,11 +256,11 @@ impl Reader {
                 );
             }
             Card::PageFailed => {
-                self.card_button(ui, tr("retry"), Icon::RotateCcw, true, Self::retry);
+                self.even_button(ui, tr("retry"), Icon::RotateCcw, true, Self::retry);
             }
             Card::Moved { .. } => {
-                self.card_button(ui, tr("retry"), Icon::RotateCcw, false, Self::retry);
-                self.card_button(
+                self.even_button(ui, tr("retry"), Icon::RotateCcw, false, Self::retry);
+                self.even_button(
                     ui,
                     tr("reader_remove_link"),
                     Icon::Unlink,
@@ -271,12 +274,12 @@ impl Reader {
             }
             | Card::End { chapter } => {
                 let title = tr("reader_back_to_chapter").replace("{chapter}", &chapter.to_string());
-                self.card_button(ui, &title, Icon::ArrowLeft, false, |r, ui| {
+                self.even_button(ui, &title, Icon::ArrowLeft, false, |r, ui| {
                     r.step(ui, false);
                 });
             }
             Card::Unlinked { behind: None, .. } if linked => {
-                self.card_button(
+                self.even_button(
                     ui,
                     tr("select_chapter"),
                     Icon::List,
@@ -291,7 +294,7 @@ impl Reader {
             Card::Empty | Card::Unlinked { .. } | Card::Moved { .. }
         );
         if links && !manual {
-            self.card_button(
+            self.even_button(
                 ui,
                 tr("read_online_manga"),
                 Icon::Globe,
@@ -309,8 +312,49 @@ impl Reader {
         emphasis: bool,
         f: impl Fn(&Self, &mut Ui) + 'static,
     ) {
-        let r = self.clone();
         let button = detail_action(ui, title, icon, emphasis, true);
+        self.on_card_button(ui, button, f);
+    }
+
+    /// As wide as the others on the card, so that a row of three has one in the middle.
+    fn even_button(
+        &self,
+        ui: &mut Ui,
+        title: &str,
+        icon: Icon,
+        emphasis: bool,
+        f: impl Fn(&Self, &mut Ui) + 'static,
+    ) {
+        let button = detail_action(ui, title, icon, emphasis, true);
+        let titles = [
+            title,
+            tr("discover_chapters"),
+            tr("reader_link_folder"),
+            tr("reader_link_archive"),
+            tr("read_online_manga"),
+        ];
+        let width = titles
+            .into_iter()
+            .filter_map(|title| ui.text_width(title, 13.0, Font::Default))
+            .fold(0.0, f32::max)
+            .ceil()
+            + 52.0;
+        let style = if emphasis {
+            modal::primary_style()
+        } else {
+            theme::glass_button()
+        };
+        button.set_size(ui, width, theme::ACTION_HEIGHT, style);
+        self.on_card_button(ui, button, f);
+    }
+
+    fn on_card_button(
+        &self,
+        ui: &mut Ui,
+        button: ButtonHandle,
+        f: impl Fn(&Self, &mut Ui) + 'static,
+    ) {
+        let r = self.clone();
         let root = button.root;
         button.set_on_click(ui, move |ui| {
             r.0.borrow_mut().anchor = Some(root);

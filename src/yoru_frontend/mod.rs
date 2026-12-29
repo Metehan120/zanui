@@ -4,10 +4,12 @@ mod app_icon;
 mod artwork;
 mod artwork_accent;
 mod calendar;
+mod cancel;
 mod catalog;
 mod chrome;
 mod controls;
 mod drag_scroll;
+mod failure;
 mod fonts;
 mod i18n;
 mod jumps;
@@ -27,6 +29,7 @@ mod sidebar;
 mod skeleton;
 mod switcher;
 mod theme;
+mod theme_file;
 mod topbar;
 mod updates;
 mod welcome;
@@ -131,15 +134,41 @@ struct Context {
     clips: Vec<NodeId>,
 }
 
+/// What a page is doing, for its Refresh button.
+#[derive(Clone, Copy)]
+enum Work {
+    Idle,
+    /// Too short to cancel, or not safe to.
+    Busy,
+    Cancellable(&'static cancel::Cancel),
+}
+
+impl Work {
+    /// For a page that only waits for AniList.
+    fn loading(loading: bool) -> Self {
+        if loading {
+            Self::Cancellable(&cancel::PAGE)
+        } else {
+            Self::Idle
+        }
+    }
+}
+
 struct Refresh {
-    busy: Box<dyn Fn() -> bool>,
+    work: Box<dyn Fn() -> Work>,
     callback: RefCell<Box<dyn FnMut(&mut Ui)>>,
 }
 
 impl Refresh {
     fn invoke(&self, ui: &mut Ui) {
-        if !(self.busy)() {
+        if matches!((self.work)(), Work::Idle) {
             self.callback.borrow_mut()(ui);
+        }
+    }
+
+    fn cancel(&self) {
+        if let Work::Cancellable(cancel) = (self.work)() {
+            cancel.stop();
         }
     }
 }
@@ -303,12 +332,12 @@ impl Context {
     fn refresh_action(
         &self,
         ui: &mut Ui,
-        busy: impl Fn() -> bool + 'static,
+        work: impl Fn() -> Work + 'static,
         callback: impl FnMut(&mut Ui) + 'static,
     ) {
         let mut nav = self.navigation.borrow_mut();
         let refresh: Rc<Refresh> = Rc::new(Refresh {
-            busy: Box::new(busy),
+            work: Box::new(work),
             callback: RefCell::new(Box::new(callback)),
         });
         nav.refresh = Some(Rc::downgrade(&refresh));
@@ -593,6 +622,11 @@ fn setup(
 ) {
     theme::set_system_light(system_light.load(Ordering::Relaxed));
     theme::apply(theme::resolve(&settings, theme::system_light()));
+    theme::set_corners(settings.look.corners);
+    theme::set_floating_glass(&settings);
+    let (look, wake) = (&settings.look, waker.clone());
+    theme_file::start(&runtime, wake, look.theme_file, &look.font);
+    theme::apply(theme::resolve(&settings, theme::system_light()));
     ui.set_scroll_bar_color(theme::scroll_bar());
     apply_interface_scale(ui, settings.interface_scale);
     ui.load_font(include_bytes!("../../font/ZanUIFallback-Regular.otf").to_vec());
@@ -743,12 +777,22 @@ fn setup(
                     return;
                 }
                 let settings = theme_context.settings.borrow();
-                let palette_changed = theme::apply(theme::resolve(&settings, is_light));
+                let (file_changed, file_error) =
+                    theme_file::follow(settings.look.theme_file, &settings.look.font);
+                let palette_changed =
+                    theme::apply(theme::resolve(&settings, is_light)) | file_changed;
+                // What it changes looks it up each time it opens.
+                theme::set_floating_glass(&settings);
                 let language_changed = i18n::apply(settings.ui_language);
                 let control_surface_changed =
                     theme::set_glass_controls(control_glass(route, &settings));
                 let look_changed = apply_look(ui, &settings.look);
                 drop(settings);
+                if let Some(error) = file_error {
+                    let kind = notifications::Kind::Problem;
+                    let notifications = &theme_context.notifications;
+                    notifications.push_as(ui, kind, theme_file::NAME, error);
+                }
                 let page_changed = theme::set_page_accent(theme_context.page_accent(route));
                 if !palette_changed
                     && !language_changed
@@ -800,8 +844,9 @@ fn apply_look(ui: &mut Ui, look: &Look) -> bool {
         static APPLIED: RefCell<Look> = RefCell::default();
     }
     APPLIED.with_borrow_mut(|applied| {
-        if applied.font != look.font {
-            ui.set_default_font(fonts::family(&look.font));
+        let font = theme::font().unwrap_or_else(|| look.font.clone());
+        if applied.font != font {
+            ui.set_default_font(fonts::family(&font));
         } else if applied.corners == look.corners
             && applied.poster_size == look.poster_size
             && applied.sidebar == look.sidebar
@@ -812,7 +857,10 @@ fn apply_look(ui: &mut Ui, look: &Look) -> bool {
         theme::set_corners(look.corners);
         catalog::set_poster_size(look.poster_size);
         sidebar::set_mode(look.sidebar);
-        *applied = look.clone();
+        *applied = Look {
+            font,
+            ..look.clone()
+        };
         true
     })
 }

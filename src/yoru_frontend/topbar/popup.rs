@@ -15,7 +15,7 @@ use yoru::{
 
 use super::suggest::{Draft, Lookup, Source};
 use super::{Button, Context, Route, muted, theme};
-use crate::yoru_frontend::{CLEAR, catalog::browser, modal};
+use crate::yoru_frontend::{CLEAR, catalog::browser, page};
 
 #[derive(Clone, Default)]
 pub(super) struct Popup(Rc<RefCell<State>>);
@@ -232,16 +232,8 @@ impl Popup {
         state.remove_panel(ui);
         let mut panel = None;
         ui.child_of(root, |ui| {
-            let mut frame = Frame::new(Size::Px(width), Size::Auto, modal::opaque_surface())
-                .at(position)
-                .radius(theme::radius(10))
-                .border(1.0, theme::border())
-                .shadow(
-                    Vec2::new(0.0, 6.0),
-                    20.0,
-                    yoru::utils::Color::rgba(0, 0, 0, 48),
-                )
-                .block_input(true);
+            let mut frame =
+                page::floating(theme::Floating::Menu, Size::Px(width), Size::Auto).at(position);
             // Above page content, below modal dialogs and the native dropdown.
             frame.geometry.layer = 90;
             let node = ui.frame(frame);

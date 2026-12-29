@@ -6,13 +6,13 @@ use yoru::{
     NodeId, Ui,
     layout::StackLayout,
     utils::{Area, Size},
-    widgets::{TextInputHandle, TextInputStyle},
+    widgets::{NumberInput, NumberInputHandle, TextInputHandle, TextInputStyle},
 };
 use zanui::backend::library::{Entry, Library, ListStatus};
 
 use super::{
-    Shelf, check_current, edit_entry, entry_title, optional_total, progress_unit, progress_value,
-    reaches_total, total_text,
+    Shelf, check_current, edit_entry, entry_title, optional_total, progress_limit, progress_unit,
+    progress_value, reaches_total, total_text,
 };
 use crate::yoru_frontend::{
     Context, accent,
@@ -93,20 +93,24 @@ impl Editor {
             .build(ui);
             dialog.track_dropdown(&status);
             let status = Rc::new(status);
-            let progress = field(
+            // The totals of a manual title can still be typed, so those are checked when applying.
+            let limit = |total: Option<u32>| {
+                progress_limit(total.filter(|&total| total > 0 && !manual)) as f64
+            };
+            let progress = number_field(
                 ui,
-                width,
                 &tr("editor_progress_in").replace("{unit}", progress_unit(entry)),
-                &entry.progress.to_string(),
-                false,
+                NumberInput::new(width)
+                    .range(0.0, limit(entry.progress_total()))
+                    .value(entry.progress as f64),
             );
             let volume = manga.then(|| {
-                field(
+                number_field(
                     ui,
-                    width,
                     tr("volumes_read"),
-                    &entry.volume_progress.to_string(),
-                    false,
+                    NumberInput::new(width)
+                        .range(0.0, limit(entry.volumes))
+                        .value(entry.volume_progress as f64),
                 )
             });
             let completed = ListStatus::ALL
@@ -124,33 +128,35 @@ impl Editor {
                     return;
                 }
                 if let Some(max) = known_total(total_field.as_ref(), progress_total) {
-                    progress_field.set_text(ui, &max.to_string());
+                    progress_field.set_value(ui, max as f64);
                 }
                 if let Some(field) = &volume_field
                     && let Some(max) = known_total(volumes_field.as_ref(), volume_total)
                 {
-                    field.set_text(ui, &max.to_string());
+                    field.set_value(ui, max as f64);
                 }
             });
             // The dropdown owns a callback with the progress handle; don't retain it back.
             let dropdown = Rc::downgrade(&status);
             let total_field = total.clone();
-            progress.set_on_change(move |ui, text| {
+            progress.set_on_change(move |ui, value| {
                 let total = known_total(total_field.as_ref(), progress_total);
-                if let Ok(value) = progress_value(text, total, tr("progress"))
-                    && reaches_total(total, value)
+                if reaches_total(total, value as u32)
                     && let Some(status) = dropdown.upgrade()
                 {
                     status.set_selected(ui, Some(completed));
                 }
             });
-            let score = field(
+            let score = number_field(
                 ui,
-                width,
                 tr("editor_rating"),
-                &entry.score.to_string(),
-                false,
+                NumberInput::new(width)
+                    .range(0.0, 10.0)
+                    .step(0.5)
+                    .decimals(1)
+                    .value(entry.score as f64),
             );
+            let initial_score = score.value();
             let notes = field(ui, width, tr("notes"), &entry.notes, true);
             // Only replace original text if its displayed value was actually edited.
             let initial_notes = notes.text();
@@ -205,24 +211,21 @@ impl Editor {
                                 }
                                 edited.status = ListStatus::ALL[status.selected().unwrap_or(0)];
                                 edited.progress = progress_value(
-                                    &progress.text(),
+                                    progress.value() as u32,
                                     edited.progress_total(),
                                     tr("progress"),
                                 )?;
                                 if let Some(volume) = &volume {
                                     edited.volume_progress = progress_value(
-                                        &volume.text(),
+                                        volume.value() as u32,
                                         edited.volumes,
                                         tr("editor_volume_progress"),
                                     )?;
                                 }
-                                edited.score = score
-                                    .text()
-                                    .trim()
-                                    .parse::<f32>()
-                                    .ok()
-                                    .filter(|s| (0.0..=10.0).contains(s))
-                                    .ok_or(tr("editor_score_range"))?;
+                                // Only what was changed, as the field rounds what it shows.
+                                if score.value() != initial_score {
+                                    edited.score = score.value() as f32;
+                                }
                                 let notes = notes.text();
                                 if notes != initial_notes {
                                     edited.notes = notes;
@@ -378,6 +381,22 @@ fn field(ui: &mut Ui, width: f32, name: &str, value: &str, multiline: bool) -> T
                 .build(ui);
             input.set_text(ui, value);
             field = Some(input);
+        },
+    );
+    field.expect("editor field is mounted")
+}
+
+fn number_field(ui: &mut Ui, name: &str, input: NumberInput) -> NumberInputHandle {
+    let mut field = None;
+    ui.stack(
+        StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
+        |ui| {
+            caption(ui, name);
+            let style = TextInputStyle {
+                height: 35.0,
+                ..theme::input_style()
+            };
+            field = Some(input.style(style).build(ui));
         },
     );
     field.expect("editor field is mounted")

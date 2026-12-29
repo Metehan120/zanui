@@ -15,7 +15,7 @@ use yoru::{
 };
 use zanui::backend::settings::MotionPreference;
 
-use super::{modal, theme};
+use super::theme;
 
 thread_local! {
     static REDUCED: Cell<bool> = const { Cell::new(false) };
@@ -144,7 +144,7 @@ pub(super) fn warn_when_off(ui: &mut Ui, switch: &ToggleHandle) {
     switch.set_style(
         ui,
         ToggleStyle {
-            off: modal::DANGER,
+            off: theme::danger(),
             ..switch_style()
         },
     );

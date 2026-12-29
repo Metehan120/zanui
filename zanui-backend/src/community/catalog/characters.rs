@@ -2,15 +2,18 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use anilist_moe::AniListClient;
+use anilist_moe::{AniListClient, objects::media::Media};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    cache::{MediaKind, storage::Storage},
+    cache::{
+        AnimePage,
+        storage::{Storage, now},
+    },
     community::{
-        Character, CharacterMedia, CharacterPage,
-        graphql::{Image, PaginationBudget, RemoteMedia, decode, next_page, valid_id},
+        Character, CharacterPage,
+        graphql::{Image, PaginationBudget, decode, next_page, valid_id},
     },
     rate_limit,
     timing::{self, Category},
@@ -37,9 +40,18 @@ query CommunityCharacter($id: Int!, $page: Int!) {
         media(page: $page, perPage: 50, sort: [POPULARITY_DESC, ID]) {
             pageInfo { hasNextPage }
             nodes {
-                id type episodes chapters volumes
+                id idMal type siteUrl
                 title { userPreferred romaji english native }
                 coverImage { extraLarge large medium }
+                bannerImage description genres synonyms
+                format status season seasonYear episodes duration chapters volumes
+                averageScore meanScore popularity favourites isAdult updatedAt source
+                startDate { year month day }
+                endDate { year month day }
+                nextAiringEpisode { episode airingAt }
+                studios {
+                    edges { isMain node { id name isAnimationStudio } }
+                }
             }
         }
     }
@@ -160,7 +172,7 @@ async fn character_with_mode(
         let (mut character, has_next) = public_query_mode(
             client,
             storage.clone(),
-            "character-media:v2",
+            "character-media:v3",
             CHARACTER_QUERY,
             json!({"id": id, "page": page}),
             move |data| parse_character(data, id),
@@ -437,7 +449,7 @@ async fn cached_character_with(
     loop {
         let (mut character, has_next) = cached_public_query::<(Character, bool)>(
             storage.clone(),
-            "character-media:v2",
+            "character-media:v3",
             json!({"id": id, "page": page}),
         )
         .await?;
@@ -501,25 +513,12 @@ fn parse_character(data: &Value, expected_id: u32) -> Result<(Character, bool), 
         .take()
         .ok_or("AniList returned no character media connection")?;
     let mut character = remote.into_character()?;
+    let fetched_at = now();
     for node in media.nodes.into_iter().flatten() {
         valid_id(node.id, "media ID")?;
-        let title = node.title.unwrap_or_default();
-        character.media.push(CharacterMedia {
-            id: node.id,
-            media_type: node.media_type.and_then(|kind| match kind {
-                anilist_moe::enums::media::MediaType::Anime => Some(MediaKind::Anime),
-                anilist_moe::enums::media::MediaType::Manga => Some(MediaKind::Manga),
-                _ => None,
-            }),
-            episodes: node.episodes.filter(|total| *total > 0),
-            chapters: node.chapters.filter(|total| *total > 0),
-            volumes: node.volumes.filter(|total| *total > 0),
-            title: title.text(),
-            title_english: title.english,
-            title_romaji: title.romaji,
-            title_native: title.native,
-            image: node.cover_image.unwrap_or_default().url(),
-        });
+        let mut page = AnimePage::from(node);
+        page.fetched_at = fetched_at;
+        character.media.push(page);
     }
     Ok((character, media.page_info.has_next_page))
 }
@@ -555,7 +554,7 @@ struct RemoteCharacter {
     blood_type: Option<String>,
     favourites: Option<u32>,
     site_url: Option<String>,
-    media: Option<Connection<RemoteMedia>>,
+    media: Option<Connection<Media>>,
 }
 
 impl RemoteCharacter {
@@ -578,5 +577,36 @@ impl RemoteCharacter {
             site_url: self.site_url.unwrap_or_default(),
             media: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_of_a_character_come_with_what_a_card_shows() {
+        let data = json!({"Character": {
+            "id": 40, "name": {"full": "Luffy", "native": null}, "image": null,
+            "description": null, "gender": null, "age": null, "bloodType": null,
+            "favourites": 1, "siteUrl": null,
+            "media": {"pageInfo": {"hasNextPage": true}, "nodes": [null, {
+                "id": 21, "type": "ANIME", "title": {"userPreferred": "ONE PIECE"},
+                "format": "TV", "seasonYear": 1999, "averageScore": 87, "isAdult": false
+            }]}
+        }});
+        let (character, more) = parse_character(&data, 40).unwrap();
+        assert!(more);
+        let [page] = &character.media[..] else {
+            panic!("one title expected");
+        };
+        assert_eq!((page.id, page.title.as_str()), (21, "ONE PIECE"));
+        assert_eq!(
+            (page.average_score, page.season_year),
+            (Some(87), Some(1999))
+        );
+        assert_eq!(page.is_adult, Some(false));
+        assert!(page.fetched_at > 0);
+        assert!(parse_character(&data, 41).is_err());
     }
 }

@@ -17,12 +17,12 @@ use zanui::backend::{
 
 use super::{
     Context, Route, Update, cache_then_parts,
-    home::{eyebrow, open_on_click, panel, panel_fill},
+    home::{eyebrow, open_on_click},
     home_library::{self, Metadata, active, cover, entry_title, latest, valid},
     label, poster, replace, slot,
 };
 use crate::yoru_frontend::{
-    CLEAR,
+    CLEAR, failure,
     i18n::{fill as fill_template, tr},
     page, theme,
     workspace::{completed, submit_library},
@@ -66,8 +66,9 @@ pub(in crate::yoru_frontend) fn mount(
         let library = match result {
             Ok(library) => library,
             Err(error) => {
-                let error = tr("home_library_load_failed").replace("{error}", &error);
-                return replace(ui, root, |ui| super::wrapped(ui, &error));
+                return replace(ui, root, |ui| {
+                    failure::note(ui, tr("home_library_load_failed"), &error, |_| {})
+                });
             }
         };
         let anime: Vec<_> = library
@@ -378,7 +379,7 @@ fn queue_card(ui: &mut Ui, view: &View, state: &State, entry: &Entry, reason: Re
         ),
         Reason::Backlog => (tr("home_tag_backlog"), tr("home_backlog_hint").into()),
     };
-    let card = ui.frame(panel(Size::Fill, Size::Px(160.0), panel_fill(cx)).clip(true));
+    let card = ui.frame(page::card(Size::Fill, Size::Px(160.0)).clip(true));
     if !matches!(reason, Reason::Release(_)) {
         open_on_click(ui, card, cx, entry.media_id);
     }

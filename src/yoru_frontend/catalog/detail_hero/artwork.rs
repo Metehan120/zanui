@@ -3,12 +3,15 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use yoru::{
     NodeId, Ui,
-    utils::{Fit, Size},
+    layout::{Align, StackLayout},
+    utils::{Size, Vec2},
 };
 use zanui::backend::cache::{
     AnimePage,
     image::{IMAGE_CACHE, ImageCache},
 };
+
+use crate::yoru_frontend::CLEAR;
 
 use super::super::{Context, action, detail::links::context_anchor, replace, row, slot, wrapped};
 
@@ -149,16 +152,29 @@ impl Kind {
                 }
                 Self::Banner => (dialog.field_width / 4.75).min(height - 150.0).max(1.0),
             };
-            let art = context.artwork(ui, url, dialog.field_width, art_height);
-            if let Some(mut frame) = ui.frame_mut(art) {
-                frame.geometry.width = Size::Fill;
-            }
+            let mut art = None;
+            let middle = StackLayout::vertical(Size::Fill, Size::Auto).align(Align::Center);
+            let middle = ui.stack(middle, |ui| {
+                art = Some(context.artwork(ui, url, dialog.field_width, art_height));
+            });
+            let art = art.expect("artwork is mounted");
+            // Once it is there, the frame is as large as the picture, so nothing shows around it.
             ui.on_update(art, move |ui, art| {
-                if let Some(mut frame) = ui.frame_mut(art)
-                    && let Some(texture) = &mut frame.texture
-                    && texture.fit != Fit::Contain
+                let room = ui.area(middle).map_or(0.0, |area| area.size.x());
+                let Some(mut frame) = ui.frame_mut(art) else {
+                    return;
+                };
+                let Some(picture) = frame.texture.as_ref().map(|texture| texture.size) else {
+                    return;
+                };
+                let [width, height] = fitted(picture, Vec2::new(room, art_height));
+                if room > 0.0
+                    && (frame.geometry.width != Size::Px(width)
+                        || frame.geometry.height != Size::Px(height))
                 {
-                    texture.fit = Fit::Contain;
+                    frame.geometry.set_px(width, height);
+                    // The picture can be see-through itself.
+                    frame.style.color = CLEAR;
                 }
             });
         });
@@ -166,6 +182,12 @@ impl Kind {
             save_button(ui, cx, &dialog, url, filename)
         });
     }
+}
+
+/// The largest size for `picture` in `room` that keeps its proportions.
+fn fitted(picture: Vec2, room: Vec2) -> [f32; 2] {
+    let scale = (room.x() / picture.x()).min(room.y() / picture.y());
+    [picture.x() * scale, picture.y() * scale].map(f32::round)
 }
 
 fn save_button(
@@ -317,6 +339,14 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use zanui::backend::cache::storage::Storage;
+
+    #[test]
+    fn a_picture_fills_the_room_in_one_direction_only() {
+        let room = Vec2::new(400.0, 600.0);
+        assert_eq!(fitted(Vec2::new(200.0, 300.0), room), [400.0, 600.0]);
+        assert_eq!(fitted(Vec2::new(200.0, 400.0), room), [300.0, 600.0]);
+        assert_eq!(fitted(Vec2::new(1900.0, 400.0), room), [400.0, 84.0]);
+    }
 
     #[tokio::test]
     async fn export_uses_original_cached_bytes_without_rewriting_the_image() {

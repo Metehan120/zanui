@@ -79,7 +79,7 @@ impl Reader {
         let mut count = full;
         let rail = Panel::new(Size::Px(RAIL), Size::Fill, theme::surface())
             .radius(theme::radius(12))
-            .border(1.0, theme::border())
+            .border(theme::border_width(), theme::border())
             .build(ui, |ui| {
                 ui.stack(
                     StackLayout::vertical(Size::Fill, Size::Fill)
@@ -105,7 +105,7 @@ impl Reader {
         let mut body = None;
         let panel = Panel::new(Size::Px(WIDTH), Size::Fill, theme::surface())
             .radius(theme::radius(12))
-            .border(1.0, theme::border())
+            .border(theme::border_width(), theme::border())
             .build(ui, |ui| {
                 ui.stack(
                     StackLayout::vertical(Size::Fill, Size::Fill)

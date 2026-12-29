@@ -1,3 +1,4 @@
+use crate::yoru_frontend::cancel;
 use crate::yoru_frontend::i18n::tr;
 use crate::yoru_frontend::theme;
 use std::{future::Future, time::Duration};
@@ -22,7 +23,10 @@ use super::{
 
 pub(super) mod browser;
 mod cards;
-pub(super) use cards::{refresh_library_marks, set_poster_size};
+pub(super) use cards::{
+    grid as poster_grid, grid_placeholders as poster_placeholders, in_grid as posters,
+    refresh_library_marks, set_poster_size,
+};
 mod detail;
 mod detail_hero;
 mod feed;
@@ -88,7 +92,7 @@ fn show_slot(ui: &mut Ui, id: NodeId, content: impl FnOnce(&mut Ui)) {
     replace(ui, id, content);
 }
 
-fn replace(ui: &mut Ui, id: NodeId, content: impl FnOnce(&mut Ui)) {
+pub(super) fn replace(ui: &mut Ui, id: NodeId, content: impl FnOnce(&mut Ui)) {
     if ui.clear_children(id) {
         ui.child_of(id, content);
     }
@@ -202,6 +206,7 @@ fn cache_then_parts<T, F>(
     F: Future<Output = Result<T, String>> + Send + 'static,
 {
     let context = cx.clone();
+    let mut stop = cancel::PAGE.listen();
     cx.task(ui, scope, cached, move |ui, preview| {
         if let Some(preview) = preview {
             apply(ui, Update::Preview(preview));
@@ -209,9 +214,12 @@ fn cache_then_parts<T, F>(
         let fetch = move |parts| {
             let fetch = fetch(parts);
             async move {
-                tokio::time::timeout(Duration::from_secs(40), fetch)
-                    .await
-                    .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+                stop.guard(async {
+                    tokio::time::timeout(Duration::from_secs(40), fetch)
+                        .await
+                        .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+                })
+                .await
             }
         };
         parts::load(ui, &context, scope, fetch, apply);
@@ -228,6 +236,7 @@ fn load_with_preview<T: Send + 'static>(
     mut apply: impl FnMut(&mut Ui, Update<T>) + 'static,
 ) {
     let context = cx.clone();
+    let mut stop = cancel::PAGE.listen();
     cx.task(ui, scope, cached, move |ui, preview| {
         if let Some(preview) = preview {
             if is_final(&preview) {
@@ -240,9 +249,12 @@ fn load_with_preview<T: Send + 'static>(
             ui,
             scope,
             async move {
-                tokio::time::timeout(Duration::from_secs(40), fetch)
-                    .await
-                    .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+                stop.guard(async {
+                    tokio::time::timeout(Duration::from_secs(40), fetch)
+                        .await
+                        .unwrap_or_else(|_| Err(tr("anilist_took_too_long").into()))
+                })
+                .await
             },
             move |ui, result| apply(ui, Update::Finished(result)),
         );

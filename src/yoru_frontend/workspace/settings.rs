@@ -41,6 +41,7 @@ use zanui::backend::{
 mod cache;
 mod keyboard;
 mod providers;
+mod theme_editor;
 
 /// The categories, in a list beside the page.
 const NAV_WIDTH: f32 = 188.0;
@@ -600,13 +601,22 @@ fn mount_panes(
                     });
                     all_credits.set_on_change(move |ui, on| by_library.show(ui, !on));
                     divider(ui);
+                    let full_glass = switch_row(
+                        ui,
+                        tr("full_glass"),
+                        tr("full_glass_hint"),
+                        initial.glass_home_page
+                            && initial.look.glass_dialogs
+                            && initial.look.glass_sidebar,
+                    );
+                    divider(ui);
                     let glass = switch_row(
                         ui,
                         tr("glass_pages"),
                         tr("use_translucent_surfaces_on_pages_instead_of"),
                         initial.glass_home_page,
                     );
-                    let (details, (spotlight, tint)) =
+                    let (details, (spotlight, tint, glass_dialogs, glass_sidebar)) =
                         Dependent::mount(ui, initial.glass_home_page, |ui| {
                             divider(ui);
                             let spotlight = switch_row(
@@ -622,20 +632,59 @@ fn mount_panes(
                                 tr("tint_the_glass_background_with_the_current"),
                                 initial.show_glass_background_accent_tint,
                             );
-                            (spotlight, tint)
+                            divider(ui);
+                            let dialogs = switch_row(
+                                ui,
+                                tr("glass_dialogs"),
+                                tr("glass_dialogs_hint"),
+                                initial.look.glass_dialogs,
+                            );
+                            divider(ui);
+                            let sidebar = switch_row(
+                                ui,
+                                tr("glass_sidebar"),
+                                tr("glass_sidebar_hint"),
+                                initial.look.glass_sidebar,
+                            );
+                            (spotlight, tint, dialogs, sidebar)
                         });
-                    let (solid, fades) = Dependent::mount(ui, !initial.glass_home_page, |ui| {
-                        divider(ui);
-                        switch_row(
-                            ui,
-                            tr("shelf_fades"),
-                            tr("shelf_fades_hint"),
-                            initial.look.shelf_fades,
-                        )
-                    });
+                    let (solid, (fades, solid_bar)) =
+                        Dependent::mount(ui, !initial.glass_home_page, |ui| {
+                            divider(ui);
+                            let fades = switch_row(
+                                ui,
+                                tr("shelf_fades"),
+                                tr("shelf_fades_hint"),
+                                initial.look.shelf_fades,
+                            );
+                            divider(ui);
+                            let bar = switch_row(
+                                ui,
+                                tr("solid_top_bar"),
+                                tr("solid_top_bar_hint"),
+                                initial.look.solid_top_bar,
+                            );
+                            (fades, bar)
+                        });
                     glass.set_on_change(move |ui, on| {
                         details.show(ui, on);
                         solid.show(ui, !on);
+                    });
+                    let every = [glass.clone(), glass_dialogs.clone(), glass_sidebar.clone()];
+                    let all = every.clone();
+                    full_glass.set_on_change(move |ui, on| {
+                        for switch in &all {
+                            switch.set_on(ui, on);
+                        }
+                        details.show(ui, on);
+                        solid.show(ui, !on);
+                    });
+                    // It is only a shortcut, so it follows the others.
+                    ui.on_update(full_glass.root, move |ui, _| {
+                        let on = every.iter().all(ToggleHandle::is_on);
+                        if full_glass.is_on() != on {
+                            full_glass.set_on(ui, on);
+                        }
                     });
                     divider(ui);
                     let cx = cx.clone();
@@ -648,7 +697,10 @@ fn mount_panes(
                         glass,
                         spotlight,
                         tint,
+                        glass_dialogs,
+                        glass_sidebar,
                         fades,
+                        solid_bar,
                         corners,
                         posters,
                         artwork,
@@ -716,7 +768,10 @@ fn mount_panes(
                     glass,
                     spotlight_background,
                     accent_tint,
+                    glass_dialogs,
+                    glass_sidebar,
                     shelf_fades,
+                    solid_top_bar,
                     corners,
                     posters,
                     artwork_accent,
@@ -911,7 +966,10 @@ fn mount_panes(
                     });
                     (popups, seconds, events.0, events.1, events.2, events.3)
                 });
-            pane(ui, &mut nodes, active, Jump::Advanced, |ui| {
+            let use_theme_file = pane(ui, &mut nodes, active, Jump::Advanced, |ui| {
+                let use_theme_file = preference_panel(ui, "", tr("theme_file_title"), |ui| {
+                    theme_editor::mount(ui, cx, area, initial.look.theme_file)
+                });
                 preference_panel(ui, "", tr("updates_legal_title"), |ui| {
                     let on = cx.settings.borrow().updates.check_policies;
                     let toggle = switch_row(ui, tr("updates_legal"), tr("updates_legal_hint"), on);
@@ -935,6 +993,7 @@ fn mount_panes(
                     super::backups::mount(ui, cx, area.root)
                 });
                 summary(ui, tr("preferences_saved_locally_in_settings_archive"));
+                use_theme_file
             });
 
             dropdowns.extend(
@@ -1023,6 +1082,9 @@ fn mount_panes(
                         custom_accent,
                         artwork_accent: artwork_accent.is_on(),
                         shelf_fades: shelf_fades.is_on(),
+                        solid_top_bar: solid_top_bar.is_on(),
+                        glass_dialogs: glass_dialogs.is_on(),
+                        glass_sidebar: glass_sidebar.is_on(),
                         separate_credits: !merge_credits.is_on(),
                         merge_all_credits: merge_all_credits.is_on(),
                         back_to_top: !left_off.is_on(),
@@ -1054,6 +1116,7 @@ fn mount_panes(
                         reader_click_off: !click_pages.is_on(),
                         reader_page_number: page_number.is_on(),
                         library_marks: marks.is_on(),
+                        theme_file: use_theme_file.is_on(),
                         spoilers: selected(
                             &spoilers,
                             Spoilers::ALL.iter().copied(),
@@ -1128,11 +1191,7 @@ pub(super) fn preference_panel<T>(
     title: &str,
     body: impl FnOnce(&mut Ui) -> T,
 ) -> T {
-    let panel = ui.frame(
-        Frame::new(Size::Fill, Size::Auto, theme::surface())
-            .border(1.0, theme::border())
-            .radius(theme::radius(10)),
-    );
+    let panel = ui.frame(super::super::page::card(Size::Fill, Size::Auto));
     let mut result = None;
     ui.child_of(panel, |ui| {
         ui.stack(
@@ -1755,8 +1814,12 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         font,
         poster_size,
         shelf_fades,
+        solid_top_bar,
+        glass_dialogs,
+        glass_sidebar,
         separate_credits,
         merge_all_credits,
+        theme_file,
         sidebar,
         hidden_pages,
         start_page,

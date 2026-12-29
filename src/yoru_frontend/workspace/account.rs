@@ -5,6 +5,7 @@ use super::{
     settings::{preference_panel, summary},
     storage_task, sync,
 };
+use crate::yoru_frontend::{Work, cancel};
 use crate::yoru_frontend::{action_button, i18n::tr, theme};
 use operation::Profile;
 use std::{cell::Cell, future::Future, rc::Rc, sync::Arc};
@@ -110,9 +111,10 @@ pub(super) async fn sync_lists(
     owner: u32,
     push: bool,
     restore: Removed,
+    stop: &mut cancel::Listener,
     progress: impl Fn(sync::Progress),
 ) -> Result<usize, String> {
-    operation::sync(owner, push, restore, progress).await
+    operation::sync(owner, push, restore, stop, progress).await
 }
 
 async fn connect(token: Token) -> Result<Profile, String> {
@@ -220,7 +222,10 @@ impl Screen {
                     let before = profile.clone();
                     self.cx.refresh_action(
                         ui,
-                        move || refreshing.get(),
+                        move || match sync::work() {
+                            Work::Idle => Work::loading(refreshing.get()),
+                            syncing => syncing,
+                        },
                         move |ui| screen.refresh(ui, before.clone()),
                     );
                     cards::connected(ui, self, &profile);
@@ -346,7 +351,12 @@ impl Screen {
         self.run(
             ui,
             tr("acct_refreshing"),
-            || operation::refresh(profile),
+            || async move {
+                cancel::PAGE
+                    .listen()
+                    .guard(operation::refresh(profile))
+                    .await
+            },
             |screen, ui, result| match result {
                 Ok(viewer) => screen.profile(ui, Ok(Some(viewer)), tr("acct_live_profile")),
                 Err(error) => screen.load(ui, error),
@@ -355,6 +365,8 @@ impl Screen {
     }
 
     fn sync(&self, ui: &mut Ui, owner: u32, push: bool, with_removed: bool) {
+        // Keeps the button in the top bar, which can cancel this.
+        self.refreshing.set(true);
         self.run(
             ui,
             tr("acct_waiting"),

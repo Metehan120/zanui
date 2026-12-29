@@ -12,6 +12,9 @@ use yoru::{
 
 use super::theme;
 
+mod run;
+pub(super) use run::running;
+
 /// `docs/icons/zanui.svg` as pixels.
 const PICTURE: &[u8] = include_bytes!("../../docs/icons/zanui-256.png");
 /// The colors in it.
@@ -62,8 +65,8 @@ fn cat(pixels: u32, ink: Color, eyes: Color) -> RgbaImage {
     cat
 }
 
-/// The logo, `size` wide and high.
-pub(super) fn badge(ui: &mut Ui, size: f32, at: Vec2) -> NodeId {
+/// The logo's background, the cat, and its eyes.
+fn colors() -> (Color, Color, Color) {
     let fill = theme::logo();
     let ink = theme::on_color(fill);
     let white = Color::rgb(255, 255, 255);
@@ -73,6 +76,12 @@ pub(super) fn badge(ui: &mut Ui, size: f32, at: Vec2) -> NodeId {
     } else {
         white
     };
+    (fill, ink, eyes)
+}
+
+/// The logo, `size` wide and high.
+pub(super) fn badge(ui: &mut Ui, size: f32, at: Vec2) -> NodeId {
+    let (fill, ink, eyes) = colors();
     let pixels = (size * DENSITY).round() as u32;
     let cat = cat(pixels, ink, eyes).into_raw();
     let badge = ui.frame(

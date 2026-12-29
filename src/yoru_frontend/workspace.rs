@@ -22,6 +22,7 @@ mod backups;
 mod library;
 pub(super) use library::{ProgressStep, card};
 mod palette;
+pub(super) use palette::parse_color;
 mod settings;
 mod statistics;
 pub(super) mod sync;

@@ -1,3 +1,4 @@
+use crate::yoru_frontend::cancel;
 use crate::yoru_frontend::i18n::tr;
 use std::{
     cell::RefCell,
@@ -26,7 +27,7 @@ use zanui::backend::{
 use super::{Context, Update, cache_first, cards, hidden_genres, label, media_id, replace, slot};
 use crate::yoru_frontend::{
     controls::{Button, ButtonHandle},
-    page, theme,
+    failure, page, theme,
 };
 
 use super::{
@@ -196,8 +197,10 @@ impl Picks {
                     }
                 }
                 Update::Finished(result) => {
-                    let failed = result.is_err();
-                    let fresh = result.unwrap_or_default();
+                    let (fresh, error) = match result {
+                        Ok(fresh) => (fresh, None),
+                        Err(error) => (Vec::new(), Some(error)),
+                    };
                     let picks = rank(
                         fresh.iter().chain(cached.iter()),
                         &view.profile,
@@ -209,15 +212,23 @@ impl Picks {
                     if empty {
                         // Nothing takes the place of the placeholders.
                         replace(ui, view.results, |_| {});
-                    } else if !picks.is_empty() || !failed {
+                    } else if !picks.is_empty() || error.is_none() {
                         view.install(ui, picks);
                     }
-                    replace(ui, view.status, |ui| match (failed, empty) {
-                        (true, true) => label(ui, tr("couldn_t_reach_anilist_and_found_no")),
-                        (true, false) => {
-                            label(ui, tr("couldn_t_reach_anilist_showing_cached_picks"))
+                    replace(ui, view.status, |ui| match (&error, empty) {
+                        (Some(error), false) if cancel::is(error) => (),
+                        (Some(error), empty) => {
+                            let what = if empty {
+                                tr("picks_load_failed")
+                            } else {
+                                tr("picks_showing_saved")
+                            };
+                            let view = view.clone();
+                            failure::note(ui, what, error, |ui| {
+                                failure::retry(ui, false, move |ui| view.load(ui, true))
+                            });
                         }
-                        (false, true) => label(ui, tr("no_matching_anime_yet_try_refresh_picks")),
+                        (None, true) => label(ui, tr("no_matching_anime_yet_try_refresh_picks")),
                         _ => (),
                     });
                     view.state.borrow_mut().busy = false;

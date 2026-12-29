@@ -1,4 +1,4 @@
-use crate::yoru_frontend::theme;
+use crate::yoru_frontend::theme::{self, Floating};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -9,7 +9,7 @@ use yoru::{
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
     states::SharedState,
-    utils::{Area, Color, Font, Icon, Size, Vec2},
+    utils::{Area, Backdrop, Color, Font, Icon, Size, Vec2},
     widgets::{
         ButtonStyle, DropdownHandle, Menu, MenuHandle, MenuStyle, Modal, ModalHandle, ModalStyle,
         ScrollArea, ScrollAreaHandle,
@@ -22,12 +22,10 @@ use super::{CLEAR, accent, catalog::styled_text_block, i18n::tr};
 
 const WIDTH: f32 = 460.0;
 const MARGIN: f32 = 12.0;
-pub(super) const DANGER: Color = Color::rgb(245, 115, 115);
 /// Where a fitted panel waits, laid out but out of sight, until it has been measured.
 const PARKED: Vec2 = Vec2::new(-20000.0, -20000.0);
 /// Keeps content clear of the scrollbar, which Yoru draws over the last 8 px.
 const GUTTER: f32 = 12.0;
-const SCRIM: Color = Color::rgba(0, 0, 0, 96);
 // Above page motion, below the dropdowns that dialogs can open.
 const LAYER: u16 = 96;
 /// Above everything in a dialog, where each nested frame is a layer higher than its parent.
@@ -240,11 +238,12 @@ impl Host {
     ) {
         self.close(ui);
         ui.blur();
-        let menu = labels
+        let (fill, glass) = theme::floating(Floating::Menu);
+        let mut menu = labels
             .into_iter()
             .fold(Menu::new(width.min(ui.window_size().x())), Menu::item)
             .style(MenuStyle {
-                background: opaque_surface(),
+                background: fill,
                 hover: theme::control_hover(),
                 text: theme::foreground(),
                 border_color: theme::border(),
@@ -252,8 +251,11 @@ impl Host {
                 item_height: 38.0,
                 ..MenuStyle::default()
             })
-            .on_select(select)
-            .build();
+            .on_select(select);
+        if let Some(glass) = glass {
+            menu = menu.backdrop(glass);
+        }
+        let menu = menu.build();
         if let Some(point) = point {
             menu.open_at(ui, point);
         } else {
@@ -335,28 +337,34 @@ impl Host {
         } else if anchor.is_some() {
             CLEAR
         } else {
-            SCRIM
+            theme::dim()
         };
         let native = anchor.is_none() && !palette;
         let width = Size::Px(area.size.x());
         let height = Size::Px(area.size.y());
-        let radius = theme::radius(if menu {
-            8
-        } else if page {
+        let radius = theme::radius(if page {
             24
-        } else if anchor.is_some() {
+        } else if menu || anchor.is_some() {
             12
         } else {
             16
         });
-        let shadow = Color::rgba(0, 0, 0, 48);
+        let shadow = theme::shadow();
+        let (fill, glass) = if page {
+            // It is over nothing but the background.
+            (opaque_surface(), None)
+        } else if menu || anchor.is_some() {
+            theme::floating(Floating::Menu)
+        } else {
+            theme::floating(Floating::Dialog)
+        };
         let (surface, panel) = if native {
             let modal = Modal::new(width, height)
                 .style(ModalStyle {
                     backdrop: scrim,
-                    card: opaque_surface(),
+                    card: fill,
                     border_color: theme::border(),
-                    border_width: 1.0,
+                    border_width: theme::border_width(),
                     radius,
                     shadow,
                 })
@@ -377,10 +385,10 @@ impl Host {
                 let root = ui.frame(backdrop);
                 ui.child_of(root, |ui| {
                     let panel = ui.frame(
-                        Frame::new(width, height, opaque_surface())
+                        Frame::new(width, height, fill)
                             .at(if fit { PARKED } else { area.pos })
                             .radius(radius)
-                            .border(1.0, theme::border())
+                            .border(theme::border_width(), theme::border())
                             .shadow(Vec2::new(0.0, 6.0), 20.0, shadow)
                             .block_input(true),
                     );
@@ -389,6 +397,7 @@ impl Host {
             });
             nodes.expect("modal host exists")
         };
+        set_glass(ui, panel, glass);
         let root = surface.root();
         let host = self.clone();
         if let Some(mut backdrop) = ui.frame_mut(root) {
@@ -570,18 +579,20 @@ pub(super) fn ask_over(
     mut confirmed: impl FnMut(&mut Ui) + 'static,
 ) {
     let width = 440.0_f32.min((ui.window_size().x() - MARGIN * 2.0).max(1.0));
+    let (fill, glass) = theme::floating(Floating::Dialog);
     let modal = Modal::new(Size::Px(width), Size::Auto)
         .style(ModalStyle {
-            backdrop: SCRIM,
-            card: opaque_surface(),
+            backdrop: theme::dim(),
+            card: fill,
             border_color: theme::border(),
-            border_width: 1.0,
+            border_width: theme::border_width(),
             radius: theme::radius(16),
-            shadow: Color::rgba(0, 0, 0, 48),
+            shadow: theme::shadow(),
         })
         .layer(OVER)
         .open(true)
         .build(ui, |_| {});
+    set_glass(ui, modal.card, glass);
     let dismissed = modal.clone();
     modal.set_on_close(move |ui| dismissed.remove(ui));
     ui.child_of(modal.card, |ui| {
@@ -618,7 +629,13 @@ pub(super) fn ask_over(
     });
 }
 
-pub(super) fn opaque_surface() -> Color {
+fn set_glass(ui: &mut Ui, panel: NodeId, glass: Option<Backdrop>) {
+    if let Some(mut panel) = ui.frame_mut(panel) {
+        panel.backdrop = glass.map(Box::new);
+    }
+}
+
+fn opaque_surface() -> Color {
     let [r, g, b, _] = theme::surface().get_color();
     let byte = |value: f32| (value * 255.0).round() as u8;
     Color::rgb(byte(r), byte(g), byte(b))
@@ -674,9 +691,9 @@ fn danger_style(font_size: f32) -> ButtonStyle {
     ButtonStyle {
         background: theme::button().background,
         hover: theme::button().hover,
-        text: DANGER,
-        border_color: DANGER,
-        border_width: 1.0,
+        text: theme::danger(),
+        border_color: theme::danger(),
+        border_width: theme::border_width(),
         radius: theme::control_radius(),
         font_size,
         ..ButtonStyle::default()

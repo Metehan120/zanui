@@ -1,4 +1,6 @@
+use crate::yoru_frontend::{Work, cancel};
 use crate::yoru_frontend::{
+    failure,
     i18n::tr,
     jumps::{Anchor, Jump, Sections},
     markdown, theme,
@@ -13,8 +15,8 @@ use zanui::backend::{
 };
 
 use super::{
-    Context, PageTarget, Route, Update, action, cache_then_parts, detail_hero, feed, label, link,
-    media_id, replace, slot, styled_text_block, wrapped,
+    Context, PageTarget, Route, Update, cache_then_parts, detail_hero, feed, label, link, media_id,
+    replace, slot, styled_text_block, wrapped,
 };
 
 pub(super) mod links;
@@ -68,7 +70,14 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32) {
         };
         detail.load(ui, false);
         let loading = detail.loading.clone();
-        cx.refresh_action(ui, move || loading.get(), move |ui| detail.load(ui, true));
+        cx.refresh_action(
+            ui,
+            move || Work::loading(loading.get()),
+            move |ui| {
+                failure::retry_all(ui, detail.related);
+                detail.load(ui, true);
+            },
+        );
     });
 }
 
@@ -77,17 +86,16 @@ impl Detail {
         if self.loading.replace(true) {
             return;
         }
-        // Only announce a blank page; cached details replace this as soon as they arrive.
+        ui.clear_children(self.notice);
         if self.rendered.get().is_none() {
             // Open with whatever a card already showed, then fill in the rest.
             if let Some(known) = super::recall(self.id) {
                 self.show(ui, &known, false);
-                replace(ui, self.notice, |ui| label(ui, tr("loading_full_details")));
             } else {
-                replace(ui, self.notice, |ui| label(ui, tr("detail_loading_title")));
+                replace(ui, self.overview, |ui| {
+                    detail_hero::placeholder(ui, &self.context)
+                });
             }
-        } else {
-            ui.clear_children(self.notice);
         }
         replace(ui, self.request, |ui| {
             let request = slot(ui);
@@ -121,15 +129,30 @@ impl Detail {
                     }
                     Update::Finished(Err(error)) => {
                         view.loading.set(false);
+                        if cancel::is(&error) && view.rendered.get().is_some() {
+                            ui.clear_children(view.notice);
+                            return;
+                        }
+                        if view.rendered.get().is_none() {
+                            // It is not on the way anymore.
+                            ui.clear_children(view.overview);
+                        }
                         replace(ui, view.notice, |ui| {
-                            let prefix = if view.rendered.get().is_some() {
-                                tr("detail_refresh_failed")
+                            let retry = view.clone();
+                            let retry = move |ui: &mut Ui| retry.load(ui, force);
+                            if view.rendered.get().is_some() {
+                                let what = tr("detail_refresh_failed");
+                                // The story above ends right where this starts.
+                                detail_hero::spacer(ui, 12.0);
+                                failure::note(ui, what, &error, |ui| {
+                                    failure::retry(ui, false, retry)
+                                });
                             } else {
-                                tr("detail_load_failed")
-                            };
-                            wrapped(ui, &format!("{prefix}: {error}"));
-                            let view = view.clone();
-                            action(ui, tr("retry"), 84.0, move |ui| view.load(ui, force));
+                                let what = tr("detail_load_failed");
+                                failure::page(ui, what, &error, |ui| {
+                                    failure::retry(ui, true, retry)
+                                });
+                            }
                         });
                     }
                 },

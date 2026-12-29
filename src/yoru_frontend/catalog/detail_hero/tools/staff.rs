@@ -1,13 +1,14 @@
 use std::time::Duration;
 
-use yoru::{NodeId, Ui, layout::StackLayout, raw_elements::frame::Frame, utils::Size};
+use yoru::{NodeId, Ui, layout::StackLayout, utils::Size};
 use zanui::backend::community::{self, Staff};
 
 use crate::yoru_frontend::{
     Context, action, action_button,
     catalog::{detail::links, replace, slot, styled_text_block, wrapped},
+    failure,
     i18n::tr,
-    label, markdown,
+    label, markdown, page,
     parts::{self, Update},
     people,
     skeleton::Skeleton,
@@ -41,7 +42,7 @@ fn load(ui: &mut Ui, cx: &Context, results: NodeId, id: u32) {
             let staff = community::media_staff(id, |staff| parts.show(staff.to_vec()));
             tokio::time::timeout(Duration::from_secs(70), staff)
                 .await
-                .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+                .map_err(|_| tr("anilist_took_too_long").to_owned())?
         },
         move |ui, update| {
             let (entries, message) = match update {
@@ -56,11 +57,14 @@ fn load(ui: &mut Ui, cx: &Context, results: NodeId, id: u32) {
                 Update::Finished(Err(error)) => {
                     let target = list.map_or(results, |(_, more)| more);
                     let context = context.clone();
+                    let retry = move |ui: &mut Ui| load(ui, &context, results, id);
+                    let what = tr("anilist_load_failed");
                     replace(ui, target, |ui| {
-                        wrapped(ui, &error);
-                        action(ui, tr("retry"), 84.0, move |ui| {
-                            load(ui, &context, results, id)
-                        });
+                        if list.is_some() {
+                            failure::note(ui, what, &error, |ui| failure::retry(ui, false, retry));
+                        } else {
+                            failure::page(ui, what, &error, |ui| failure::retry(ui, true, retry));
+                        }
                     });
                     return;
                 }
@@ -85,19 +89,13 @@ fn load(ui: &mut Ui, cx: &Context, results: NodeId, id: u32) {
     );
 }
 
-fn surface() -> Frame {
-    Frame::new(Size::Fill, Size::Auto, theme::surface())
-        .border(1.0, theme::border())
-        .radius(theme::radius(10))
-}
-
 fn placeholders(ui: &mut Ui, cx: &Context) {
     let mut skeleton = Skeleton::default();
     let root = ui.stack(
         StackLayout::vertical(Size::Fill, Size::Auto).gap(8.0),
         |ui| {
             for _ in 0..PLACEHOLDERS {
-                let card = ui.frame(surface());
+                let card = ui.frame(page::inner(Size::Fill, Size::Auto));
                 ui.child_of(card, |ui| {
                     ui.stack(
                         StackLayout::horizontal(Size::Fill, Size::Auto)
@@ -122,7 +120,7 @@ fn placeholders(ui: &mut Ui, cx: &Context) {
 }
 
 fn credit(ui: &mut Ui, cx: &Context, staff: Staff) {
-    let card = ui.frame(surface());
+    let card = ui.frame(page::inner(Size::Fill, Size::Auto));
     ui.child_of(card, |ui| {
         ui.stack(
             StackLayout::vertical(Size::Fill, Size::Auto)

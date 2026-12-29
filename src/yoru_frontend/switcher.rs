@@ -29,7 +29,6 @@ use super::{
 };
 
 const ROW_HEIGHT: f32 = 36.0;
-const ROW_GAP: f32 = 4.0;
 const GROUP_HEIGHT: f32 = 20.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -421,7 +420,7 @@ pub(super) fn open(ui: &mut Ui, cx: &Context) {
                     let chip = ui.frame(
                         Frame::new(Size::Px(width), Size::Px(28.0), theme::background())
                             .radius(theme::radius(5))
-                            .border(1.0, theme::border()),
+                            .border(theme::border_width(), theme::border()),
                     );
                     ui.child_of(chip, |ui| {
                         theme::text(key)
@@ -513,7 +512,6 @@ struct RowView {
     root: NodeId,
     marker: NodeId,
     selected: Rc<std::cell::Cell<bool>>,
-    y: f32,
 }
 
 impl Screen {
@@ -660,7 +658,6 @@ impl Screen {
         let mut rows = self.rows.borrow_mut();
         rows.clear();
         let mut last_group = None;
-        let mut y = 0.0;
         for (index, choice) in model.choices.iter().enumerate() {
             let (text, destination) = choice;
             let destination = *destination;
@@ -685,17 +682,14 @@ impl Screen {
                         .selectable(false)
                         .build(ui);
                     last_group = Some(group);
-                    y += GROUP_HEIGHT + ROW_GAP;
                 }
                 rows.push(build_row(
                     ui,
                     &label,
                     destination,
                     model.selected == index,
-                    y,
                     move |ui| screen.activate(ui, &clicked),
                 ));
-                y += ROW_HEIGHT + ROW_GAP;
             });
         }
     }
@@ -716,13 +710,11 @@ impl Screen {
         rows[previous].select(ui, false);
         let row = &rows[selected];
         row.select(ui, true);
-        let scroll = self.results.scroll(ui);
-        let height = ui
-            .frame_mut(self.results.root)
-            .map_or(0.0, |frame| frame.geometry.size.y());
-        let y = reveal_row(scroll.y(), height, if selected == 0 { 0.0 } else { row.y });
-        if y != scroll.y() {
-            self.results.scroll_to(ui, Vec2::new(0.0, y));
+        if selected == 0 {
+            // Shows the heading above it too.
+            self.results.scroll_to(ui, Vec2::ZERO);
+        } else {
+            ui.scroll_to(row.root);
         }
     }
 
@@ -829,7 +821,6 @@ fn build_row(
     text: &str,
     destination: Destination,
     active: bool,
-    y: f32,
     mut activate: impl FnMut(&mut Ui) + 'static,
 ) -> RowView {
     let selected = Rc::new(std::cell::Cell::new(active));
@@ -881,20 +872,9 @@ fn build_row(
         root,
         marker,
         selected,
-        y,
     };
     row.select(ui, active);
     row
-}
-
-fn reveal_row(scroll: f32, height: f32, top: f32) -> f32 {
-    if top < scroll {
-        top
-    } else if height >= ROW_HEIGHT && top + ROW_HEIGHT > scroll + height {
-        top + ROW_HEIGHT - height
-    } else {
-        scroll
-    }
 }
 
 #[cfg(test)]
@@ -1080,14 +1060,6 @@ mod tests {
             titles(&library, TitleLanguage::English, "sousou no frierne", true).count(),
             2
         );
-    }
-
-    #[test]
-    fn keyboard_selection_scrolls_only_enough_to_reveal_the_row() {
-        assert_eq!(reveal_row(64.0, 180.0, 50.0), 50.0);
-        assert_eq!(reveal_row(64.0, 180.0, 120.0), 64.0);
-        assert_eq!(reveal_row(64.0, 180.0, 240.0), 96.0);
-        assert_eq!(reveal_row(0.0, 0.0, 240.0), 0.0);
     }
 }
 

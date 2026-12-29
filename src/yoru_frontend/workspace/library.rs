@@ -1,3 +1,4 @@
+use crate::yoru_frontend::Work;
 use crate::yoru_frontend::theme;
 pub(in crate::yoru_frontend) mod card;
 mod collection;
@@ -113,7 +114,16 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, head: NodeId, area: ScrollAreaHan
     if shelf == Shelf::Catalog {
         mount_sync(ui, &screen);
     }
-    cx.refresh_action(ui, move || loading.get(), move |ui| screen.load(ui));
+    let work = move || {
+        if loading.get() {
+            Work::Busy
+        } else if shelf == Shelf::Catalog {
+            super::sync::work()
+        } else {
+            Work::Idle
+        }
+    };
+    cx.refresh_action(ui, work, move |ui| screen.load(ui));
 }
 
 /// A "Sync" button with a menu of one-shot variants beside Refresh, as in the old GUI.
@@ -404,9 +414,9 @@ pub(super) fn panel(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
 }
 
 pub(super) fn surface(ui: &mut Ui, height: Size, padding: f32, body: impl FnOnce(&mut Ui)) {
-    Panel::new(Size::Fill, height, theme::surface())
-        .radius(theme::radius(10))
-        .border(1.0, theme::border())
+    Panel::new(Size::Fill, height, theme::card_fill())
+        .radius(theme::radius(12))
+        .border(theme::border_width(), theme::border())
         .build(ui, |ui| {
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto)
@@ -778,18 +788,14 @@ fn progress_limit(total: Option<u32>) -> u32 {
     total.unwrap_or(i32::MAX as u32).min(i32::MAX as u32)
 }
 
-fn progress_value(input: &str, total: Option<u32>, label: &str) -> Result<u32, String> {
+fn progress_value(value: u32, total: Option<u32>, label: &str) -> Result<u32, String> {
     let max = progress_limit(total);
-    input
-        .trim()
-        .parse()
-        .ok()
-        .filter(|&n| n <= max)
-        .ok_or_else(|| {
-            tr("lib_whole_range")
-                .replace("{label}", label)
-                .replace("{max}", &max.to_string())
-        })
+    if value > max {
+        return Err(tr("lib_whole_range")
+            .replace("{label}", label)
+            .replace("{max}", &max.to_string()));
+    }
+    Ok(value)
 }
 
 fn check_current(library: &Library, original: &Entry) -> Result<(), String> {

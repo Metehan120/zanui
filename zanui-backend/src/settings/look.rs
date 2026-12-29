@@ -142,10 +142,18 @@ pub struct Look {
     pub poster_size: PosterSize,
     /// Cards fade out at the edges of a Home shelf. Only without glass pages.
     pub shelf_fades: bool,
+    /// Home's top bar has the sidebar's color. Only without glass pages.
+    pub solid_top_bar: bool,
+    /// Dialogs, menus and notifications blur what is behind them. Only with glass pages.
+    pub glass_dialogs: bool,
+    /// The sidebar blurs the page it widens over. Only with glass pages.
+    pub glass_sidebar: bool,
     /// A title in the library keeps two buttons for its cast and staff instead of one.
     pub separate_credits: bool,
     /// The cast and the staff share a button on every title page, whatever `separate_credits` says.
     pub merge_all_credits: bool,
+    /// `zanui_theme.json` beside the settings decides the colors, corners, borders and font.
+    pub theme_file: bool,
     pub sidebar: SidebarMode,
     #[serde(deserialize_with = "known_pages")]
     pub hidden_pages: BTreeSet<Page>,
@@ -222,8 +230,12 @@ mod tests {
             font: "DejaVu Serif".into(),
             poster_size: PosterSize::Large,
             shelf_fades: true,
+            solid_top_bar: true,
+            glass_dialogs: true,
+            glass_sidebar: true,
             separate_credits: true,
             merge_all_credits: true,
+            theme_file: true,
             back_to_top: true,
             sidebar: SidebarMode::Hover,
             hidden_pages: [Page::Studios, Page::Statistics].into(),

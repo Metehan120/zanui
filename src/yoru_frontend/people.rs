@@ -1,5 +1,6 @@
 //! Native character and studio discovery backed by AniList's shared catalog cache.
 
+use crate::yoru_frontend::cancel;
 use crate::yoru_frontend::theme;
 use std::{
     cell::{Cell, RefCell},
@@ -17,8 +18,8 @@ use yoru::{
     widgets::{ButtonStyle, ScrollArea, ScrollAreaHandle, Text, TextInputHandle},
 };
 use zanui::backend::{
-    cache::{AnimePage, MediaKind},
-    community::{self, Character, CharacterMedia, CharacterPage},
+    cache::AnimePage,
+    community::{self, Character, CharacterPage},
     settings::{Settings, SettingsStore},
     studios::{self, StudioAnimeSort, StudioCatalog, StudioPage},
 };
@@ -26,7 +27,7 @@ use zanui::backend::{
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
 use super::{
-    CLEAR, Context, Route, action, action_button, heading,
+    CLEAR, Context, Route, action, action_button, catalog, failure, heading,
     i18n::{fill, tr},
     label, markdown, motion, page,
     parts::{self, Update},
@@ -112,6 +113,14 @@ enum Data {
     Studio(StudioCatalog, StudioListing),
 }
 
+/// Leaves out adult titles unless they are turned on, like the other pages.
+fn allowed(mut character: Character, include_adult: bool) -> Character {
+    character
+        .media
+        .retain(|page| include_adult || page.is_adult != Some(true));
+    character
+}
+
 impl Request {
     async fn fetch(
         self,
@@ -166,11 +175,15 @@ impl Request {
                 }
             },
             Self::Character(id) if force => {
-                community::refresh_character(id).await.map(Data::Character)
+                let character = community::refresh_character(id).await?;
+                Ok(Data::Character(allowed(character, include_adult)))
             }
             Self::Character(id) => {
-                let part = |character: &Character| on_part(Data::Character(character.clone()));
-                community::character(id, part).await.map(Data::Character)
+                let part = |character: &Character| {
+                    on_part(Data::Character(allowed(character.clone(), include_adult)))
+                };
+                let character = community::character(id, part).await?;
+                Ok(Data::Character(allowed(character, include_adult)))
             }
             Self::Studio(listing) => {
                 let StudioListing { id, page, sort } = listing;
@@ -228,13 +241,13 @@ struct Feed {
 /// The titles a character is in, which may still be loading.
 #[derive(Clone, Default)]
 struct Appearances {
-    media: Rc<RefCell<Vec<CharacterMedia>>>,
+    media: Rc<RefCell<Vec<AnimePage>>>,
     title: Rc<Cell<Option<NodeId>>>,
     status: Rc<Cell<Option<NodeId>>>,
 }
 
 impl Appearances {
-    fn set(&self, ui: &mut Ui, media: Vec<CharacterMedia>, more: bool) {
+    fn set(&self, ui: &mut Ui, media: Vec<AnimePage>, more: bool) {
         let total = media.len();
         *self.media.borrow_mut() = media;
         let title = match total {
@@ -257,8 +270,9 @@ impl Appearances {
 
     fn fail(&self, ui: &mut Ui, error: &str, retry: impl Fn(&mut Ui) + 'static) {
         refill(ui, &self.status, |ui| {
-            label(ui, error);
-            action(ui, tr("retry"), 82.0, retry);
+            failure::note(ui, tr("could_not_load_more_titles"), error, |ui| {
+                failure::retry(ui, false, retry)
+            });
         });
     }
 }
@@ -382,7 +396,7 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, parent: NodeId, route: &Route) {
             let feed = browser.feed.clone();
             cx.refresh_action(
                 ui,
-                move || feed.borrow().busy,
+                move || super::Work::loading(feed.borrow().busy),
                 move |ui| browser.refresh(ui),
             );
         });
@@ -624,6 +638,7 @@ impl Browser {
             self.detail_header(ui, None);
             self.show_head(ui, !matches!(request, Request::Character(_)));
         }
+        let mut stop = cancel::PAGE.listen();
         let (favorites, include_adult) = self.fetch_args(&request);
         let scope = self.screen(ui, |ui| {
             if matches!(&request, Request::Character(_)) {
@@ -648,9 +663,12 @@ impl Browser {
             move |parts| async move {
                 let on_part = |data| parts.show(data);
                 let fetch = pending.fetch(kind, favorites, include_adult, false, on_part);
-                tokio::time::timeout(REQUEST_TIMEOUT, fetch)
-                    .await
-                    .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+                stop.guard(async {
+                    tokio::time::timeout(REQUEST_TIMEOUT, fetch)
+                        .await
+                        .map_err(|_| tr("anilist_took_too_long").to_owned())?
+                })
+                .await
             },
             move |ui, update| {
                 let (result, more) = match update {
@@ -677,14 +695,10 @@ impl Browser {
                 ui.child_of(scope, |ui| match result {
                     Ok(data) => open = browser.draw(ui, data, more),
                     Err(error) => {
-                        heading(ui, tr("anilist_load_failed"));
-                        browser.paragraph(ui, &error);
-                        row(ui, |ui| {
+                        failure::page(ui, tr("anilist_load_failed"), &error, |ui| {
                             let retry = browser.clone();
                             let failed = request.clone();
-                            action(ui, tr("retry"), 82.0, move |ui| {
-                                retry.load(ui, failed.clone())
-                            });
+                            failure::retry(ui, true, move |ui| retry.load(ui, failed.clone()));
                             if matches!(&request, Request::Character(_)) {
                                 browser.back(ui);
                             }
@@ -714,6 +728,7 @@ impl Browser {
         let is_list = detail.is_none();
         let request = detail.unwrap_or_else(|| Request::List(self.listing.borrow().clone()));
         self.feed.borrow_mut().busy = true;
+        let mut stop = cancel::PAGE.listen();
         let (favorites, include_adult) = self.fetch_args(&request);
         let kind = self.kind;
         let browser = self.clone();
@@ -722,17 +737,24 @@ impl Browser {
             scope,
             async move {
                 let fetch = request.fetch(kind, favorites, include_adult, true, |_| ());
-                tokio::time::timeout(REQUEST_TIMEOUT, fetch)
-                    .await
-                    .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+                stop.guard(async {
+                    tokio::time::timeout(REQUEST_TIMEOUT, fetch)
+                        .await
+                        .map_err(|_| tr("anilist_took_too_long").to_owned())?
+                })
+                .await
             },
             move |ui, result| {
                 let data = match result {
                     Ok(data) => data,
                     Err(error) => {
                         browser.feed.borrow_mut().busy = false;
+                        if cancel::is(&error) {
+                            return;
+                        }
                         let title = tr("detail_refresh_failed");
-                        browser.cx.notifications.push(ui, title, error);
+                        let reason = failure::reason(&error);
+                        browser.cx.notifications.push(ui, title, reason);
                         return;
                     }
                 };
@@ -831,7 +853,7 @@ impl Browser {
                     pending.fetch(kind, favorites, include_adult, fresh, |_| ()),
                 )
                 .await
-                .map_err(|_| tr("the_request_timed_out_after_70_seconds").to_owned())?
+                .map_err(|_| tr("anilist_took_too_long").to_owned())?
             },
             move |ui, result| {
                 ui.clear_children(status);
@@ -841,9 +863,10 @@ impl Browser {
                     Err(error) => {
                         let retry = browser.clone();
                         ui.child_of(status, |ui| {
-                            label(ui, &error);
-                            action(ui, tr("retry"), 82.0, move |ui| {
-                                retry.load_more(ui, request.clone())
+                            failure::note(ui, tr("anilist_load_failed"), &error, |ui| {
+                                failure::retry(ui, false, move |ui| {
+                                    retry.load_more(ui, request.clone())
+                                })
                             });
                         });
                     }
@@ -866,7 +889,7 @@ impl Browser {
                 next_list(list, page.has_next_page)
             }
             Data::Studio(catalog, listing) => {
-                ui.child_of(grid, |ui| self.anime_cards(ui, &catalog.page.items));
+                catalog::posters(ui, &self.cx, grid, &catalog.page.items);
                 (catalog.page.has_next_page && listing.page < i32::MAX as u32).then(|| {
                     Request::Studio(StudioListing {
                         page: listing.page + 1,
@@ -985,40 +1008,6 @@ impl Browser {
         }
     }
 
-    fn anime_cards(&self, ui: &mut Ui, items: &[AnimePage]) {
-        let language = self.cx.settings.borrow().title_language;
-        for entry in items {
-            let title = language.select(
-                &entry.title,
-                entry.title_english.as_deref(),
-                entry.title_romaji.as_deref(),
-                entry.title_native.as_deref(),
-            );
-            let image = entry.image.as_deref().unwrap_or_default();
-            if let Ok(id) = u32::try_from(entry.id) {
-                self.title_item(ui, id, title, tr("anime"), image);
-            }
-        }
-    }
-
-    fn media_cards(&self, ui: &mut Ui, items: &[CharacterMedia]) {
-        let language = self.cx.settings.borrow().title_language;
-        for entry in items {
-            let title = language.select(
-                &entry.title,
-                entry.title_english.as_deref(),
-                entry.title_romaji.as_deref(),
-                entry.title_native.as_deref(),
-            );
-            let kind = match entry.media_type {
-                Some(MediaKind::Anime) => tr("anime"),
-                Some(MediaKind::Manga) => tr("manga"),
-                None => "",
-            };
-            self.title_item(ui, entry.id, title, kind, &entry.image);
-        }
-    }
-
     fn characters(&self, ui: &mut Ui, list: Listing, page: CharacterPage) {
         self.list_heading(ui, &list, page.items.is_empty());
         let grid = grid(ui, 186.0);
@@ -1073,7 +1062,7 @@ impl Browser {
             }
             // Another dialog would replace the one with the cast.
             if self.header.is_some() {
-                super::catalog::portrait(ui, &self.cx, portrait, image, character.id);
+                catalog::portrait(ui, &self.cx, portrait, image, character.id);
             }
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto).gap(page::GAP),
@@ -1081,7 +1070,7 @@ impl Browser {
                     ui.stack(
                         StackLayout::vertical(Size::Fill, Size::Auto).gap(4.0),
                         |ui| {
-                            super::catalog::styled_text_block(
+                            catalog::styled_text_block(
                                 ui,
                                 &markdown::short(&character.name),
                                 28.0,
@@ -1131,7 +1120,7 @@ impl Browser {
             let notice = ui.stack(StackLayout::vertical(Size::Fill, Size::Auto), |_| {});
             link.set_on_click(ui, move |ui| {
                 let url = format!("https://anilist.co/character/{id}");
-                super::catalog::open_link(ui, &cx, notice, url);
+                catalog::open_link(ui, &cx, notice, url);
             });
         });
     }
@@ -1157,7 +1146,7 @@ impl Browser {
             StackLayout::vertical(Size::Fill, Size::Auto).gap(page::GAP),
             |ui| {
                 appearances.title.set(slot(ui));
-                let grid = grid(ui, 186.0);
+                let grid = catalog::poster_grid(ui);
                 let watcher = ui.frame(Frame::new(Size::Fill, Size::Px(0.0), CLEAR));
                 appearances.status.set(slot(ui));
                 let browser = self.clone();
@@ -1169,7 +1158,7 @@ impl Browser {
                         return;
                     }
                     let end = (shown + APPEARANCES_PER_PAGE).min(media.len());
-                    ui.child_of(grid, |ui| browser.media_cards(ui, &media[shown..end]));
+                    catalog::posters(ui, &browser.cx, grid, &media[shown..end]);
                     shown = end;
                 });
             },
@@ -1225,16 +1214,9 @@ impl Browser {
                 ..listing
             })
         });
-        let grid = grid(ui, 176.0);
-        ui.child_of(grid, |ui| self.anime_cards(ui, &catalog.page.items));
+        let grid = catalog::poster_grid(ui);
+        catalog::posters(ui, &self.cx, grid, &catalog.page.items);
         self.begin_feed(ui, grid, next);
-    }
-
-    fn title_item(&self, ui: &mut Ui, id: u32, title: &str, kind: &str, image: &str) {
-        let cx = self.cx.clone();
-        self.item(ui, title, kind, Some(image), None, 0, move |ui| {
-            cx.navigate(ui, Route::Detail(id));
-        });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1248,12 +1230,7 @@ impl Browser {
         favorite_id: u32,
         open: impl Fn(&mut Ui) + 'static,
     ) {
-        let glass = self.cx.settings.borrow().glass_home_page;
-        let mut shell = surface();
-        if glass {
-            shell.style.color = theme::alpha(theme::rail(), 85);
-            shell.style.border_color = theme::border();
-        }
+        let mut shell = page::card(Size::Fill, Size::Auto);
         let open = Rc::new(open);
         let click = Rc::clone(&open);
         shell.cursor = Some(Cursor::Click);
@@ -1391,7 +1368,7 @@ impl Browser {
             } else {
                 theme::border()
             },
-            border_width: 1.0,
+            border_width: theme::border_width(),
             radius: theme::radius(8),
             font_size: 15.0,
             ..theme::button()
@@ -1429,10 +1406,6 @@ impl Browser {
             listing.page = 1;
         }
         Ok(saved)
-    }
-
-    fn paragraph(&self, ui: &mut Ui, text: &str) {
-        super::catalog::wrapped(ui, text);
     }
 
     fn favorite(&self, ui: &mut Ui, id: u32) {
@@ -1490,7 +1463,7 @@ fn biography(ui: &mut Ui, raw: &str) {
     if let Some(source) = markdown::source(raw, false) {
         markdown::widget(&source, theme::foreground()).build(ui);
     } else {
-        super::catalog::wrapped(ui, tr("no_description_available_yet"));
+        catalog::wrapped(ui, tr("no_description_available_yet"));
     }
 }
 
@@ -1511,12 +1484,9 @@ fn placeholders(ui: &mut Ui, cx: &Context, kind: Kind, request: &Request) {
                 line(block, ui, 20.0);
             });
         }),
-        (Request::Studio(_), _) | (_, Kind::Characters) => {
-            let minimum = if matches!(request, Request::Studio(_)) {
-                176.0
-            } else {
-                186.0
-            };
+        (Request::Studio(_), _) => return catalog::poster_placeholders(ui, cx),
+        (_, Kind::Characters) => {
+            let minimum = 186.0;
             let grid = grid(ui, minimum);
             for _ in 0..placeholder_count(ui, minimum) {
                 card_placeholder(ui, grid, page::GAP, |ui| {
@@ -1550,7 +1520,7 @@ fn placeholders(ui: &mut Ui, cx: &Context, kind: Kind, request: &Request) {
 
 fn card_placeholder(ui: &mut Ui, grid: NodeId, padding: f32, body: impl FnOnce(&mut Ui)) {
     ui.child_of(grid, |ui| {
-        let card = ui.frame(surface());
+        let card = ui.frame(page::card(Size::Fill, Size::Auto));
         ui.child_of(card, |ui| {
             ui.stack(
                 StackLayout::vertical(Size::Fill, Size::Auto)
@@ -1567,12 +1537,6 @@ fn placeholder_count(ui: &Ui, minimum: f32) -> usize {
     let window = ui.window_size().x();
     let width = window - super::rail_width(window) - 2.0 * super::chrome::page_inset(window);
     ((width + GRID_GAP) / (minimum + GRID_GAP)).max(1.0) as usize * 2
-}
-
-fn surface() -> Frame {
-    Frame::new(Size::Fill, Size::Auto, theme::surface())
-        .radius(theme::radius(12))
-        .border(1.0, theme::border())
 }
 
 fn grid(ui: &mut Ui, minimum: f32) -> NodeId {

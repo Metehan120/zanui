@@ -388,7 +388,7 @@ fn mount_page(ui: &mut Ui, cx: &Context, mode: Mode, state: SharedState<BrowserS
         let loading = view.loading.clone();
         cx.refresh_action(
             ui,
-            move || loading.borrow().get(),
+            move || crate::yoru_frontend::Work::loading(loading.borrow().get()),
             move |ui| {
                 ui.set_scroll(view.scroll, Vec2::ZERO);
                 view.load(ui, true);

@@ -4,6 +4,7 @@ pub(super) mod suggest;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use yoru::{
@@ -23,7 +24,7 @@ use zanui::backend::{
 use crate::yoru_frontend::controls::{Button, ButtonHandle};
 
 use super::{
-    CLEAR, Context, Navigation, Refresh, Route, catalog, chrome, i18n::tr, rail_width, theme,
+    CLEAR, Context, Navigation, Refresh, Route, Work, catalog, chrome, i18n::tr, rail_width, theme,
 };
 use theme::muted;
 
@@ -33,6 +34,8 @@ const MEDIA_GAP: f32 = 10.0;
 const CONTROL_HEIGHT: f32 = theme::ACTION_HEIGHT;
 const REFRESH_WIDTH: f32 = 100.0;
 const GAP: f32 = 8.0;
+/// How long a page loads before Refresh becomes Cancel. A double click doesn't cancel either.
+const SETTLE: Duration = Duration::from_millis(300);
 const HOME_GAP: f32 = 10.0;
 
 #[derive(Clone, Copy)]
@@ -40,7 +43,6 @@ struct RefreshView {
     button: NodeId,
     icon: NodeId,
     label: NodeId,
-    icon_left: f32,
 }
 
 pub(super) struct TopBar {
@@ -60,6 +62,8 @@ pub(super) struct TopBar {
     sync: NodeId,
     sync_width: Cell<f32>,
     refresh_view: Cell<Option<RefreshView>>,
+    /// Whether Refresh shows Cancel instead.
+    cancelling: Rc<Cell<bool>>,
     pub(super) search: TextInputHandle,
     popup: popup::Popup,
 }
@@ -165,6 +169,7 @@ impl TopBar {
                         sync,
                         sync_width: Cell::new(0.0),
                         refresh_view: Cell::new(None),
+                        cancelling: Rc::default(),
                         search,
                         popup,
                     });
@@ -178,7 +183,7 @@ impl TopBar {
 
     // Resize in place so layout changes do not reset the search field or popup.
     pub(super) fn resize(&self, ui: &mut Ui, window: f32, nav: &Navigation) {
-        let compact = window < 1100.0;
+        let compact = is_compact(window);
         let home = nav.current() == Route::Home;
         let gap = if home { HOME_GAP } else { GAP };
         let inset = chrome::page_inset(window);
@@ -232,9 +237,14 @@ impl TopBar {
             );
         }
 
+        let refresh_label = tr(if self.cancelling.get() {
+            "cancel"
+        } else {
+            "refresh"
+        });
         if let Some(view) = self.refresh_view.get() {
             hints.push(
-                theme::tooltip(tr("refresh"))
+                theme::tooltip(refresh_label)
                     .side(Direction::Down)
                     .attach(ui, view.button),
             );
@@ -253,6 +263,8 @@ impl TopBar {
             refresh.visible = show_refresh;
         }
         if let Some(view) = self.refresh_view.get() {
+            let label_width = (control_width(ui, refresh_label) - 24.0).min(REFRESH_WIDTH - 38.0);
+            let label_left = (REFRESH_WIDTH - 21.0 - label_width) * 0.5;
             if let Some(mut button) = ui.frame_mut(view.button) {
                 button.geometry.width = Size::Px(refresh_width);
             }
@@ -260,13 +272,16 @@ impl TopBar {
                 let left = if compact {
                     (CONTROL_HEIGHT - 16.0) * 0.5
                 } else {
-                    view.icon_left
+                    label_left
                 };
                 icon.geometry.offset = Vec2::new(left, (CONTROL_HEIGHT - 16.0) * 0.5);
             }
             if let Some(mut label) = ui.text_mut(view.label) {
                 label.visible = !compact;
+                label.geometry.width = Size::Px(label_width);
+                label.geometry.offset = Vec2::new(label_left + 21.0, (CONTROL_HEIGHT - 18.0) * 0.5);
             }
+            Text::set_text(ui, view.label, refresh_label);
         }
         // Breadcrumbs, search, recent and submit always contribute three gaps.
         let sync_width = self.sync_width.get();
@@ -307,15 +322,26 @@ impl TopBar {
     ) {
         ui.clear_children(self.refresh);
         ui.child_of(self.refresh, |ui| {
-            let callback = refresh.clone();
+            self.cancelling.set(false);
+            // When the page started or stopped loading.
+            let changed = Rc::new(Cell::new(None::<Instant>));
+            let settled =
+                |changed: Option<Instant>| changed.is_none_or(|at| at.elapsed() >= SETTLE);
+            let (callback, since) = (refresh.clone(), changed.clone());
+            let cancelling = self.cancelling.clone();
             let button = control("", REFRESH_WIDTH)
-                .on_click(move |ui| callback.invoke(ui))
+                .on_click(move |ui| {
+                    if !settled(since.get()) {
+                        // Meant for what the button did a moment ago.
+                    } else if cancelling.get() {
+                        callback.cancel();
+                    } else {
+                        callback.invoke(ui);
+                    }
+                })
                 .build(ui);
             let mut icons = None;
             ui.child_of(button.root, |ui| {
-                let label = tr("refresh");
-                let label_width = (control_width(ui, label) - 24.0).min(REFRESH_WIDTH - 38.0);
-                let left = (REFRESH_WIDTH - 21.0 - label_width) * 0.5;
                 let icon = ui.frame(Frame::new(Size::Px(16.0), Size::Px(16.0), CLEAR));
                 ui.child_of(icon, |ui| {
                     let arrow = theme::icon(Icon::RefreshCw, 16.0, theme::foreground()).build(ui);
@@ -332,13 +358,15 @@ impl TopBar {
                             ..SpinnerStyle::default()
                         })
                         .build(ui);
-                    icons = Some((arrow, still, spinner));
+                    // Only an icon fits in a narrow window, so it has to say what it does.
+                    let cross = theme::icon(Icon::X, 16.0, theme::foreground())
+                        .visible(false)
+                        .build(ui);
+                    icons = Some((arrow, still, cross, spinner));
                 });
-                let label_node = theme::text(label)
+                let label_node = theme::text(tr("refresh"))
                     .font_size(13.0)
-                    .width(Size::Px(label_width))
                     .height(Size::Px(18.0))
-                    .at(Vec2::new(left + 21.0, (CONTROL_HEIGHT - 18.0) * 0.5))
                     .wrap(Wrap::None)
                     .ellipsis()
                     .selectable(false)
@@ -347,26 +375,59 @@ impl TopBar {
                     button: button.root,
                     icon,
                     label: label_node,
-                    icon_left: left,
                 }));
             });
-            let (arrow, still, spinner) = icons.expect("refresh button owns its icons");
-            let settings = cx.settings.clone();
-            let mut shown = (false, false);
+            let (arrow, still, cross, spinner) = icons.expect("refresh button owns its icons");
+            let cx = cx.clone();
+            let mut was_busy = false;
+            let mut shown = (false, false, false, false);
             ui.on_update(button.root, move |ui, _| {
-                let busy = (refresh.busy)();
-                let reduced = settings.borrow().motion == MotionPreference::Reduced;
-                if shown == (busy, reduced) {
+                let work = (refresh.work)();
+                let busy = !matches!(work, Work::Idle);
+                if busy != was_busy {
+                    was_busy = busy;
+                    changed.set(Some(Instant::now()));
+                    if busy {
+                        // Most pages are there before this, and never show Cancel.
+                        let waker = cx.waker.clone();
+                        ui.after(button.root, SETTLE, move |_, _| waker.request_redraw());
+                    }
+                }
+                let cancel = matches!(work, Work::Cancellable(_)) && settled(changed.get());
+                let reduced = cx.settings.borrow().motion == MotionPreference::Reduced;
+                let window = ui.window_size().x();
+                let now = (busy, cancel, reduced, is_compact(window));
+                if shown == now {
                     return;
                 }
-                shown = (busy, reduced);
-                button.change_cursor(ui, if busy { Cursor::Normal } else { Cursor::Click });
-                for (icon, visible) in [(arrow, !busy), (still, busy && reduced)] {
+                let relabel = shown.1 != cancel;
+                shown = now;
+                if relabel {
+                    let nav = cx.navigation.borrow();
+                    if let Some(bar) = &nav.topbar {
+                        bar.cancelling.set(cancel);
+                        bar.resize(ui, window, &nav);
+                    }
+                }
+                let cross_shown = cancel && is_compact(window);
+                button.change_cursor(
+                    ui,
+                    if busy && !cancel {
+                        Cursor::Normal
+                    } else {
+                        Cursor::Click
+                    },
+                );
+                for (icon, visible) in [
+                    (arrow, !busy),
+                    (still, busy && reduced && !cross_shown),
+                    (cross, cross_shown),
+                ] {
                     if let Some(mut icon) = ui.text_mut(icon) {
                         icon.visible = visible;
                     }
                 }
-                Spinner::set_visible(ui, spinner, busy && !reduced);
+                Spinner::set_visible(ui, spinner, busy && !reduced && !cross_shown);
             });
         });
         self.resize(ui, ui.window_size().x(), nav);
@@ -477,16 +538,18 @@ impl TopBar {
         let route = nav.current();
         let visible = !matches!(route, Route::Reader(_) | Route::ManualReader(_));
         let home = route == Route::Home;
-        let (glass_home, home_edge) = if home {
+        let (glass_home, solid, home_edge) = if home {
             let settings = cx.settings.borrow();
-            (settings.glass_home_page, home_accent_edge(&settings))
+            let glass = settings.glass_home_page;
+            let solid = !glass && settings.look.solid_top_bar;
+            (glass, solid, home_accent_edge(&settings))
         } else {
-            (false, None)
+            (false, false, None)
         };
         if let Some(mut frame) = ui.frame_mut(self.root) {
             frame.visible = visible;
             let style = frame.borrow_mut_style();
-            style.color = if home && !glass_home {
+            style.color = if solid {
                 theme::rail()
             } else {
                 theme::background()
@@ -581,6 +644,10 @@ fn link(ui: &mut Ui, route: Route, click: impl FnMut(&mut Ui) + 'static) {
         .on_click(click)
         .selectable(false)
         .build(ui);
+}
+
+fn is_compact(window: f32) -> bool {
+    window < 1100.0
 }
 
 fn control_width(ui: &mut Ui, text: &str) -> f32 {

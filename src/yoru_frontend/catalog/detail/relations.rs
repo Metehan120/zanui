@@ -13,9 +13,10 @@ use zanui::backend::{
     cache::{AnimePage, MediaKind, SearchPage},
 };
 
-use super::super::{cards, format_name, home, kind_name, label, media_id, poster, title};
-use super::{Context, PageTarget, Update, action, detail_hero, replace, section_note, slot};
+use super::super::{cards, format_name, home, kind_name, media_id, poster, title};
+use super::{Context, PageTarget, Update, detail_hero, replace, section_note, slot};
 use crate::yoru_frontend::{
+    cancel, failure,
     i18n::tr,
     jumps::{Anchor, Jump},
     skeleton::Skeleton,
@@ -106,6 +107,8 @@ impl Relations {
                             row.busy = false;
                             match result {
                                 Ok(data) => row.data = Some(data),
+                                // What was saved is still there.
+                                Err(error) if cancel::is(&error) && row.data.is_some() => (),
                                 Err(error) => row.error = Some(error),
                             }
                         }
@@ -183,18 +186,19 @@ impl Relations {
             } else if loading {
                 section_note(ui, tr("loading_story_connections"));
             }
-            for (index, row) in rows.iter().enumerate() {
-                if let Some(error) = &row.error {
-                    theme::text(tr("story_connections_unavailable"))
-                        .font_size(12.0)
-                        .color(theme::gold())
-                        .build(ui);
-                    let view = self.clone();
-                    action(ui, tr("retry_connections"), 145.0, move |ui| {
-                        view.load(ui, index)
-                    });
-                    label(ui, error);
-                }
+            // One line for all of them, which asks again for each that failed.
+            if let Some(error) = rows.iter().find_map(|row| row.error.as_ref()) {
+                let failed: Vec<_> = (0..rows.len())
+                    .filter(|&index| rows[index].error.is_some())
+                    .collect();
+                let view = self.clone();
+                failure::note(ui, tr("story_connections_unavailable"), error, |ui| {
+                    failure::retry(ui, false, move |ui| {
+                        for &index in &failed {
+                            view.load(ui, index);
+                        }
+                    })
+                });
             }
         });
     }
@@ -210,10 +214,9 @@ fn grid_size(available: f32) -> (usize, f32) {
 /// A connection card without its title.
 fn placeholder(ui: &mut Ui, cx: &Context, width: f32) {
     let mut skeleton = Skeleton::default();
-    let panel = ui.frame(home::panel(
+    let panel = ui.frame(crate::yoru_frontend::page::card(
         Size::Px(width),
         Size::Auto,
-        home::panel_fill(cx),
     ));
     ui.child_of(panel, |ui| {
         ui.stack(
@@ -237,7 +240,7 @@ fn placeholder(ui: &mut Ui, cx: &Context, width: f32) {
 }
 
 fn card(ui: &mut Ui, cx: &Context, page: &AnimePage, kind: usize) {
-    let panel = ui.frame(home::panel(Size::Fill, Size::Auto, home::panel_fill(cx)));
+    let panel = ui.frame(crate::yoru_frontend::page::card(Size::Fill, Size::Auto));
     if let Some(id) = media_id(page.id) {
         home::open_on_click(ui, panel, cx, id);
         crate::yoru_frontend::motion::poster_hover(ui, panel, &cx.settings);

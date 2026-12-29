@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="ZanUI is a native anime and manga client for Windows and Linux. Discover titles, track your library, and read your own manga. Free, open source, and usable without an account.">
   <meta name="color-scheme" content="dark light">
-  <title>ZanUI 2.2: native anime and manga client</title>
+  <title>ZanUI 2.3: native anime and manga client</title>
   <link rel="icon" href="favicon.ico" sizes="48x48">
   <link rel="icon" href="favicon-192.png" type="image/png" sizes="192x192">
   <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ZanUI">
-  <meta property="og:title" content="ZanUI 2.2: native anime and manga client">
+  <meta property="og:title" content="ZanUI 2.3: native anime and manga client">
   <meta property="og:description" content="ZanUI is a native anime and manga client for Windows and Linux. Discover titles, track your library, and read your own manga. Free, open source, and usable without an account.">
   <meta property="og:url" content="https://zanuiapp.moe/">
   <meta property="og:image" content="https://zanuiapp.moe/docs/social-card.png">
@@ -51,7 +51,7 @@
       <div class="intro">
         <p>ZanUI is a native anime and manga client for your desktop. Browse the AniList catalog, keep your library on your own computer, and read your manga in the same window. No account needed.</p>
         <div class="actions">
-          <a class="button primary" href="#download">Get ZanUI 2.2</a>
+          <a class="button primary" href="#download">Get ZanUI 2.3</a>
           <a class="button" href="#new">See what’s new</a>
         </div>
         <p class="applies">Written in Rust with <a href="https://github.com/metehan120/yoru">Yoru</a>, a GUI framework that started in this app. Free and open source under <a href="license.html">GPL-3.0</a>.</p>
@@ -148,41 +148,41 @@
 
     <section class="new" id="new" aria-labelledby="new-title">
       <div class="lead">
-        <h2 id="new-title">New in 2.2</h2>
-        <p>A backend and performance update. ZanUI loads sooner and waits less, and you decide more about what it shows. Your library and settings carry over.</p>
+        <h2 id="new-title">New in 2.3</h2>
+        <p>Make ZanUI look the way you want, stop what takes too long, and see what went wrong in plain words. Your library and settings carry over.</p>
       </div>
       <div class="changes">
         <div>
-          <h3>You choose what shows</h3>
+          <h3>Your own theme</h3>
           <ul>
-            <li>Hide genres you never want to see</li>
-            <li>See spoilers never, always, or only for titles you’ve completed</li>
-            <li>Give titles already in your library another color</li>
+            <li>Write colors, corners, borders and the font inside ZanUI</li>
+            <li>See mistakes while you type, and the whole app change when you save</li>
+            <li>Save your theme to a file, or open one from someone else</li>
           </ul>
         </div>
         <div>
-          <h3>Less waiting</h3>
+          <h3>When something goes wrong</h3>
           <ul>
-            <li>Cached posters and pages are ready sooner after launch</li>
-            <li>Long lists fill in as they load</li>
-            <li>Covers stay in place when a page updates</li>
+            <li>Cancel a refresh, sync or pull from the top bar</li>
+            <li>Errors say what happened and what you can do</li>
+            <li>One refresh tries everything that failed again</li>
           </ul>
         </div>
         <div>
           <h3>Around the app</h3>
           <ul>
-            <li>Up Next has its own tab in My Library</li>
-            <li>Online chapters count as progress, if you want</li>
-            <li>Refresh characters and studios with <kbd>F5</kbd></li>
+            <li>The calendar finds every airing anime in your library</li>
+            <li>Character and studio pages show scores, like Home</li>
+            <li>Miso runs while a title loads</li>
           </ul>
         </div>
       </div>
-      <p class="more">Much of the work is in the backend, where you won’t see it. <a href="https://github.com/metehan120/zanui/blob/HEAD/UPDATES.md">Read the full list of changes</a></p>
+      <p class="more">There is more, such as easier library editing. <a href="https://github.com/metehan120/zanui/blob/HEAD/UPDATES.md">Read the full list of changes</a></p>
     </section>
 
     <section class="download" id="download" aria-labelledby="download-title">
       <div>
-        <h2 id="download-title">Download ZanUI 2.2</h2>
+        <h2 id="download-title">Download ZanUI 2.3</h2>
         <p>Windows may ask you to confirm, because the file isn’t signed. On Linux, extract the archive and run <code>./zanui</code>, or <code class="nowrap">./install.sh</code> to add it to your app menu.</p>
         <p>You need a graphics driver that works with wgpu and a processor with AVX2 <span class="nowrap">(x86-64-v3)</span>. <a href="https://github.com/Metehan120/zanui/releases/latest">See the release on GitHub</a></p>
       </div>

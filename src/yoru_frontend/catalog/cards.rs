@@ -2,7 +2,7 @@ use crate::yoru_frontend::i18n::tr;
 use std::cell::Cell;
 use yoru::{
     NodeId, Ui,
-    layout::{Justify, StackLayout},
+    layout::{GridLayout, Justify, StackLayout},
     raw_elements::frame::Frame,
     utils::{Color, Size, Vec2},
 };
@@ -22,10 +22,10 @@ pub(super) use preview::install as install_context_menu;
 
 use super::{
     Context, format_name,
-    home::{open_on_click, panel, space},
+    home::{open_on_click, space},
     kind_name, media_id, title,
 };
-use crate::yoru_frontend::{CLEAR, chrome::page_inset, rail_width, theme};
+use crate::yoru_frontend::{CLEAR, chrome::page_inset, page, rail_width, theme};
 
 thread_local! {
     static POSTERS: Cell<PosterSize> = const { Cell::new(PosterSize::Medium) };
@@ -81,6 +81,47 @@ pub(super) fn initial_grid_width(window: f32) -> f32 {
     (available - GAP * (columns - 1.0)) / columns
 }
 
+/// An empty grid as wide as the page, for `in_grid`.
+pub(in crate::yoru_frontend) fn grid(ui: &mut Ui) -> NodeId {
+    ui.grid(
+        GridLayout::new(Size::Fill, Size::Auto)
+            .min_cell(min_width())
+            .gap(GAP),
+        |_| {},
+    )
+}
+
+pub(in crate::yoru_frontend) fn in_grid(
+    ui: &mut Ui,
+    cx: &Context,
+    grid: NodeId,
+    pages: &[AnimePage],
+) {
+    let width = initial_grid_width(ui.window_size().x());
+    ui.child_of(grid, |ui| {
+        for page in pages {
+            mount(ui, cx, page, Size::Fill, width);
+        }
+    });
+}
+
+/// A grid with two rows of cards that have no title yet.
+pub(in crate::yoru_frontend) fn grid_placeholders(ui: &mut Ui, cx: &Context) {
+    let window = ui.window_size().x();
+    let grid = grid(ui);
+    ui.child_of(grid, |ui| {
+        let count = grid_columns(window) * 2;
+        placeholders(
+            ui,
+            cx,
+            count,
+            Size::Fill,
+            initial_grid_width(window),
+            |_| true,
+        );
+    });
+}
+
 pub(super) fn mount(
     ui: &mut Ui,
     cx: &Context,
@@ -90,7 +131,7 @@ pub(super) fn mount(
 ) -> NodeId {
     super::remember(page);
     let cover_width = pixels - INSET * 2.0;
-    let card = shell(ui, cx, width, pixels);
+    let card = shell(ui, width, pixels);
     if let Some(id) = media_id(page.id) {
         open_on_click(ui, card, cx, id);
     }
@@ -161,17 +202,8 @@ pub(super) fn mount(
 }
 
 /// The empty panel of a card.
-fn shell(ui: &mut Ui, cx: &Context, width: Size, pixels: f32) -> NodeId {
-    let fill = if cx.settings.borrow().glass_home_page {
-        theme::alpha(theme::rail(), 170)
-    } else {
-        theme::surface()
-    };
-    ui.frame(
-        panel(width, Size::Px(height(pixels)), fill)
-            .border(1.0, theme::border())
-            .clip(true),
-    )
+fn shell(ui: &mut Ui, width: Size, pixels: f32) -> NodeId {
+    ui.frame(page::card(width, Size::Px(height(pixels))).clip(true))
 }
 
 fn cover(
@@ -209,7 +241,7 @@ fn cover(
         }
         let mut edge = Frame::new(Size::Fill, Size::Fill, CLEAR)
             .radius(radius)
-            .border(1.0, theme::border());
+            .border(theme::border_width(), theme::border());
         edge.geometry.layer = 1;
         ui.frame(edge);
     });
@@ -294,7 +326,7 @@ fn badge(
     let mut frame = Frame::new(Size::Px(width), Size::Px(24.0), fill)
         .at(Vec2::new(x, BADGE_INSET))
         .radius(theme::radius(5))
-        .border(1.0, edge);
+        .border(theme::border_width(), edge);
     frame.geometry.layer = 2;
     let node = ui.frame(frame);
     ui.child_of(node, |ui| {
