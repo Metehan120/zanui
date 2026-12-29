@@ -11,7 +11,7 @@ use yoru::{
     input::MouseKind,
     layout::{Align, Padding, StackLayout},
     raw_elements::{Geometry, frame::Frame},
-    utils::{Color, Ease, Size, Vec2},
+    utils::{Backdrop, Color, Ease, Size, Vec2},
     widgets::ScrollArea,
 };
 use zanui::backend::settings::{MotionPreference, Page, SidebarMode};
@@ -334,8 +334,14 @@ impl Rail {
     fn set_width(&self, ui: &mut Ui, width: f32) {
         self.width.set(width);
         let amount = (width - NARROW) / (self.full - NARROW);
+        let (fill, glass) = theme::floating(theme::Floating::Sidebar);
         if let Some(mut panel) = ui.frame_mut(self.panel) {
             panel.geometry.width = Size::Px(width);
+            // The narrow one is over nothing, so it is solid and costs nothing.
+            panel.style.color = theme::rail().lerp(fill, amount);
+            panel.backdrop = glass
+                .filter(|_| amount > 0.0)
+                .map(|glass| Box::new(Backdrop::blur(glass.blur * amount)));
             panel.style.shadow = (amount > 0.0).then(|| yoru::raw_elements::frame::Shadow {
                 offset: Vec2::new(4.0, 0.0),
                 blur: 24.0,

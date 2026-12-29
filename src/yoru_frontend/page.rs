@@ -7,7 +7,7 @@ use yoru::{
     utils::{Icon, Size, TextAlign, Vec2},
 };
 
-use super::{catalog::styled_text_block, controls, modal, theme};
+use super::{catalog::styled_text_block, controls, theme};
 
 /// Small, since the top bar has space of its own below it.
 pub(super) const TOP: f32 = 4.0;
@@ -35,12 +35,15 @@ pub(super) fn inner(width: Size, height: Size) -> Frame {
 }
 
 /// Something that floats above the page, like a menu or a notification.
-pub(super) fn floating(width: Size, height: Size) -> Frame {
-    Frame::new(width, height, modal::opaque_surface())
+pub(super) fn floating(kind: theme::Floating, width: Size, height: Size) -> Frame {
+    let (fill, glass) = theme::floating(kind);
+    let mut frame = Frame::new(width, height, fill)
         .radius(theme::radius(12))
         .border(theme::border_width(), theme::border())
         .shadow(Vec2::new(0.0, 6.0), 20.0, theme::shadow())
-        .block_input(true)
+        .block_input(true);
+    frame.backdrop = glass.map(Box::new);
+    frame
 }
 
 /// The name of a page and a line about it. Returns where the line is, for `set_about`.

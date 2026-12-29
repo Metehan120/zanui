@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="ZanUIは、WindowsとLinux向けのネイティブなアニメ・マンガクライアントです。作品を探し、ライブラリを記録し、手持ちのマンガを読めます。無料でオープンソース、アカウントなしで使えます。">
   <meta name="color-scheme" content="dark light">
-  <title>ZanUI 2.2：ネイティブなアニメ・マンガクライアント</title>
+  <title>ZanUI 2.3：ネイティブなアニメ・マンガクライアント</title>
   <link rel="icon" href="../favicon.ico" sizes="48x48">
   <link rel="icon" href="../favicon-192.png" type="image/png" sizes="192x192">
   <link rel="icon" href="../favicon.svg" type="image/svg+xml" sizes="any">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ZanUI">
-  <meta property="og:title" content="ZanUI 2.2：ネイティブなアニメ・マンガクライアント">
+  <meta property="og:title" content="ZanUI 2.3：ネイティブなアニメ・マンガクライアント">
   <meta property="og:description" content="ZanUIは、WindowsとLinux向けのネイティブなアニメ・マンガクライアントです。作品を探し、ライブラリを記録し、手持ちのマンガを読めます。無料でオープンソース、アカウントなしで使えます。">
   <meta property="og:url" content="https://zanuiapp.moe/ja/">
   <meta property="og:image" content="https://zanuiapp.moe/docs/social-card.png">
@@ -51,7 +51,7 @@
       <div class="intro">
         <p>ZanUIは、デスクトップ向けのネイティブなアニメ・マンガクライアントです。AniListのカタログを見て回り、ライブラリは自分のパソコンに保存し、手持ちのマンガも同じウィンドウで読めます。アカウントは不要です。</p>
         <div class="actions">
-          <a class="button primary" href="#download">ZanUI 2.2を入手</a> <a class="button" href="#new">新機能を見る</a>
+          <a class="button primary" href="#download">ZanUI 2.3を入手</a> <a class="button" href="#new">新機能を見る</a>
         </div>
         <p class="applies">Rustと、このアプリから生まれたGUIフレームワーク<a href="https://github.com/metehan120/yoru">Yoru</a>で作られています。<a href="../license.html">GPL-3.0</a>の無料オープンソースソフトウェアです。</p>
       </div>
@@ -147,41 +147,41 @@
 
     <section class="new" id="new" aria-labelledby="new-title">
       <div class="lead">
-        <h2 id="new-title">2.2の新機能</h2>
-        <p>内部処理とパフォーマンスのアップデートです。読み込みが早くなり、待ち時間が減り、表示する内容をより細かく選べるようになりました。ライブラリと設定はそのまま引き継がれます。</p>
+        <h2 id="new-title">2.3の新機能</h2>
+        <p>見た目を自由に変えられ、時間のかかる処理は止められ、問題が起きたときは分かりやすい言葉で表示されます。ライブラリと設定はそのまま引き継がれます。</p>
       </div>
       <div class="changes">
         <div>
-          <h3>表示するものを選べる</h3>
+          <h3>自分だけのテーマ</h3>
           <ul>
-            <li>見たくないジャンルを非表示に</li>
-            <li>ネタバレは、常に隠す、常に表示、見終えた作品だけ表示から選択</li>
-            <li>ライブラリにある作品を別の色で表示</li>
+            <li>色、角の丸み、枠線、フォントをZanUIの中で編集</li>
+            <li>間違いは入力中に表示、保存するとアプリ全体に反映</li>
+            <li>テーマをファイルに保存したり、ほかの人のテーマを読み込んだり</li>
           </ul>
         </div>
         <div>
-          <h3>待ち時間を短縮</h3>
+          <h3>うまくいかないとき</h3>
           <ul>
-            <li>キャッシュ済みのポスターやページを起動後すぐに表示</li>
-            <li>長いリストは読み込んだ分から表示</li>
-            <li>ページの更新中もカバーはそのまま</li>
+            <li>更新、同期、取得を上部のバーからキャンセル</li>
+            <li>何が起きたか、どうすればよいかをエラーに表示</li>
+            <li>一度の更新で、失敗したものをすべて再試行</li>
           </ul>
         </div>
         <div>
           <h3>そのほかの変更</h3>
           <ul>
-            <li>「次に見る・読む」がマイライブラリの独立したタブに</li>
-            <li>オンラインで読んだ話も進捗に反映（オフにもできます）</li>
-            <li>キャラクターとスタジオを <kbd>F5</kbd> で更新</li>
+            <li>ライブラリにある放送中のアニメをカレンダーがすべて表示</li>
+            <li>キャラクターとスタジオのページにもホームと同じくスコアを表示</li>
+            <li>作品の読み込み中はMisoが走ります</li>
           </ul>
         </div>
       </div>
-      <p class="more">変更の多くは、目に見えない内部の処理です。<a href="https://github.com/metehan120/zanui/blob/HEAD/UPDATES.md">すべての変更点を読む（英語）</a></p>
+      <p class="more">ライブラリの編集がしやすくなるなど、ほかにも変更があります。<a href="https://github.com/metehan120/zanui/blob/HEAD/UPDATES.md">すべての変更点を読む（英語）</a></p>
     </section>
 
     <section class="download" id="download" aria-labelledby="download-title">
       <div>
-        <h2 id="download-title">ZanUI 2.2をダウンロード</h2>
+        <h2 id="download-title">ZanUI 2.3をダウンロード</h2>
         <p>ファイルに署名がないため、Windowsで確認を求められることがあります。Linuxではアーカイブを展開して <code>./zanui</code> を実行してください。アプリメニューに追加するには <code class="nowrap">./install.sh</code> を実行します。</p>
         <p>wgpuに対応したグラフィックスドライバーと、AVX2対応のプロセッサー<span class="nowrap">（x86-64-v3）</span>が必要です。<a href="https://github.com/Metehan120/zanui/releases/latest">GitHubでリリースを見る</a></p>
       </div>

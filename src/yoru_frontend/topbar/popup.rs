@@ -232,7 +232,8 @@ impl Popup {
         state.remove_panel(ui);
         let mut panel = None;
         ui.child_of(root, |ui| {
-            let mut frame = page::floating(Size::Px(width), Size::Auto).at(position);
+            let mut frame =
+                page::floating(theme::Floating::Menu, Size::Px(width), Size::Auto).at(position);
             // Above page content, below modal dialogs and the native dropdown.
             frame.geometry.layer = 90;
             let node = ui.frame(frame);

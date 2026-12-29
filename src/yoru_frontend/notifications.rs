@@ -462,7 +462,11 @@ fn toast_card(ui: &mut Ui, parent: NodeId, entry: &Entry) -> NodeId {
     let width = (ui.window_size().x() - 64.0).clamp(1.0, TOAST_WIDTH);
     let mut card = parent;
     ui.child_of(parent, |ui| {
-        card = ui.frame(page::floating(Size::Px(width), Size::Auto));
+        card = ui.frame(page::floating(
+            theme::Floating::Notification,
+            Size::Px(width),
+            Size::Auto,
+        ));
         ui.child_of(card, |ui| {
             ui.stack(
                 StackLayout::horizontal(Size::Fill, Size::Auto)

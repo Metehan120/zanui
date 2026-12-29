@@ -39,7 +39,7 @@ struct Section {
     names: &'static [(&'static str, &'static str)],
 }
 
-const SECTIONS: [Section; 4] = [
+const SECTIONS: [Section; 5] = [
     Section {
         title: "theme_guide_general",
         hint: "theme_guide_general_hint",
@@ -87,6 +87,17 @@ const SECTIONS: [Section; 4] = [
             ("card", "theme_guide_card_radius"),
             ("dialog", "theme_guide_dialog"),
             ("window", "theme_guide_window"),
+        ],
+    },
+    Section {
+        title: "theme_guide_glass",
+        hint: "theme_guide_glass_hint",
+        names: &[
+            ("dialogs", "theme_guide_glass_dialogs"),
+            ("menus", "theme_guide_glass_menus"),
+            ("notifications", "theme_guide_glass_notifications"),
+            ("sidebar", "theme_guide_glass_sidebar"),
+            ("opacity", "theme_guide_glass_opacity"),
         ],
     },
 ];
@@ -183,7 +194,7 @@ mod tests {
                 None => _ = set.insert(("", name.as_str())),
             }
         }
-        let places = ["", "colors", "colors", "radius"];
+        let places = ["", "colors", "colors", "radius", "glass"];
         let told: BTreeSet<_> = SECTIONS
             .iter()
             .zip(places)

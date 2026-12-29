@@ -1,4 +1,4 @@
-use crate::yoru_frontend::theme;
+use crate::yoru_frontend::theme::{self, Floating};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -9,7 +9,7 @@ use yoru::{
     layout::{Align, Padding, StackLayout},
     raw_elements::frame::Frame,
     states::SharedState,
-    utils::{Area, Color, Font, Icon, Size, Vec2},
+    utils::{Area, Backdrop, Color, Font, Icon, Size, Vec2},
     widgets::{
         ButtonStyle, DropdownHandle, Menu, MenuHandle, MenuStyle, Modal, ModalHandle, ModalStyle,
         ScrollArea, ScrollAreaHandle,
@@ -238,11 +238,12 @@ impl Host {
     ) {
         self.close(ui);
         ui.blur();
-        let menu = labels
+        let (fill, glass) = theme::floating(Floating::Menu);
+        let mut menu = labels
             .into_iter()
             .fold(Menu::new(width.min(ui.window_size().x())), Menu::item)
             .style(MenuStyle {
-                background: opaque_surface(),
+                background: fill,
                 hover: theme::control_hover(),
                 text: theme::foreground(),
                 border_color: theme::border(),
@@ -250,8 +251,11 @@ impl Host {
                 item_height: 38.0,
                 ..MenuStyle::default()
             })
-            .on_select(select)
-            .build();
+            .on_select(select);
+        if let Some(glass) = glass {
+            menu = menu.backdrop(glass);
+        }
+        let menu = menu.build();
         if let Some(point) = point {
             menu.open_at(ui, point);
         } else {
@@ -346,11 +350,19 @@ impl Host {
             16
         });
         let shadow = theme::shadow();
+        let (fill, glass) = if page {
+            // It is over nothing but the background.
+            (opaque_surface(), None)
+        } else if menu || anchor.is_some() {
+            theme::floating(Floating::Menu)
+        } else {
+            theme::floating(Floating::Dialog)
+        };
         let (surface, panel) = if native {
             let modal = Modal::new(width, height)
                 .style(ModalStyle {
                     backdrop: scrim,
-                    card: opaque_surface(),
+                    card: fill,
                     border_color: theme::border(),
                     border_width: theme::border_width(),
                     radius,
@@ -373,7 +385,7 @@ impl Host {
                 let root = ui.frame(backdrop);
                 ui.child_of(root, |ui| {
                     let panel = ui.frame(
-                        Frame::new(width, height, opaque_surface())
+                        Frame::new(width, height, fill)
                             .at(if fit { PARKED } else { area.pos })
                             .radius(radius)
                             .border(theme::border_width(), theme::border())
@@ -385,6 +397,7 @@ impl Host {
             });
             nodes.expect("modal host exists")
         };
+        set_glass(ui, panel, glass);
         let root = surface.root();
         let host = self.clone();
         if let Some(mut backdrop) = ui.frame_mut(root) {
@@ -566,10 +579,11 @@ pub(super) fn ask_over(
     mut confirmed: impl FnMut(&mut Ui) + 'static,
 ) {
     let width = 440.0_f32.min((ui.window_size().x() - MARGIN * 2.0).max(1.0));
+    let (fill, glass) = theme::floating(Floating::Dialog);
     let modal = Modal::new(Size::Px(width), Size::Auto)
         .style(ModalStyle {
             backdrop: theme::dim(),
-            card: opaque_surface(),
+            card: fill,
             border_color: theme::border(),
             border_width: theme::border_width(),
             radius: theme::radius(16),
@@ -578,6 +592,7 @@ pub(super) fn ask_over(
         .layer(OVER)
         .open(true)
         .build(ui, |_| {});
+    set_glass(ui, modal.card, glass);
     let dismissed = modal.clone();
     modal.set_on_close(move |ui| dismissed.remove(ui));
     ui.child_of(modal.card, |ui| {
@@ -614,7 +629,13 @@ pub(super) fn ask_over(
     });
 }
 
-pub(super) fn opaque_surface() -> Color {
+fn set_glass(ui: &mut Ui, panel: NodeId, glass: Option<Backdrop>) {
+    if let Some(mut panel) = ui.frame_mut(panel) {
+        panel.backdrop = glass.map(Box::new);
+    }
+}
+
+fn opaque_surface() -> Color {
     let [r, g, b, _] = theme::surface().get_color();
     let byte = |value: f32| (value * 255.0).round() as u8;
     Color::rgb(byte(r), byte(g), byte(b))

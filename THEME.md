@@ -77,6 +77,20 @@ How round corners are, in pixels, from 0 to 40.
 
 Circles, such as your avatar, stay round.
 
+### `glass`
+
+How far the page behind is blurred, in pixels, from 0 to 60. 0 is solid. This needs **Glass pages** on in **Settings → Appearance**, and below it **Glass dialogs and menus** or **Glass sidebar**.
+
+| Name | What it is | Usual |
+| --- | --- | --- |
+| `dialogs` | Dialogs and the quick switcher | 24 |
+| `menus` | Menus and popovers | 24 |
+| `notifications` | Notification popups | 24 |
+| `sidebar` | The sidebar while it is widened over the page | 24 |
+| `opacity` | How much of its own color covers the blur, in percent | 75 |
+
+The welcome screen and the lists of dropdowns stay solid.
+
 ## Good to know
 
 - **Accent from artwork** still colors a title’s page if you have it on in Appearance.

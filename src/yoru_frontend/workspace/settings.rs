@@ -601,13 +601,22 @@ fn mount_panes(
                     });
                     all_credits.set_on_change(move |ui, on| by_library.show(ui, !on));
                     divider(ui);
+                    let full_glass = switch_row(
+                        ui,
+                        tr("full_glass"),
+                        tr("full_glass_hint"),
+                        initial.glass_home_page
+                            && initial.look.glass_dialogs
+                            && initial.look.glass_sidebar,
+                    );
+                    divider(ui);
                     let glass = switch_row(
                         ui,
                         tr("glass_pages"),
                         tr("use_translucent_surfaces_on_pages_instead_of"),
                         initial.glass_home_page,
                     );
-                    let (details, (spotlight, tint)) =
+                    let (details, (spotlight, tint, glass_dialogs, glass_sidebar)) =
                         Dependent::mount(ui, initial.glass_home_page, |ui| {
                             divider(ui);
                             let spotlight = switch_row(
@@ -623,7 +632,21 @@ fn mount_panes(
                                 tr("tint_the_glass_background_with_the_current"),
                                 initial.show_glass_background_accent_tint,
                             );
-                            (spotlight, tint)
+                            divider(ui);
+                            let dialogs = switch_row(
+                                ui,
+                                tr("glass_dialogs"),
+                                tr("glass_dialogs_hint"),
+                                initial.look.glass_dialogs,
+                            );
+                            divider(ui);
+                            let sidebar = switch_row(
+                                ui,
+                                tr("glass_sidebar"),
+                                tr("glass_sidebar_hint"),
+                                initial.look.glass_sidebar,
+                            );
+                            (spotlight, tint, dialogs, sidebar)
                         });
                     let (solid, (fades, solid_bar)) =
                         Dependent::mount(ui, !initial.glass_home_page, |ui| {
@@ -647,6 +670,22 @@ fn mount_panes(
                         details.show(ui, on);
                         solid.show(ui, !on);
                     });
+                    let every = [glass.clone(), glass_dialogs.clone(), glass_sidebar.clone()];
+                    let all = every.clone();
+                    full_glass.set_on_change(move |ui, on| {
+                        for switch in &all {
+                            switch.set_on(ui, on);
+                        }
+                        details.show(ui, on);
+                        solid.show(ui, !on);
+                    });
+                    // It is only a shortcut, so it follows the others.
+                    ui.on_update(full_glass.root, move |ui, _| {
+                        let on = every.iter().all(ToggleHandle::is_on);
+                        if full_glass.is_on() != on {
+                            full_glass.set_on(ui, on);
+                        }
+                    });
                     divider(ui);
                     let cx = cx.clone();
                     setting_row(ui, tr("home_layout"), tr("home_layout_hint"), |ui| {
@@ -658,6 +697,8 @@ fn mount_panes(
                         glass,
                         spotlight,
                         tint,
+                        glass_dialogs,
+                        glass_sidebar,
                         fades,
                         solid_bar,
                         corners,
@@ -727,6 +768,8 @@ fn mount_panes(
                     glass,
                     spotlight_background,
                     accent_tint,
+                    glass_dialogs,
+                    glass_sidebar,
                     shelf_fades,
                     solid_top_bar,
                     corners,
@@ -1040,6 +1083,8 @@ fn mount_panes(
                         artwork_accent: artwork_accent.is_on(),
                         shelf_fades: shelf_fades.is_on(),
                         solid_top_bar: solid_top_bar.is_on(),
+                        glass_dialogs: glass_dialogs.is_on(),
+                        glass_sidebar: glass_sidebar.is_on(),
                         separate_credits: !merge_credits.is_on(),
                         merge_all_credits: merge_all_credits.is_on(),
                         back_to_top: !left_off.is_on(),
@@ -1770,6 +1815,8 @@ fn apply_changes(target: &mut Settings, before: &Settings, after: &Settings) {
         poster_size,
         shelf_fades,
         solid_top_bar,
+        glass_dialogs,
+        glass_sidebar,
         separate_credits,
         merge_all_credits,
         theme_file,

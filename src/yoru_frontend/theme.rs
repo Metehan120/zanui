@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 
-use super::theme_file::{Colors, Ink, ThemeFile};
+use super::theme_file::{Colors, Glass, Ink, ThemeFile};
 use yoru::{
-    utils::{Color, Icon},
+    utils::{Backdrop, Color, Icon},
     widgets::{
         ButtonStyle, Checkbox, CheckboxStyle, Dropdown, DropdownStyle, PasswordInput, Text,
         TextInput, TextInputStyle, Tooltip, TooltipStyle,
@@ -13,6 +13,8 @@ use zanui::backend::settings::{Accent, CornerStyle, Settings, ThemeMode, ThemePa
 thread_local! {
     static PALETTE: Cell<ThemePalette> = Cell::new(ThemePalette::default());
     static GLASS_CONTROLS: Cell<bool> = const { Cell::new(false) };
+    /// For the sidebar, and for everything else that floats.
+    static FLOATING_GLASS: Cell<(bool, bool)> = const { Cell::new((false, false)) };
     /// Replaces the accent on the current page, but not on the sidebar and the top bar.
     static PAGE_ACCENT: Cell<Option<[u8; 4]>> = const { Cell::new(None) };
     /// Whether the desktop is light. Known shortly after the start, and can change.
@@ -309,7 +311,42 @@ pub(super) fn set_glass_controls(glass: bool) -> bool {
     GLASS_CONTROLS.replace(glass) != glass
 }
 
-/// What cards on a page are filled with. Not for dialogs, which are never glass.
+/// What floats over the page.
+#[derive(Clone, Copy)]
+pub(super) enum Floating {
+    Dialog,
+    Menu,
+    Notification,
+    /// While it widens over the page.
+    Sidebar,
+}
+
+pub(super) fn set_floating_glass(settings: &Settings) {
+    let (pages, look) = (settings.glass_home_page, &settings.look);
+    FLOATING_GLASS.set((pages && look.glass_sidebar, pages && look.glass_dialogs));
+}
+
+/// What it is filled with and, if it is glass, what that does to the page behind it.
+pub(super) fn floating(kind: Floating) -> (Color, Option<Backdrop>) {
+    let glass = from_file(|file| Some(file.glass)).unwrap_or_default();
+    let (sidebar, others) = FLOATING_GLASS.get();
+    let solid = alpha(surface(), 255);
+    let (blur, on, color) = match kind {
+        Floating::Dialog => (glass.dialogs, others, solid),
+        Floating::Menu => (glass.menus, others, solid),
+        Floating::Notification => (glass.notifications, others, solid),
+        Floating::Sidebar => (glass.sidebar, sidebar, rail()),
+    };
+    let blur = blur.unwrap_or(Glass::BLUR);
+    if blur == 0 || !on {
+        return (color, None);
+    }
+    let opacity = glass.opacity.unwrap_or(Glass::OPACITY);
+    let fill = alpha(color, (opacity * 255 / 100) as u8);
+    (fill, Some(Backdrop::blur(blur as f32)))
+}
+
+/// What cards on a page are filled with. Not for what floats over it, see `floating`.
 pub(super) fn card_fill() -> Color {
     if let Some(color) = file_color(|colors| colors.card) {
         color
@@ -615,6 +652,34 @@ mod tests {
             }
         }
         apply(ThemePalette::default());
+    }
+
+    #[test]
+    fn only_what_floats_is_glass_and_only_if_asked_for() {
+        let mut settings = Settings::default();
+        settings.look.glass_dialogs = true;
+        settings.glass_home_page = false;
+        set_floating_glass(&settings);
+        assert_eq!(floating(Floating::Dialog).1, None);
+        settings.glass_home_page = true;
+        set_floating_glass(&settings);
+        assert_eq!(
+            floating(Floating::Dialog).1,
+            Some(Backdrop::blur(Glass::BLUR as f32))
+        );
+        let file = r#"{"glass": {"menus": 0, "dialogs": 9, "opacity": 100}}"#;
+        set_file(Some(serde_json::from_str(file).unwrap()));
+        assert_eq!(floating(Floating::Menu).1, None);
+        assert_eq!(
+            floating(Floating::Dialog),
+            (alpha(surface(), 255), Some(Backdrop::blur(9.0)))
+        );
+        assert_eq!(floating(Floating::Sidebar), (rail(), None));
+        settings.look.glass_sidebar = true;
+        set_floating_glass(&settings);
+        assert!(floating(Floating::Sidebar).1.is_some());
+        set_file(None);
+        FLOATING_GLASS.set((false, false));
     }
 
     #[test]

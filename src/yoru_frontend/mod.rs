@@ -623,6 +623,7 @@ fn setup(
     theme::set_system_light(system_light.load(Ordering::Relaxed));
     theme::apply(theme::resolve(&settings, theme::system_light()));
     theme::set_corners(settings.look.corners);
+    theme::set_floating_glass(&settings);
     let (look, wake) = (&settings.look, waker.clone());
     theme_file::start(&runtime, wake, look.theme_file, &look.font);
     theme::apply(theme::resolve(&settings, theme::system_light()));
@@ -780,6 +781,8 @@ fn setup(
                     theme_file::follow(settings.look.theme_file, &settings.look.font);
                 let palette_changed =
                     theme::apply(theme::resolve(&settings, is_light)) | file_changed;
+                // What it changes looks it up each time it opens.
+                theme::set_floating_glass(&settings);
                 let language_changed = i18n::apply(settings.ui_language);
                 let control_surface_changed =
                     theme::set_glass_controls(control_glass(route, &settings));

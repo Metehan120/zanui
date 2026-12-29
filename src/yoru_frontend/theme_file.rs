@@ -23,6 +23,7 @@ pub(super) const GUIDE: &str = "https://github.com/Metehan120/zanui/blob/master/
 const MAX_BYTES: u64 = 64 * 1024;
 const MAX_RADIUS: u32 = 40;
 const MAX_BORDER: f32 = 4.0;
+const MAX_BLUR: u32 = 60;
 /// How often the file is looked at while it is in use.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 /// Editors can write a file in several steps.
@@ -81,6 +82,23 @@ struct Radii {
     window: Option<u32>,
 }
 
+/// How far what floats over the page blurs it, in pixels. 0 is solid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Glass {
+    pub(super) dialogs: Option<u32>,
+    pub(super) menus: Option<u32>,
+    pub(super) notifications: Option<u32>,
+    pub(super) sidebar: Option<u32>,
+    /// How much of its own color goes over that, in percent.
+    pub(super) opacity: Option<u32>,
+}
+
+impl Glass {
+    pub(super) const BLUR: u32 = 24;
+    pub(super) const OPACITY: u32 = 75;
+}
+
 /// What is not in the file, or `null`, stays as Appearance has it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -90,6 +108,7 @@ pub(super) struct ThemeFile {
     base: Option<Base>,
     pub(super) colors: Colors,
     radius: Radii,
+    pub(super) glass: Glass,
     pub(super) border_width: Option<f32>,
     pub(super) font: Option<String>,
 }
@@ -122,6 +141,23 @@ impl ThemeFile {
             .is_some_and(|width| !(0.0..=MAX_BORDER).contains(&width))
         {
             return Err(tr("theme_file_bad_border").replace("{max}", &MAX_BORDER.to_string()));
+        }
+        let Glass {
+            dialogs,
+            menus,
+            notifications,
+            sidebar,
+            opacity,
+        } = file.glass;
+        if [dialogs, menus, notifications, sidebar]
+            .into_iter()
+            .flatten()
+            .any(|blur| blur > MAX_BLUR)
+        {
+            return Err(tr("theme_file_bad_blur").replace("{max}", &MAX_BLUR.to_string()));
+        }
+        if opacity.is_some_and(|opacity| opacity > 100) {
+            return Err(tr("theme_file_bad_opacity").into());
         }
         Ok(file)
     }
@@ -209,13 +245,22 @@ fn template(font: &str) -> String {
         ("window", WINDOW),
     ]
     .map(|(name, soft)| format!("    \"{name}\": {}", theme::radius(soft)));
+    let glass = [
+        ("dialogs", Glass::BLUR),
+        ("menus", Glass::BLUR),
+        ("notifications", Glass::BLUR),
+        ("sidebar", Glass::BLUR),
+        ("opacity", Glass::OPACITY),
+    ]
+    .map(|(name, value)| format!("    \"{name}\": {value}"));
     let font = serde_json::to_string(font).expect("a string is always JSON");
     format!(
         "{{\n  \"help\": \"{GUIDE}\",\n  \"base\": null,\n  \"colors\": {{\n{},\n{}\n  }},\n  \
-         \"radius\": {{\n{}\n  }},\n  \"border_width\": 1,\n  \"font\": {font}\n}}\n",
+         \"radius\": {{\n{}\n  }},\n  \"glass\": {{\n{}\n  }},\n  \"border_width\": 1,\n  \"font\": {font}\n}}\n",
         colors.join(",\n"),
         derived.join(",\n"),
         radii.join(",\n"),
+        glass.join(",\n"),
     )
 }
 
@@ -554,6 +599,8 @@ mod tests {
             (r#"{"colors": {"accent": "pinkish"}}"#, "pinkish"),
             (r#"{"radius": {"card": 900}}"#, "40"),
             (r#"{"border_width": -1}"#, "4"),
+            (r#"{"glass": {"menus": 61}}"#, "60"),
+            (r#"{"glass": {"opacity": 101}}"#, "100"),
             ("{\n  \"base\": \"dark\"\n  \"font\": \"\"\n}", "line 3"),
         ] {
             let error = ThemeFile::parse(text.as_bytes()).unwrap_err();
