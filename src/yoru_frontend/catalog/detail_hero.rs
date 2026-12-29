@@ -143,14 +143,14 @@ pub(super) fn mount(ui: &mut Ui, cx: &Context, id: u32, page: &AnimePage) -> Nod
             if let Some(mut frame) = ui.frame_mut(image) {
                 frame.style.radius = Corners::from(theme::radius(12));
                 frame.geometry.clip = true;
+                frame.round_clip = true;
             }
             // A child fades the lower half into the page, without altering cached pixels.
             let mut fade = None;
             ui.child_of(image, |ui| {
                 let mut overlay = Frame::new(Size::Fill, Size::Px(geometry.banner * 0.52), CLEAR)
                     .at(Vec2::new(0.0, geometry.banner * 0.48))
-                    .gradient(background(), 180.0)
-                    .corners(0, 0, theme::radius(12), theme::radius(12));
+                    .gradient(background(), 180.0);
                 // In a single Yoru layer, images always paint after rectangles.
                 overlay.geometry.layer = 1;
                 fade = Some(ui.frame(overlay));

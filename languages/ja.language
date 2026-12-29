@@ -871,7 +871,6 @@
   "editor_total_label": "総エピソード数または総章数",
   "editor_volume_total": "総巻数",
   "editor_volume_progress": "巻の進捗",
-  "editor_score_range": "スコアは 0〜10 の数値にしてください",
   "editor_changes_saved": "変更を保存しました。",
   "editor_remove": "ライブラリから削除…",
   "editor_remove_title": "ライブラリから削除しますか？",

@@ -788,18 +788,14 @@ fn progress_limit(total: Option<u32>) -> u32 {
     total.unwrap_or(i32::MAX as u32).min(i32::MAX as u32)
 }
 
-fn progress_value(input: &str, total: Option<u32>, label: &str) -> Result<u32, String> {
+fn progress_value(value: u32, total: Option<u32>, label: &str) -> Result<u32, String> {
     let max = progress_limit(total);
-    input
-        .trim()
-        .parse()
-        .ok()
-        .filter(|&n| n <= max)
-        .ok_or_else(|| {
-            tr("lib_whole_range")
-                .replace("{label}", label)
-                .replace("{max}", &max.to_string())
-        })
+    if value > max {
+        return Err(tr("lib_whole_range")
+            .replace("{label}", label)
+            .replace("{max}", &max.to_string()));
+    }
+    Ok(value)
 }
 
 fn check_current(library: &Library, original: &Entry) -> Result<(), String> {

@@ -871,7 +871,6 @@
   "editor_total_label": "Toplam bölüm sayısı",
   "editor_volume_total": "Toplam cilt",
   "editor_volume_progress": "Cilt ilerlemesi",
-  "editor_score_range": "Puan 0 ile 10 arasında bir sayı olmalı",
   "editor_changes_saved": "Değişiklikler kaydedildi.",
   "editor_remove": "Kitaplıktan kaldır…",
   "editor_remove_title": "Kitaplıktan kaldırılsın mı?",

@@ -871,7 +871,6 @@
   "editor_total_label": "Episode or chapter total",
   "editor_volume_total": "Volume total",
   "editor_volume_progress": "Volume progress",
-  "editor_score_range": "Score must be a number from 0 to 10",
   "editor_changes_saved": "Changes saved.",
   "editor_remove": "Remove from library…",
   "editor_remove_title": "Remove from library?",
