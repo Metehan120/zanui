@@ -12,6 +12,8 @@ The current versions of the [terms of service](https://zanuiapp.moe/terms.html) 
 
 ZanUI is a desktop app for discovering anime and manga, tracking your library, and reading manga. It works without an account, or you can connect AniList to sync your lists. It’s a personal hobby project, not a professional product.
 
+The cat in the logo is **Miso**, ZanUI’s mascot. You’ll also see Miso running while a title loads.
+
 ## Download
 
 Get ZanUI 2.3 from the [release page](https://github.com/Metehan120/zanui/releases/latest):
